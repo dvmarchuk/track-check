@@ -129,3 +129,7 @@ Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytes
 
 - [basic-pitch](https://github.com/spotify/basic-pitch) by Spotify, Apache 2.0. The model file is in `trackcheck/models` with its license.
 - [Transkun](https://github.com/Yujia-Yan/Transkun) by Yujia Yan, MIT, optional, installed separately.
+
+## License
+
+[MIT](LICENSE): use it, change it and share it. The basic-pitch model in `trackcheck/models` keeps its own Apache 2.0 license.
