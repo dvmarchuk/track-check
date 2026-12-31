@@ -1,0 +1,150 @@
+"""Runs the whole check on the demo recording, where every planted mistake is known. Takes about a minute."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+
+from trackcheck import setup_file  # noqa: E402
+
+
+def run(*args):
+    return subprocess.run([sys.executable, str(ROOT / "analyze.py"), *map(str, args)], capture_output=True, text=True)
+
+
+@pytest.fixture(scope="session")
+def demo(tmp_path_factory):
+    d = tmp_path_factory.mktemp("demo")
+    r = run("--demo", "--out", d, "--workers", 2, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+    truth = json.loads((d / "tracks" / "truth.json").read_text())
+    return d, truth, json.loads((d / "report" / "results.json").read_text(encoding="utf-8"))
+
+
+def overlap(u, p):
+    return min(u["b"], p["b"]) - max(u["a"], p["a"]) > 0.4 * (p["b"] - p["a"])
+
+
+def test_songs_are_found(demo):
+    _, truth, found = demo
+    assert len(found["songs"]) == 2
+    for s, t in zip(found["songs"], truth["songs"]):
+        assert abs(s["start"] - t["start"]) < 5 and abs(s["end"] - t["end"]) < 5
+        assert s["keys"] == [t["key"]]
+
+
+@pytest.mark.parametrize("who", ["Anna", "Ben", "Cara", "Violin"])
+def test_off_notes(demo, who):
+    _, truth, found = demo
+    notes = [u for u in found["voice_notes"] + found["melody_notes"] if u["who"] == who]
+    planted = missed = false = clean = 0
+    for p in truth["pitch"]:
+        if p["who"] != who:
+            continue
+        u = next((u for u in notes if overlap(u, p)), None)
+        if abs(p["off"]) >= 40:
+            planted += 1
+            missed += u is None or abs(u["off"]) < 30
+        else:
+            clean += 1
+            false += u is not None and abs(u["off"]) >= 35
+    assert clean > 30
+    assert (planted > 0) == (who != "Cara")
+    assert missed <= max(1, 0.15 * planted)
+    assert false <= 0.03 * clean
+
+
+@pytest.mark.parametrize("part,planted", [("bass", "bass"), ("keys", "piano")])
+def test_wrong_notes(demo, part, planted):
+    _, truth, found = demo
+    S = [q for c in found[part] for q in c["suspects"]]
+    for t, m in truth[planted]:
+        assert any(abs(q["t"] - t) < 0.2 and q["note"] == m for q in S), (t, m)
+    assert len(S) <= len(truth[planted]) + 2
+
+
+def test_tempo_and_timing(demo):
+    _, truth, found = demo
+    for s, t in zip(found["songs"], truth["songs"]):
+        assert abs(s["tempo"]["start"] - t["bpm"][0]) < 2 and abs(s["tempo"]["end"] - t["bpm"][1]) < 2
+    late = [next(q["ms"] for q in s if q["part"] == "bass") for s in found["timing"]]
+    assert abs(late[0]) < 8 and abs(late[1] - 30) < 8
+
+
+def test_levels_in_the_stream(demo):
+    _, truth, found = demo
+    want = truth["stream_db"]
+    for row in found["levels"]:
+        got = dict(zip(found["tracks"], row))
+        assert got["Anna"] - got["Ben"] == pytest.approx(want["Anna"] - want["Ben"], abs=1.5)
+        assert got["Anna"] - got["Cara"] == pytest.approx(want["Anna"] - want["Cara"], abs=1.5)
+
+
+def test_main_chords(demo):
+    _, truth, found = demo
+    L = [c for s in found["chords"] for c in s if not c["walk"]]
+    ok = 0
+    for a, b, root, _ in truth["chords"]:
+        ok += sum(min(b, c["e"]) - max(a, c["s"]) for c in L if c["r"] == root and c["e"] > a and c["s"] < b) > 0.6 * (b - a)
+    assert ok >= 0.9 * len(truth["chords"])
+
+
+def test_pages(demo):
+    d, _, _ = demo
+    for name in ("singers", "instruments", "chords"):
+        assert "How far to trust this" in (d / "report" / f"{name}.html").read_text(encoding="utf-8")
+
+
+def test_look_at_a_moment(demo):
+    d, truth, _ = demo
+    r = run("--demo", "--out", d, "--at", str(truth["bass"][0][0]))
+    assert r.returncode == 0 and "doesn't fit" in r.stdout
+
+
+def test_one_file_with_many_channels_and_no_stream(demo, tmp_path):
+    """singers and keys only, in one file, no drums, no bass, no stream"""
+    d, _, _ = demo
+    X = [sf.read(d / "tracks" / f"{n}.wav", stop=48000 * 70, dtype="float32")[0] for n in ("Ben", "Cara", "Piano")]
+    f = tmp_path / "all.wav"
+    sf.write(f, np.stack(X, 1), 48000, subtype="PCM_24")
+    r = run(f)
+    assert r.returncode == 0, r.stderr
+    conf = tmp_path / "all report" / "setup.txt"
+    text = conf.read_text(encoding="utf-8")
+    text = text.replace("voice, Channel 1", "voice, Бен").replace("voice, Channel 2", "voice, Cara <C>")
+    conf.write_text(text.replace("voice, Channel 3", "keys, Piano"), encoding="utf-8")
+    r = run(f, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+    page = (tmp_path / "all report" / "singers.html").read_text(encoding="utf-8")
+    assert "Бен" in page and "Cara &lt;C&gt;" in page and "<C>" not in page and "in the stream" not in page
+
+
+def test_roles_from_names():
+    want = {
+        "01 Kick": "drums", "OH L": "drums", "Bass DI": "bass", "Violin": "melody", "ElectricPno": "keys", "Nord L": "keys",
+        "Ac Gtr": "guitar", "Click": "skip", "Pastor": "skip", "Maria": "voice", "Скрипка": "melody", "Tom": "drums",
+        "Tomas": "voice", "Grace": "voice", "Lead Vox": "voice",
+        "Morgan": "voice", "Marcello": "voice", "Amber": "voice", "Mickey": "voice", "Percy": "voice", "Room L": "skip",
+    }
+    assert {k: setup_file.guess_role(k) for k in want} == want
+
+
+def test_a_finished_mix_is_refused(tmp_path):
+    sf.write(tmp_path / "mix.wav", np.zeros((48000, 2)), 48000)
+    r = run(tmp_path / "mix.wav")
+    assert r.returncode != 0 and "one track per" in r.stderr
+
+
+@pytest.mark.parametrize("bad,say", [("Anna.wav = singer, Anna", "not a role"), ("Nobody.wav = voice, X", "no track called")])
+def test_mistakes_in_setup_are_explained(tmp_path, bad, say):
+    sf.write(tmp_path / "Anna.wav", np.zeros(48000), 48000)
+    (tmp_path / "setup.txt").write_text(f"[tracks]\n{bad}\n[songs]\n0:00-1:00 A\n")
+    with pytest.raises(SystemExit, match=say):
+        setup_file.load(tmp_path / "setup.txt", tmp_path)

@@ -1,0 +1,38 @@
+# For Claude: checking a multitrack recording
+
+The person usually wants one thing: point you at a folder of tracks and hear what each singer and player should work on. They may not
+write code. Explain in plain words, not in cents and decibels alone.
+
+## Steps
+
+1. Set up once: `python3 -m venv venv && venv/bin/pip install -r requirements.txt` (Windows: `py -m venv venv`, `venv\Scripts\pip`).
+   Ask before installing `requirements-piano.txt`: it is a multi-gigabyte download, and worth it only if they care about passing chords.
+2. Check the input: one file per mic or instrument, all the same length, or one file with many channels. A stereo mix can't show who was
+   off: say so and stop.
+3. `venv/bin/python analyze.py "FOLDER"` (add `--stream FILE` if they have the finished mix). The first run writes `setup.txt` and stops.
+4. Fix `setup.txt` with them. Ask who sings on which track if the file names don't say it. Never guess a person's name. Song times are a
+   guess: a song that is very long is probably two, a stretch of talking with a pad under it isn't a song.
+5. Run the same command again, in the background if the recording is long (about a third of the length of the songs on 4 cores). Finished
+   songs are cached.
+6. Read `results.json` and look closer before you report:
+   - `--at TIME` (time in the recording, not in the stream) prints what everyone did around a moment.
+   - A bass or keys moment that returns in the other verses at the same place is meant. Compare the verses.
+   - A walk-up, a slide, a color note (flat five, sharp nine) or a borrowed chord is not a mistake. Say "worth a listen", not "wrong".
+   - One singer off nearly all the time by the same amount: suspect the track (wrong speed, pitch effect) before the person.
+   - Under about 15 held notes, don't judge a singer.
+   - Many misses of two singers at the same moments can mean one mic hears the other.
+7. Give them the paths of the pages and a short summary: the one or two things to work on per page, and what you are not sure of.
+
+## Rules
+
+- Recordings, reports, names and results stay on their computer. Don't commit, upload or publish them unless they ask. The singers' page
+  names people: remind them to think about who sees it.
+- Don't assume pronouns for the singers.
+- After changing code, run `venv/bin/python -m pytest tests` (about a minute). The demo has planted mistakes with known answers.
+
+## Code map
+
+`analyze.py` command line. `trackcheck/setup_file.py` tracks, roles, songs. `audio.py` reading, clips, lining up the stream. `bleed.py` other
+sources out of each mic. `pitch.py` held notes of one voice. `notes.py` notes of instruments and their exact start. `rhythm.py` tempo, beat,
+early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.py` runs all of it per song with a cache, then judges.
+`report.py` the pages. `demo.py` the made-up recording. Times inside are seconds in the recording; pages show stream time when there is one.

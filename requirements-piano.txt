@@ -1,0 +1,3 @@
+# Optional: a model made for piano. It finds more small notes and names passing chords much better.
+# Large download (it brings PyTorch), and the check takes longer.
+transkun==2.0.1

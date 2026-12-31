@@ -1,0 +1,23 @@
+# recordings and reports hold real people's voices and results: they never belong in this repository
+*.wav
+*.aif
+*.aiff
+*.flac
+*.caf
+*.w64
+*.mp3
+*.m4a
+*.mp4
+*.mov
+*.html
+*.pkl
+results.json
+setup.txt
+truth.json
+/demo/
+* report/
+venv/
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store

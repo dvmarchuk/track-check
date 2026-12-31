@@ -1,0 +1,180 @@
+"""Drum hits, tempo over the song, the beat, and how far the other players sit from the drums."""
+
+import numpy as np
+from scipy.signal import find_peaks
+
+from .notes import flux, locate
+
+STEP = 0.005
+
+
+def drum_hits(x, rate):
+    """rows of time, strength; and the two curves the beat is read from"""
+    F, T = flux(x, rate, 40, min(14000, rate / 2 - 100), 0.010, lag=3)
+    p90 = np.percentile(F, 90)
+    p, _ = find_peaks(F, height=p90, distance=22, prominence=p90 * 0.6)
+    hits = np.c_[locate(F, T, T[p], 0.01, 0.01, 1e-9), F[p]]
+    hits = hits[~np.isnan(hits[:, 0])]
+    K, TK = flux(x, rate, 35, 110, 0.03)
+    g = np.arange(0, len(x) / rate, STEP)
+    e, k = np.interp(g, T, F), np.interp(g, TK, K)
+    c = e / (np.percentile(e, 99) + 1e-9) + 0.7 * k / (np.percentile(k, 99) + 1e-9)
+    return hits, np.convolve(c, np.hanning(7) / 3, "same")
+
+
+def _comb(hits, a, z, grid, win=8):
+    """beats a minute from the hits alone, 8 s windows: rows of time, tempo, how clear"""
+    w = np.minimum(hits[:, 1], np.percentile(hits[:, 1], 80))
+    out = []
+    for s in np.arange(a, z - win + 1, 4):
+        k = (hits[:, 0] >= s) & (hits[:, 0] < s + win)
+        if k.sum() < 10:
+            continue
+        ph = 2j * np.pi * (hits[k, 0] - s)[:, None] * grid / 60
+        h = (abs((w[k, None] * np.exp(ph)).sum(0)) + abs((w[k, None] * np.exp(2 * ph)).sum(0))) / w[k].sum()
+        out.append((s + win / 2, h))
+    return out
+
+
+def tempo(hits, curve, a, z):
+    """None without a steady beat, else a dict: bpm, line (time, tempo; only where two readings agree), beats"""
+    inside = hits[(hits[:, 0] >= a) & (hits[:, 0] < z)]
+    if len(inside) < 30:
+        return None
+    grid = np.arange(60, 181, 0.25)
+    W = _comb(inside, a, z, grid)
+    if len(W) < 3:
+        return None
+    # the song's tempo: clear in most windows, near the usual counting speed
+    total = np.mean([h for _, h in W], 0) * np.exp(-0.5 * (np.log2(grid / 105) / 0.9) ** 2)
+    x = curve[int(a / STEP) : int(z / STEP)]
+    # the beat itself is louder than the points between the beats: this settles half and double speed
+    best, bpm = -1, None
+    peaks, _ = find_peaks(np.r_[0, total, 0], height=total.max() * 0.7)
+    for i in peaks - 1:
+        b = _beats(x, grid[i])
+        if len(b) < 8:
+            continue
+        s = total[i] * (0.5 + x[b].mean() / (x.mean() * 4 + 1e-9))
+        if s > best:
+            best, bpm = s, float(grid[i])
+    if bpm is None:
+        return None
+    near = (grid > bpm * 0.87) & (grid < bpm * 1.15)
+    loc = np.array([(t, grid[near][h[near].argmax()]) for t, h in W])
+    b = a + _beats(x, bpm) * STEP
+    d = np.abs(b[:, None] - inside[:, 0])
+    snap = np.where(d.min(1) < 0.045, inside[d.argmin(1), 0], b)
+    on = d.min(1) < 0.045
+    keep = (b > inside[0, 0] - 0.5) & (b < inside[-1, 0] + 0.5)
+    b, snap, on = b[keep], snap[keep], on[keep]
+    if len(b) < 20:
+        return None
+    n = 8
+    rate = 60 * n / (snap[n:] - snap[:-n])
+    mid = (snap[n:] + snap[:-n]) / 2
+    t = np.arange(snap[0] + 4, snap[-1] - 4, 2.0)
+    line = np.array([np.median(rate[abs(mid - u) < 5]) if (abs(mid - u) < 5).any() else np.nan for u in t])
+    smooth = [np.median(loc[max(0, i - 1) : i + 2, 1]) for i in range(len(loc))]
+    agree = np.abs(line - np.interp(t, loc[:, 0], smooth)) < 1.5
+    steady = []
+    for i in range(4, len(b) - 4):
+        w = np.r_[i - 4 : i, i + 1 : i + 5]
+        w = w[on[w]]
+        if on[i] and len(w) >= 5:
+            steady.append((snap[i] - np.polyval(np.polyfit(w - i, snap[w], 1), 0)) * 1000)
+    if agree.sum() < 5 or np.mean(agree) < 0.4:
+        return None
+    return dict(
+        bpm=bpm,
+        line=np.c_[t, line][agree],
+        agree=float(np.mean(agree)),
+        beats=snap,
+        jitter=float(np.median(np.abs(steady))) if steady else None,
+    )
+
+
+def _beats(x, bpm, tight=350):
+    """best path of beats through the curve (dynamic programming, after Ellis 2007); returns step numbers"""
+    per = 60 / bpm / STEP
+    n = len(x)
+    lo, hi = int(per * 0.8), int(per * 1.25)
+    if n < hi * 4:
+        return np.zeros(0, int)
+    score, back = x.astype(float).copy(), np.full(n, -1)
+    g = np.arange(-hi, -lo + 1)
+    cost = -tight * np.log(-g / per) ** 2 / 100
+    for i in range(hi, n):
+        s = score[i + g] + cost
+        j = int(s.argmax())
+        score[i] = x[i] + s[j]
+        back[i] = i + g[j]
+    i = n - int(per) + int(score[n - int(per) :].argmax())
+    out = []
+    while i >= 0:
+        out.append(i)
+        i = back[i]
+    return np.array(out[::-1])
+
+
+G = np.arange(-90, 91, 1.0)
+
+
+def against_drums(att, hits, a, b):
+    """
+    The most common distance to the drum hits in ms (+ is late), how clear it is, how many notes. Not the nearest hit:
+    that way misses a player who is late all the time.
+    """
+    q = att[(att[:, 0] >= a) & (att[:, 0] < b)]
+    if len(q) < 10 or len(hits) < 10:
+        return np.nan, 0.0, len(q)
+    w = np.minimum(q[:, 1], np.percentile(att[:, 1], 80))
+    cap = np.percentile(hits[:, 1], 80)
+    h = np.zeros(len(G))
+    for t, u in zip(q[:, 0], w):
+        d = (t - hits[:, 0]) * 1000
+        for j in np.nonzero(abs(d) < 130)[0]:
+            h += min(hits[j, 1], cap) * u * np.exp(-0.5 * ((G - d[j]) / 11) ** 2)
+    k = int(h.argmax())
+    return float(G[k]), float(h[k] / (h.mean() + 1e-9)), len(q)
+
+
+# ---- singers against each other -------------------------------------------------------------------------------------------
+
+VOICE_RATE = 200  # steps a second
+
+
+def onset_curve(x, rate=24000):
+    """how much new sound a singer brings, 5 ms steps"""
+    h, n = rate // VOICE_RATE, 1024
+    count = max(0, (len(x) - n) // h)
+    ref = np.sqrt(np.mean(x**2)) * 20 + 1e-9
+    w, out, prev = np.hanning(n), np.zeros(count), None
+    for a in range(0, count, 8000):
+        i = np.arange(a, min(a + 8000, count))[:, None] * h + np.arange(n)
+        Y = np.abs(np.fft.rfft(x[i] * w, axis=1))[:, 8:332]
+        Y = np.log1p(Y.reshape(len(Y), -1, 12).sum(2) / ref)
+        out[a : a + len(Y)] = np.maximum(np.diff(Y, axis=0, prepend=Y[:1] if prev is None else prev), 0).sum(1)
+        prev = Y[-1:]
+    k = np.hanning(9)
+    return np.convolve(out, k / k.sum(), "same") if count > 9 else out
+
+
+def voices_timing(curves):
+    """ms of each singer against all the others, + is late; None where it can't be told"""
+    n = min(map(len, curves))
+    E = np.stack([c[:n] for c in curves])
+    E = E / (E.std(1, keepdims=True) + 1e-9)
+    W, m = 10 * VOICE_RATE, int(0.3 * VOICE_RATE)
+    out = []
+    for k in range(len(E)):
+        ref, r = np.delete(E, k, 0).sum(0), []
+        for s in range(0, n - W, W // 2):
+            a, b = E[k, s : s + W], ref[s : s + W]
+            a, b = a - a.mean(), b - b.mean()
+            c = np.correlate(a, b[m:-m], "valid") / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9)
+            j = int(c.argmax())
+            if c[j] > 0.25:
+                r.append((j - m) / VOICE_RATE * 1000)
+        out.append(r)
+    return out

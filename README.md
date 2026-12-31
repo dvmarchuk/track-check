@@ -1,2 +1,131 @@
-# track-check
-Checks every singer and instrument from a multitrack recording
+# Track check
+
+Give it a multitrack recording of a worship team or band, one track per microphone and instrument. It listens to every
+singer and every player on their own and writes three pages you open in a browser, with short clips to play:
+
+| Page | What it tells you |
+|---|---|
+| `singers.html` | How often each singer was off pitch, flat or sharp, on which notes, the clearest spots to listen to, how loud each voice was in the mix, and who was early or late |
+| `instruments.html` | Drums: does the tempo hold. Bass and keys: moments that don't fit the song, early or late against the drums, tuning. Violin and other melody instruments: tuning, note by note. How loud each one was in the mix |
+| `chords.html` | Every chord the keys and bass played, bar by bar, passing chords included |
+
+Everything runs on your own computer. Nothing is uploaded.
+
+## What you need
+
+- **A multitrack recording.** One file per microphone or instrument (wav, aif or flac), all starting at the same moment, or one
+  file with many channels. Most digital mixers record this to a USB drive or a laptop. Record each channel before its effects and
+  before its fader, with every singer on a separate track.
+- A normal stereo recording won't work: all voices are mixed in it, so nobody can tell who was off.
+- Python 3.10 to 3.13 ([python.org](https://www.python.org/downloads/)). Nothing else to install by hand.
+
+## The easy way: let Claude run it
+
+1. Open this folder in [Claude Code](https://claude.com/claude-code).
+2. Say: **check this recording: (the folder with your tracks)**
+
+Claude sets it up, asks you who is on which track, runs the check, looks closer at the doubtful spots and sums it up.
+`CLAUDE.md` tells it how.
+
+## Run it yourself
+
+Mac or Linux:
+
+    python3 -m venv venv
+    venv/bin/pip install -r requirements.txt
+    venv/bin/python analyze.py --demo
+
+Windows:
+
+    py -m venv venv
+    venv\Scripts\pip install -r requirements.txt
+    venv\Scripts\python analyze.py --demo
+
+`--demo` makes a small computer-made recording with mistakes put in on purpose and checks it, so you can see the pages before
+you have a recording. They land in `demo/report`.
+
+Then your own recording:
+
+    venv/bin/python analyze.py "path/to/folder with tracks"
+
+**The first run only writes `setup.txt`** (in a new folder next to your tracks) and stops. Open it and fix two things:
+
+    [tracks]
+    01 Maria.wav   = voice, Maria
+    02 Track.wav   = voice, Daniel
+    03 Bass DI.wav = bass, Bass
+    04 Click.wav   = skip, Click
+
+    [songs]
+    2:40-6:55 First song
+    7:10-11:32 Second song {3}
+
+- **Tracks:** the role comes first, then the name for the report. Roles are `voice`, `keys`, `guitar`, `bass`, `drums`, `melody`
+  (violin, flute, sax) and `skip`.
+- **Songs:** start, end and title. The times it found are a first guess: split songs that ran together, delete talking. Add `{3}` for
+  a song counted in three.
+
+**Run the same command again** and the three pages are written. Expect about a third of the length of the
+songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.
+
+### Two things that make it better
+
+**Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment:
+
+    venv/bin/python analyze.py "folder with tracks" --stream "stream.m4a"
+
+**Install the piano model** if the chords matter to you. It is a big download, and passing chords come out much better:
+
+    venv/bin/pip install -r requirements-piano.txt
+
+### Look at one moment
+
+    venv/bin/python analyze.py "folder with tracks" --at 12:40
+
+prints every note and chord that was read around that time in the recording.
+
+## Before you show it to the team
+
+- **Play the clip first.** Slides and expressive singing can count as off, and an odd note may be on purpose. The pages point to
+  places worth a listen. They don't hand out verdicts.
+- **Singers get their own page for a reason.** It names people. Think about who should see it, and maybe show each singer only
+  their own part.
+- Compare a singer with their own last recording, not with the singer next to them. Parts are not equally hard.
+- Recordings and reports are listed in `.gitignore`, so they don't end up on GitHub by accident. Keep it that way.
+
+## How it works
+
+| Step | How |
+|---|---|
+| Neighbors out of each mic | Every mic also hears the others. How much is measured per frequency band and filtered out (after Prätzlich and others, 2015) |
+| Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off |
+| Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it |
+| Notes of the instruments | basic-pitch by Spotify (included), and Transkun if you install it |
+| Bass and keys | A moment is listed when a note fits neither the key nor the chord and doesn't come back. Notes that return again and again are taken as meant |
+| Tempo | Read twice, from the drum hits alone and by following the beat. Only stretches where both agree are shown |
+| Early or late | The most common distance to the drum hits, not the nearest hit, which would miss a player who is always late |
+| Loudness in the mix | Which gain for each track, per frequency band, adds up to the finished mix |
+
+The limits are at the top of `trackcheck/check.py`.
+
+## How far it is tested
+
+- **This tool, on the demo recording** (computer-made sound, 3 singers, 2 songs): 26 of 28 off notes found with 1 false mark in 245,
+  all 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass player who was 30 ms late (read as 28)
+- **The older scripts it was made from, on one real recording** (six singers, violin, bass, electric piano, drums, four songs, with notes
+  detuned on purpose): 78 of 84 sung notes found with 4 false marks in 517, and 39 of 40 on violin.
+- **This tool on that same real recording, start to finish** (17 minutes of music, read in 5 and a half minutes on 4 processor cores):
+  the singers came out as in the earlier check, with the same verdict on at least 98 percent of the notes both had read. Tempo and
+  levels matched too.
+- **Wrong notes on bass and piano are the weak side.** Half steps put into two of its songs on purpose, five per song at a time:
+  19 of 30 found on bass, 16 of 30 on piano (without the optional piano model). With nothing put in, it listed 1 place on bass and 8 on piano in the whole
+  recording. A wrong note that comes back three times is taken as meant, so a mistake someone makes every time can slip past.
+- Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
+  be told apart. Mac and Windows: built and tested on Linux.
+
+Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take about a minute.
+
+## Credits
+
+- [basic-pitch](https://github.com/spotify/basic-pitch) by Spotify, Apache 2.0. The model file is in `trackcheck/models` with its license.
+- [Transkun](https://github.com/Yujia-Yan/Transkun) by Yujia Yan, MIT, optional, installed separately.
