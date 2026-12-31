@@ -1,0 +1,30 @@
+name: tests
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m venv venv
+      - name: Install and run the demo as the guide says (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          venv\Scripts\pip install -r requirements.txt pytest
+          venv\Scripts\python analyze.py --demo
+          venv\Scripts\python -m pytest -q tests
+      - name: Install and run the demo as the guide says (Mac)
+        if: runner.os != 'Windows'
+        run: |
+          venv/bin/pip install -r requirements.txt pytest
+          venv/bin/python analyze.py --demo
+          venv/bin/python -m pytest -q tests
