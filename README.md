@@ -21,13 +21,16 @@ Everything runs on your own computer. Nothing is uploaded.
 
 ## The easy way: let Claude run it
 
-1. Open this folder in [Claude Code](https://claude.com/claude-code).
-2. Say: **check this recording: (the folder with your tracks)**
+1. Download this page's files: the green **Code** button, **Download ZIP**, then unzip it.
+2. Open that folder in [Claude Code](https://claude.com/claude-code).
+3. Say: **check this recording: (the folder with your tracks)**
 
 Claude sets it up, asks you who is on which track, runs the check, looks closer at the doubtful spots and sums it up.
 `CLAUDE.md` tells it how.
 
 ## Run it yourself
+
+Download and unzip it as above, and open a terminal in that folder.
 
 Mac or Linux:
 
@@ -121,7 +124,8 @@ The limits are at the top of `trackcheck/check.py`.
   19 of 30 found on bass, 16 of 30 on piano (without the optional piano model). With nothing put in, it listed 1 place on bass and 8 on piano in the whole
   recording. A wrong note that comes back three times is taken as meant, so a mistake someone makes every time can slip past.
 - Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
-  be told apart. Mac and Windows: built and tested on Linux.
+  be told apart.
+- Windows, Mac and Linux: installing, the demo and the tests all ran through on each. The real recording was read on Linux.
 
 Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take about a minute.
 
