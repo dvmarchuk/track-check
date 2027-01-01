@@ -1,13 +1,14 @@
 """Which notes get a mark: short made-up singing through the whole check, where every note is known."""
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
 
 from helpers import run
-from trackcheck import second
+from trackcheck import check, pitch, second
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -98,3 +99,25 @@ def test_planted_off_notes_are_marked_and_no_good_one(demo):
     good = [state(p) for p in truth["pitch"] if abs(p["off"]) < 40]
     assert len(off) == 28 and off.count(1) >= 27
     assert len(good) == 245 and good.count(1) == 0
+
+
+def keys_song(*tracks):
+    """a song of one singer and some keys tracks, each: cents, how sure, notes, dB"""
+    bands = np.stack([np.full((9, 4), 10 ** (db / 10)) for db in (0, *(t[3] for t in tracks))])
+    return dict(bands=bands, keys=[dict(tuning=(c, w), notes=np.zeros((n, 5))) for c, w, n, _ in tracks])
+
+
+def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
+    def tuning(*songs):
+        return check._band_tuning(SimpleNamespace(voices=["Anna"], melody=[], keys=["Piano"] * len(songs[0]["keys"])), songs)
+
+    t = np.arange(4 * RATE) / RATE
+    hum = pitch.tuning(0.0003 * sum(np.sin(2 * np.pi * 60 * h * t + h) / h**0.7 for h in range(1, 13)), RATE)
+    assert abs(hum[0]) > 40 and hum[1] > 0.5  # hum looks like a piano that is far out of tune
+
+    played = (0.7, 0.97, 250, -20)
+    assert tuning(keys_song(played), keys_song((*hum, 1, -20))) == pytest.approx(0.7)  # as loud, but nobody played
+    assert tuning(keys_song(played), keys_song((*hum, 127, -70))) == pytest.approx(0.7)  # a whine that reads as notes
+    assert tuning(keys_song(played, (*hum, 0, -60))) == pytest.approx(0.7)  # an organ nobody touched
+    assert tuning(keys_song((12, 0.9, 6, -20))) == pytest.approx(12)  # a few notes are better than none
+    assert tuning(keys_song((*hum, 0, -60))) == 0

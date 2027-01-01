@@ -23,6 +23,8 @@ R48 = 48000
 PAD = 2.0  # seconds read before and after every song
 OFF = 35  # cents from which a held note counts as off
 HELD = 0.5  # seconds from which a note counts as held
+PLAYED = 10  # notes the keys need in a song before it says how they are tuned
+QUIET = 30  # dB under its loudest song a track only hums
 
 
 class Sources:
@@ -233,7 +235,7 @@ def find_keys(events, a, b, step=4.0):
 
 def judge(setup, src, songs, cache=None):
     """dict with voices, melody, bass, keys, guitar, drums, chords: only plain numbers and lists"""
-    tune = _band_tuning(songs)
+    tune = _band_tuning(src, songs)
     refs = {}
     for part in ("voices", "melody"):
         n = len(getattr(src, part))
@@ -292,10 +294,17 @@ def judge(setup, src, songs, cache=None):
     return out
 
 
-def _band_tuning(songs):
-    """cents the keys sit from A440: electric keys are at 0, a real piano may not be"""
-    T = [k["tuning"] for s in songs for k in s["keys"]]
-    T = [(c, w) for c, w in T if w > 0.3]
+def _band_tuning(src, songs):
+    """
+    cents the keys sit from A440: electric keys are at 0, a real piano may not be. Hum is at a clear pitch too, so a song counts only
+    when the keys were played in it
+    """
+    T, first = [], len(src.voices) + len(src.melody)
+    for j in range(len(src.keys)):
+        loud = [s["bands"][first + j].sum(1).mean() for s in songs]
+        T += [(*s["keys"][j]["tuning"], len(s["keys"][j]["notes"])) for s, x in zip(songs, loud) if x > max(loud) * 10 ** (-QUIET / 10)]
+    T = [(c, w, n) for c, w, n in T if w > 0.3 and n]
+    T = [(c, w) for c, w, n in T if n >= PLAYED] or [(c, w) for c, w, _ in T]
     return float(np.average([c for c, _ in T], weights=[w for _, w in T])) if T else 0.0
 
 
