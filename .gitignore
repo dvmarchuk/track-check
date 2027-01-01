@@ -11,6 +11,7 @@
 *.mov
 *.html
 *.pkl
+*.png
 results.json
 setup.txt
 truth.json
