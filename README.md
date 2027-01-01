@@ -92,6 +92,9 @@ a question you answer with yes or no, because a wrong one would show one person'
 written over, and nothing goes online by itself: add
 `--online` if you have the `vercel` program, or drop the `upload` folder on your host as before.
 
+If your computer always records into the same folder, give every recording a folder of its own first. The names and songs of a report belong to one
+recording, so the check stops when it finds another one in that folder.
+
 ### Two things that make it better
 
 **Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment:

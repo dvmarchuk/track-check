@@ -11,6 +11,7 @@ import pytest
 import soundfile as sf
 
 from helpers import ROOT
+from trackcheck import unchanged
 
 CHANGED = "names, roles or order in setup.txt"
 
@@ -125,6 +126,35 @@ def test_another_recording_in_the_folder_of_an_older_service(week):
     assert r.returncode == 1 and '"January 6"' in r.stderr and "delete its line" in r.stderr
     record(week / "week", Anna=330, Ben=220, Cara=440)  # two files that traded names are the same recording
     stops(week, "Some tracks")
+
+
+def test_a_folder_that_is_used_again_every_week(week):
+    """last week's names and song times are not taken for another recording, and last week's service stays on the site"""
+    new = ["new_service.py", week / "week", "--site", week / "recordings site", "--label", "January 13", "--yes", "--no-piano-model"]
+    record(week / "week", Anna=349, Ben=247, Cara=392)
+    before = everything(week)
+    for call, way in ((new, "a folder of its own."), (["analyze.py", week / "week"], "--out")):
+        r = tool(*call)
+        assert r.returncode == 1 and "Another recording" in r.stderr and way in r.stderr, r.stdout + r.stderr
+        assert everything(week) == before
+    r = tool("analyze.py", week / "week", "--out", week / "January 13 report")
+    assert r.returncode == 0 and (week / "January 13 report" / "setup.txt").is_file(), r.stderr
+
+    # one track that was exported again is a repair: it is read again. The others were only copied
+    record(week / "week", Ben=330, Cara=440)
+    r = tool(*new)
+    assert r.returncode == 0, r.stdout + r.stderr
+    found = json.loads((week / "week report" / "results.json").read_text(encoding="utf-8"))
+    assert {u["target"] for u in found["voice_notes"] if u["who"] == "Anna"} & {65} and unchanged.sound(found, week / "week", week / "week report") == ""
+
+
+def test_one_more_take_is_not_another_recording(tmp_path):
+    """the takes of a mixer are put together in one folder, where a new take changes every file"""
+    record(tmp_path / "joined", Anna=220, Ben=330)
+    found = {"sources": [dict(label=f"{n}.wav", fingerprint="before") for n in ("Anna", "Ben")]}
+    assert unchanged.sound(found, tmp_path / "joined", tmp_path) == "some"
+    assert unchanged.sound(found, tmp_path / "joined", tmp_path / "report") == "all"
+    assert unchanged.sound({}, tmp_path / "joined", tmp_path) == ""
 
 
 def test_a_stop_in_an_older_service_leaves_the_site_alone(week):

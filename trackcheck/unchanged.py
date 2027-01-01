@@ -1,5 +1,6 @@
 """Are the tracks and setup.txt still what they were in the check? results.json keeps the tracks that were used under "sources"."""
 
+import json
 from pathlib import Path
 
 from . import audio, setup_file
@@ -19,6 +20,17 @@ def sound(found, source, report):
         return ""
     joined = Path(source) == report / "joined"  # one more take changes every file in there, see takes.py
     return "some" if joined or set(was.values()) & set(now.values()) else "all"
+
+
+def stop_at_another(report, source, way=""):
+    """before a check: last week's names and song times must not be used for another recording in the same folder"""
+    f = report / "results.json"
+    if f.is_file() and sound(json.loads(f.read_text(encoding="utf-8")), source, report) == "all":
+        raise SystemExit(
+            f"Another recording is in {source} now, and the report in {report} belongs to the one before. "
+            f"Give the new recording a folder of its own{way}.\n"
+            "If it is the same recording and every track was exported again, delete results.json in the folder of the report and run this again."
+        )
 
 
 def load(found, report, source, label, more=""):

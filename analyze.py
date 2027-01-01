@@ -70,6 +70,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
     source = takes.join(source, out / "joined") or source
+    unchanged.stop_at_another(out, source, ", or name another folder for its report with --out")
     if not conf.exists():
         tracks = setup_file.one_take(setup_file.find_tracks(source))
         print(f"{len(tracks)} tracks found. Looking for the songs.")
