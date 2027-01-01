@@ -737,3 +737,46 @@ def test_a_report_with_other_people_than_the_ones_who_were_checked(tmp_path):
     os.utime(report / "practice" / "1-1.html")
     got = site_of(tmp_path / "site", report)["January"]
     assert sorted(got) == ["Cara", "Piano", "everyone"] and "practice" in got["Cara"] and "practice" not in got["Piano"]
+
+
+def test_files_that_were_joined_again_and_not_checked_yet(tmp_path, monkeypatch):
+    """until analyze.py is through, the site would cut the new sound under the old names and marks"""
+    import analyze
+    import make_practice
+
+    from trackcheck import check, intune
+    from trackcheck import report as pages
+
+    usb, report = tmp_path / "usb", tmp_path / "usb report"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660)
+    to = takes.join(usb, report / "joined", lambda _: None)
+    finished(report, to, ["Ben", "Ann"], ["Ann.wav = voice, Ben", "Ben.wav = voice, Ann"])  # somebody corrected the names first
+    moved.follow(report / "setup.txt")
+    takes.join(usb, to)
+    got = lambda: sorted(site_of(tmp_path / "site", report)["usb report"])
+    assert got() == ["Ann", "Ben", "everyone"]
+    for stamp in ("1003", "1021"):  # and then the files
+        take(usb, stamp, 12, Ann=660, Ben=440)
+
+    def analyzed(works=True):
+        monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+        monkeypatch.setattr(check, "analyze", (lambda setup, *_: (check.Sources(setup), [], [], None)) if works else (lambda *_: 1 / 0))
+        analyze.main()
+
+    monkeypatch.setattr(check, "judge", lambda *_: {})
+    monkeypatch.setattr(check, "mix_levels", lambda *_: [])
+    monkeypatch.setattr(intune, "clips", lambda *_: None)
+    monkeypatch.setattr(pages, "write_all", lambda *_: [])
+    for step in (lambda: takes.join(usb, to, lambda _: None), analyzed, lambda: analyzed(works=False)):
+        try:
+            step()  # it is joined, it asks about the names, and the check breaks off
+        except ZeroDivisionError:
+            pass
+        with pytest.raises(SystemExit, match='"usb report" .* were changed after the check. Run analyze.py again'):
+            got()
+        monkeypatch.setattr(sys, "argv", ["make_practice", str(report)])
+        with pytest.raises(SystemExit, match="changed after the check"):
+            make_practice.main()
+    analyzed()
+    assert got() == ["Ann", "Ben", "everyone"]

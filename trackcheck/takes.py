@@ -78,6 +78,17 @@ def save(to, kept):
     os.replace(part, f)
 
 
+def unchecked(report):
+    """were files joined again after the check? Then the names, the marks and the practice pages of this report may belong to another sound"""
+    return read(Path(report) / "joined").get("unchecked", False)
+
+
+def checked(report):
+    to = Path(report) / "joined"
+    if unchecked(report):
+        save(to, dict(read(to), unchecked=False))
+
+
 def sound(files):
     """{take: fingerprint} of one person, without the names of the files"""
     return {take: mark for take, (_, mark) in (files or {}).items()}
@@ -216,6 +227,8 @@ def join(source, to, say=print, on=None, one=False):
     if left and min(sum(need), sum(need) - old + max(need)) * 1.05 > shutil.disk_usage(to).free:
         raise SystemExit(f"There is not enough room in {to}: this needs {sum(need) / 1e9:.1f} GB.")
     kept["wrote"] = sorted(wrote | set(use))
+    if (to.parent / "results.json").exists():
+        kept["unchecked"] = True
     save(to, kept)  # before the first file changes, and after each one: a run that broke off goes on with the next
     for who in wrote - set(use):
         (to / f"{who}.wav").unlink(missing_ok=True)

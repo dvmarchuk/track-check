@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, website_page
+from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, takes, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
@@ -212,6 +212,8 @@ def read_service(site, label, report, say):
     found = setup_file.finished(report)
     if "places" not in found:
         raise SystemExit(f"\"{label}\" was checked with an older version. Run analyze.py on its tracks again (it takes seconds), then this.")
+    if takes.unchecked(report):
+        raise SystemExit(f"The files of \"{label}\" ({report}) were changed after the check. Run analyze.py again, then this.")
     source = Path(found["source"])
     if not source.exists():
         raise SystemExit(f"The tracks of \"{label}\" are not where they were: {source}")

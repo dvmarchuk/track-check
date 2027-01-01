@@ -103,6 +103,7 @@ def main():
     found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets} if stream else None
     intune.clips(out, songs, found, check.R24)
     pages = report.write_all(out, setup, src, songs, offsets, stream, found)
+    takes.checked(out)
     print(f"Done in {time.time() - t:.0f} seconds:")
     for f in pages:
         print(f"  {out / f}")

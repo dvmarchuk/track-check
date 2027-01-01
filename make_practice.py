@@ -25,12 +25,14 @@ def main():
     p.add_argument("--language", help="the language of the songs, such as en or ru. Better given: close languages get mixed up")
     p.add_argument("--model", default="small", help="the faster-whisper model, its name or folder (default: small)")
     a = p.parse_args()
-    from trackcheck import check, practice, practice_page, setup_file, words
+    from trackcheck import check, practice, practice_page, setup_file, takes, words
     from trackcheck.check import R24
 
     report = Path(a.report).expanduser().resolve()
     if not (report / "results.json").is_file():
         p.error(f"{report} is not a finished report. Run analyze.py first and give the folder it wrote")
+    if takes.unchecked(report):
+        raise SystemExit("The files of this recording were changed after the check. Run analyze.py again, then this.")
     found = setup_file.finished(report)
     if a.notes:
         found["voice_notes"] = check.json.loads(Path(a.notes).read_text(encoding="utf-8"))
