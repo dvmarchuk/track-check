@@ -692,3 +692,48 @@ def test_an_answer_with_a_name_written_in_two_ways(tmp_path):
     data, track = service()
     answers.put(tmp_path, data, {ONE: "p1"}, said.append)
     assert said == [] and [w["state"] for w in track["wrong"]] == ["agree"]
+
+
+def finished(report, source, tracks, lines, **more):
+    """a finished report of one song without any notes. tracks: the people who were checked"""
+    report.mkdir(exist_ok=True)
+    (report / "setup.txt").write_text("\n".join(["[tracks]", *lines, "", "[songs]", "0:00-0:12 One", ""]), encoding="utf-8")
+    found = dict(source=str(source), tracks=tracks, places=[], voice_notes=[], melody_notes=[], apart={}, songs=[dict(start=0, end=12, title="One")])
+    (report / "results.json").write_text(json.dumps(dict(found, **more)), encoding="utf-8")
+    return report
+
+
+def site_of(folder, *reports):
+    """builds the site: {service: {who: their track in its one song}}"""
+    from trackcheck import website
+
+    site = website.Site(folder)
+    site.services = [(r.name, r) for r in reports]
+    site.save()
+    for d in ("upload/a", "upload/c", "cache"):
+        (folder / d).mkdir(parents=True, exist_ok=True)
+    return {r.name: {t["who"]: t for t in website.read_service(site, r.name, r, lambda _: None)[0]["songs"][0]["tracks"]} for r in reports}
+
+
+def tones(folder, *names):
+    for k, name in enumerate(names):
+        channels(folder / name, 440 + 110 * k)
+    return folder
+
+
+def test_a_report_with_other_people_than_the_ones_who_were_checked(tmp_path):
+    """practice pages go by the place in the list of people, so nobody may come into it, leave it or trade places after the check"""
+    usb = tones(tmp_path / "usb", "#1 Anna.wav", "Cara.wav", "Piano.wav")
+    both = ["Cara.wav = voice, Cara", "Piano.wav = keys, Piano"]
+    report = finished(tmp_path / "January", usb, ["Cara", "Piano"], ["#1 Anna.wav = voice, #1 Anna", *both])  # an older version took #1 for a comment
+    (report / "practice").mkdir()
+    (report / "practice" / "1-1.html").write_text("Cara sings", encoding="utf-8")
+    with pytest.raises(SystemExit, match='names in setup.txt of "January" are not the ones that were checked'):
+        site_of(tmp_path / "site", report)
+    finished(report, usb, ["Cara", "Piano"], ["Cara.wav = voice, Piano", "Piano.wav = voice, Cara"])
+    with pytest.raises(SystemExit, match="not the ones that were checked"):
+        site_of(tmp_path / "site", report)
+    finished(report, usb, ["Cara", "Piano"], both)
+    os.utime(report / "practice" / "1-1.html")
+    got = site_of(tmp_path / "site", report)["January"]
+    assert sorted(got) == ["Cara", "Piano", "everyone"] and "practice" in got["Cara"] and "practice" not in got["Piano"]

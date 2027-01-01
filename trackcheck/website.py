@@ -227,8 +227,8 @@ def read_service(site, label, report, say):
     if {ALL, STREAM} & {n.lower() for n in names}:
         raise SystemExit(f"setup.txt of \"{label}\": call the track something other than \"Everyone\" or \"Stream\".")
     gone = {u["who"] for u in found["voice_notes"] + found["melody_notes"]} - set(names)
-    if gone:
-        raise SystemExit(f"The names in setup.txt of \"{label}\" were changed after the check. Run analyze.py again, then this.")
+    if gone or found.get("tracks", names) != names:  # practice pages go by the place in this list: one more person in it, and they are somebody else's
+        raise SystemExit(f"The names in setup.txt of \"{label}\" are not the ones that were checked. Run analyze.py again, then this.")
     stamp = [[*audio.identity(t.path), t.channel] for t in src.single + src.drums]
 
     stamp_of = lambda f: [f.stat().st_size, int(f.stat().st_mtime)]
