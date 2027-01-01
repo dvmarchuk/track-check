@@ -820,3 +820,45 @@ def test_an_old_report_of_a_folder_that_stops_today(tmp_path):
         with pytest.raises(SystemExit, match=why):
             one_step.write_setup(tmp_path / "new" / "setup.txt", source, None)
     assert [t.label for t in setup_file.find_tracks(many)] == ["channel 1", "channel 2", "channel 3"]
+
+
+def test_files_that_were_missing_for_one_run(tmp_path):
+    """the titles and names that somebody wrote come back with them, and no older copy of setup.txt is ever written over"""
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    ask = f"{setup_file.ASK}The singing stops from {{}} to {{}}. Are these two songs?"
+    lines = ["[tracks]", "Ann.wav = melody, Anna M", "Ben.wav = voice, Ben", "", "[songs]", "0:00-0:12 One"]
+    conf.write_text("\n".join([*lines, ask.format("0:20", "0:22"), "0:17-0:29 Second title {3}", ""]), encoding="utf-8")
+    assert moved.follow(conf) == []
+    copies = {}
+
+    def again(*away, **more):
+        """one run without some files. Returns what it says and the lines of setup.txt"""
+        for name in away:
+            for f in usb.glob(name):
+                f.rename(tmp_path / f.name)
+        for stamp, seconds in more.items():
+            take(usb, stamp[1:], seconds, Ann=440, Ben=660)
+        takes.join(usb, to, lambda _: None)
+        news = "\n".join(moved.follow(conf))
+        moved.seen(conf)
+        for f, text in copies.items():
+            assert f.read_text(encoding="utf-8") == text
+        copies.update({f: f.read_text(encoding="utf-8") for f in tmp_path.glob("setup.txt.before*")})
+        return news, conf.read_text(encoding="utf-8").strip().splitlines()
+
+    news, got = again("*_1021*")
+    assert got == lines and "kept as setup.txt.before." in news
+    for f in tmp_path.glob("*_1021.wav"):
+        f.rename(usb / f.name)
+    news, got = again(_0955=3)  # and one that is earlier, so that everything is 8 seconds later
+    assert [x for x in got if "0955" not in x and "09:55" not in x][5:] == ["0:08-0:20 One", ask.format("0:28", "0:30"), "0:25-0:37 Second title {3}"], got
+    assert "titles from then: 10:21." in news and "kept as setup.txt.before 2." in news
+    news, got = again("Ann*")
+    assert "Anna M" not in "\n".join(got) and "kept as setup.txt.before 3." in news
+    for f in tmp_path.glob("Ann*.wav"):
+        f.rename(usb / f.name)
+    news, got = again()
+    assert "Ann.wav = melody, Anna M" in got and "kept as setup.txt.before 4." in news and len(copies) == 4
