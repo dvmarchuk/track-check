@@ -527,15 +527,16 @@ def _timing(src, r, a, b):
     if not r["drums"] or len(r["drums"]["hits"]) < 30:
         return []
     hits, out = r["drums"]["hits"], []
+    luck = lambda n: 1 + 9 / np.sqrt(n)  # how clear it gets by chance, with notes that have nothing to do with the drums
     for part in ("bass", "keys", "guitar"):
         for t, q in zip(getattr(src, part), r[part]):
             ms, clear, n = rhythm.against_drums(q["attacks"], hits, a, b)
-            if n < 20 or clear < 1.4:
+            if n < 20 or clear < luck(n):
                 continue
             parts = []
             for s in np.arange(a, b - 19, 10):
                 x, c, k = rhythm.against_drums(q["attacks"], hits, s, s + 20)
-                if c > 1.5 and k >= 15:
+                if k >= 15 and c > luck(k):
                     parts.append((float(s), x))
             out.append(dict(who=t.name, part=part, ms=ms, parts=parts))
     return out

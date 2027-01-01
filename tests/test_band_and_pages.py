@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from trackcheck import audio, check, chords, demo, levels, report, setup_file
+from trackcheck import audio, check, chords, demo, levels, report, rhythm, setup_file
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -168,3 +168,25 @@ def test_a_major_seventh_chord_that_leaves_its_root_to_the_bass():
     assert listed(("C", 1)) == {(1, True, True)}
     assert listed(("Em", 5)) == {(5, True, True)}
     assert listed(("Em", 3)) == {(3, True, True)}
+
+
+def test_a_song_without_drums_gets_no_timing():
+    class src:
+        bass, keys, guitar = [setup_file.Track("b.wav", None, "bass", "Bass", "b")], [], []
+
+    def timing(hits, times):
+        notes = np.c_[times, np.full(len(times), 0.5)]
+        r = dict(drums=dict(hits=hits), bass=[dict(attacks=notes)], keys=[], guitar=[])
+        return [(t["ms"], len(t["parts"])) for t in check._timing(src, r, 0, 45)]
+
+    beats = np.arange(1, 44, 0.7)
+    for seed in range(6):
+        g = np.random.default_rng(seed)
+        played = np.sort(beats + g.normal(0, 0.004, len(beats)))
+        open_mic, _ = rhythm.drum_hits(g.normal(0, 2e-4, 45 * RATE), RATE)
+        assert len(open_mic) > 100
+        for n in (30, 45, 60):
+            assert timing(open_mic, played[:n]) == [], (seed, n)
+        real = np.c_[np.sort(np.r_[beats, beats + 0.35]) + g.normal(0, 0.003, 2 * len(beats)), np.ones(2 * len(beats))]
+        (ms, parts), = timing(real, played + 0.03)
+        assert ms == pytest.approx(30, abs=4) and parts == 3
