@@ -422,3 +422,46 @@ def test_it_stops_once_after_a_change(tmp_path, monkeypatch, capsys, program):
     said = capsys.readouterr().out
     assert "changed since setup.txt was written" in said and "New, with a line of their own: Cara.wav." in said and str(conf) in said
     assert start("--yes") and "changed since" not in capsys.readouterr().out
+
+
+def quiet_files(folder, *names, channels=1, loud=0.1):
+    folder.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        sf.write(folder / n, np.full((48000, channels), loud), 48000)
+    return folder
+
+
+def test_a_file_name_that_begins_with_a_number_sign(tmp_path):
+    """it is a track, not a comment. A line that somebody switched off with # stays a comment"""
+    usb, conf = quiet_files(tmp_path / "usb", "#1 Anna.wav", "#2 Ben.wav", "#4.wav", "Bass.wav"), tmp_path / "setup.txt"
+    setup_file.write(conf, setup_file.Setup(setup_file.find_tracks(usb), [setup_file.Song(0, 30, "One")]))
+    got = lambda: [(t.label, t.role, t.name) for t in setup_file.load(conf, usb).tracks]
+    assert got() == [("#1 Anna.wav", "voice", "Anna"), ("#2 Ben.wav", "voice", "Ben"), ("#4.wav", "voice", "#4"), ("Bass.wav", "bass", "Bass")]
+    text = conf.read_text(encoding="utf-8").replace("Bass.wav ", "#Bass.wav ").replace("voice, Anna", "melody, Hanna")
+    conf.write_text(text, encoding="utf-8")
+    assert got() == [("#1 Anna.wav", "melody", "Hanna"), ("#2 Ben.wav", "voice", "Ben"), ("#4.wav", "voice", "#4")]
+    T = setup_file.find_tracks(usb)
+    assert one_step.carry(T, one_step.remembered(conf, {t.label for t in T})) == ["Bass.wav"] and (T[0].role, T[0].name) == ("melody", "Hanna")
+
+
+def test_the_new_link_of_somebody_whose_name_begins_with_a_number_sign(tmp_path):
+    from trackcheck import website
+
+    site = website.Site(tmp_path / "site")
+    site.links = {"#4": 2, "Anna": 3}
+    site.save()
+    assert website.Site(tmp_path / "site").links == {"#4": 2, "Anna": 3}  # else the old link would work again
+
+
+def test_a_number_sign_in_the_takes_of_a_mixer(tmp_path):
+    """the line of such a file goes when its person is gone"""
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, **{"#1 Anna": 440, "#2 Ben": 660})
+    takes.join(usb, to, lambda _: None)
+    conf.write_text("[tracks]\n#1 Anna.wav = voice, Anna\n#2 Ben.wav = voice, Ben\n\n[songs]\n0:00-0:12 One\n", encoding="utf-8")
+    assert moved.follow(conf) == []
+    for f in usb.glob("#1*"):
+        f.unlink()
+    takes.join(usb, to, lambda _: None)
+    assert any("no sound from them now: Anna." in n for n in moved.follow(conf)) and "Anna.wav" not in conf.read_text(encoding="utf-8")

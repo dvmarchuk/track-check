@@ -107,7 +107,8 @@ def _before(to, conf, now):
         if was == _starts(now) and (total, rate) == (_total(now), now["rate"]):  # nothing says that it isn't the same, so it stays
             return dict(now, people={w: now["people"][w] for w in ours if w in now["people"]}, wrote=ours, setup=dict(now, people={w: {} for w in ours}))
         return dict(wrote=ours, setup=dict(rate=rate, takes=takes, people={w: {} for w in ours}))
-    labels = one_step.remembered(conf) if conf.exists() else {}
+    files = {file for takes in now["people"].values() for file, _ in takes.values()}
+    labels = one_step.remembered(conf, files) if conf.exists() else {}
     names = [NAME.fullmatch(Path(label).stem) for label in labels]
     if not labels or not all(names) or len({m.groups()[1:] for m in names}) > 1:
         return {}

@@ -86,15 +86,18 @@ def bring(source, keep, label, say=print):
     return home if source.is_dir() else todo[0][1]
 
 
-def remembered(conf):
-    """{file name: (role, name)} of an earlier setup.txt, whose tracks may be gone by now"""
+def remembered(conf, labels=()):
+    """
+    {file name: (role, name)} of an earlier setup.txt, whose tracks may be gone by now. labels: the files of today. A line that begins with #
+    was switched off by somebody, unless one of them is called that
+    """
     out, part, was = {}, None, None
     for line in map(str.strip, Path(conf).read_text(encoding="utf-8-sig").splitlines()):
         if re.fullmatch(r"\[\w+\]", line):
             part = line[1:-1].lower()
         elif line.startswith(setup_file.ASK + setup_file.NOTHING):
             was = line.rstrip(").").rpartition("(")[2]  # this microphone was off that day, but it is still theirs
-        elif part == "tracks" and line and not line.startswith("#"):
+        elif part == "tracks" and line and (not line.startswith("#") or line.rpartition(" = ")[0].strip() in labels):
             left, _, right = line.rpartition(" = ")
             role, _, name = right.partition(",")
             role = was if was in setup_file.ROLES and role.strip().lower() == "skip" else role.strip().lower()
@@ -146,7 +149,7 @@ def carry(tracks, old, known=()):
 def write_setup(conf, tracks, last, stream=None, known=()):
     """setup.txt with what was known last time; returns the tracks nobody knows yet"""
     T = setup_file.find_tracks(tracks)
-    old = remembered(last / "setup.txt") if last and (last / "setup.txt").is_file() else {}
+    old = remembered(last / "setup.txt", {t.label for t in T}) if last and (last / "setup.txt").is_file() else {}
     new = carry(T, old, known)
     conf.parent.mkdir(parents=True, exist_ok=True)
     s = setup_file.Setup(T, songs.find(T), Path(stream).expanduser().resolve() if stream else None)

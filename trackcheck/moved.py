@@ -60,7 +60,7 @@ def _tracks(lines, to, was, now, last, news):
             continue
         left, _, right = line.rpartition(" = ")
         who, (role, _, name) = of.get(left.strip()), right.partition(",")
-        if line.strip().startswith("#") or not left:
+        if line.strip().startswith("#") and not who or not left:
             out += [*doubt, line]
         elif who and (who not in now["people"] or was.get("single") and doubt and doubt[0].startswith(ASK + NOTHING)):
             gone += [name.strip().rstrip("?") or who] if who not in now["people"] else []  # who was off in the single take and is on now gets a new line
@@ -71,7 +71,7 @@ def _tracks(lines, to, was, now, last, news):
         doubt = []
     new = [t for t in setup_file.find_tracks(to) if t.label not in roles and (t.path.stem not in was["people"] or was.get("single"))]
     here = {name.casefold() for _, name in roles.values()}
-    old = one_step.remembered(last / "setup.txt") if last and (last / "setup.txt").is_file() else {}
+    old = one_step.remembered(last / "setup.txt", {t.label for t in new}) if last and (last / "setup.txt").is_file() else {}
     one_step.carry(new, {k: v for k, v in old.items() if v[1].casefold() not in here})
     end = next((i for i in range(len(out), 0, -1) if out[i - 1].strip()), 0)
     wide = max(map(len, [*roles, *(t.label for t in new)]), default=0)

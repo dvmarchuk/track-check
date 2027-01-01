@@ -73,7 +73,8 @@ class Site:
         part = None
         for n, raw in enumerate(self.conf.read_text(encoding="utf-8-sig").splitlines(), 1):
             line = raw.strip()
-            if not line or line.startswith("#"):
+            person = part == "links" and re.fullmatch(r"#.* = \d+", line)  # somebody can be called "#4", and a link that was taken back stays dead
+            if not line or line.startswith("#") and not person:
                 continue
             if re.fullmatch(r"\[\w+\]", line):
                 part = line[1:-1].lower()

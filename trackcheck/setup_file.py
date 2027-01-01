@@ -91,7 +91,7 @@ def guess_role(name):
 
 def pretty(stem):
     stem = re.sub(r"([\s_\-]+ch\d+)?[\s_\-]+start[\s_\-]+\d{6}[\s_\-]+\d{4,6}$", "", stem, flags=re.I)  # a mixer's channel, day and time
-    s = re.sub(r"^\s*(track|ch|channel|audio)?[\s_\-]*\d+[\s_\-.]*", "", stem, flags=re.I)
+    s = re.sub(r"^[\s#]*(track|ch|channel|audio)?[\s_\-#]*\d+[\s_\-.]*", "", stem, flags=re.I)
     s = re.sub(r"\s+\d{4}(?=\s*\[\d{4}-)", "", s)  # Ableton's take number
     s = re.sub(r"[\s_\-]*(\[?\d{4}[-_ ]\d\d[-_ ]\d\d.*|\d{5,})$", "", s)
     return re.sub(r"[_]+", " ", s).strip() or stem
@@ -180,7 +180,8 @@ def load(path, source, guesses=False):
     s, part, ask = Setup(), None, ""
     for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
-        if not line or line.startswith("#"):
+        named = part == "tracks" and line.rpartition(" = ")[0].strip() in known  # a file can be called "#1 Anna.wav"
+        if not line or line.startswith("#") and not named:
             ask = line[len(ASK) :] if line.startswith(ASK) else ask
             continue
         if re.fullmatch(r"\[\w+\]", line):
