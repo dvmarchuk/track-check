@@ -22,31 +22,32 @@ def main():
     p.add_argument("--keep", help='the folder on this computer that keeps the recordings (default: where the last one is, or "Recordings")')
     p.add_argument("--stream", help="the finished mix of the same service, to see how loud everyone was in it")
     p.add_argument("--practice", action="store_true", help="make practice pages too (done by itself when the last service had them)")
-    p.add_argument("--yes", action="store_true", help="setup.txt is right, don't ask. Without a look only when every track is known from last time")
+    p.add_argument("--yes", action="store_true", help="you looked at setup.txt and it is right, so don't ask. The first run always asks or stops")
     p.add_argument("--online", action="store_true", help="put the site online at the end with the vercel program, if it is installed")
     p.add_argument("--no-piano-model", action="store_true", help="skip the optional piano model even if it is installed")
     a = p.parse_args()
-    from trackcheck import one_step, recording, setup_file, website
+    from trackcheck import one_step, recording, setup_file, takes, website
 
     source = Path(a.tracks).expanduser().resolve()
     if not source.exists():
         p.error(f"not found: {source}")
-    setup_file.one_take(setup_file.find_tracks(source))  # says right away when this is not one recording with separate tracks
+    takes.look(source)  # says right away when this is not a recording with separate tracks
     last, keep, site = one_step.places(a.site, a.keep)
     label = a.label or one_step.day(source)
     say = lambda n, what: print(f"\n{n} of 5  {what}", flush=True)
 
     say(1, "The tracks")
     tracks = one_step.bring(source, keep, label)
+    report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
+    tracks = takes.join(tracks, report / "joined") or tracks
     for line in recording.text(*recording.check(setup_file.find_tracks(tracks), [])).splitlines():
         print(f"  {line}")
 
     say(2, "Who is on which track, and where the songs are")
-    report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     conf, looked = report / "setup.txt", (report / "setup.txt").exists()
     new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream)
     print(one_step.show(conf, tracks, new if last else ()))
-    if not (a.yes and (looked or not new)) and not (report / "results.json").exists():
+    if not (a.yes and looked) and not (report / "results.json").exists():
         try:
             if not sys.stdin.isatty():
                 raise EOFError

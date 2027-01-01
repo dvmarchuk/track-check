@@ -1,12 +1,13 @@
 """What new_service.py needs: bringing the tracks to this computer, and the names and roles from the service before."""
 
+import difflib
 import os
 import re
 import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import setup_file
+from . import setup_file, songs
 
 SITE = "recordings site"
 LOOK = 1 << 20  # bytes
@@ -85,60 +86,112 @@ def bring(source, keep, label, say=print):
 
 def remembered(conf):
     """{file name: (role, name)} of an earlier setup.txt, whose tracks may be gone by now"""
-    out, part = {}, None
+    out, part, was = {}, None, None
     for line in map(str.strip, Path(conf).read_text(encoding="utf-8-sig").splitlines()):
         if re.fullmatch(r"\[\w+\]", line):
             part = line[1:-1].lower()
+        elif line.startswith(setup_file.ASK + setup_file.NOTHING):
+            was = line.rstrip(").").rpartition("(")[2]  # this microphone was off that day, but it is still theirs
         elif part == "tracks" and line and not line.startswith("#"):
             left, _, right = line.rpartition(" = ")
             role, _, name = right.partition(",")
-            if left and role.strip().lower() in setup_file.ROLES:
-                out[left.strip()] = (role.strip().lower(), name.strip())
+            role = was if was in setup_file.ROLES and role.strip().lower() == "skip" else role.strip().lower()
+            if left and role in setup_file.ROLES:
+                out[left.strip()] = (role, name.strip())
+            was = None
     return out
 
 
-def carry(tracks, old):
+def near(name, names):
+    """the one of `names` that is spelled nearly the same, such as Keyboard for Keybord. Vox 1 and Vox 2 are two people"""
+    number = lambda n: re.findall(r"\d+", n)
+    low = {n.casefold(): n for n in names if number(n) == number(name) and n.casefold() != name.casefold()}
+    found = difflib.get_close_matches(name.casefold(), low, 1, 0.75)
+    return low[found[0]] if found else None
+
+
+def carry(tracks, old, known=()):
     """gives every track the role and name it had last time; returns the tracks that were not there then. A mixer names its files the
-    same way every time, except for a number or a date in front or behind"""
+    same way every time, except for a number or a date in front or behind. A name that is only nearly the same gets a question mark, because
+    Anna is not always Hanna. known: more names that are in use, without a role"""
     bare = lambda label: setup_file.pretty(Path(label).stem).casefold()
     once = lambda names: {k for k in names if names.count(k) == 1}
     safe = once([bare(t.label) for t in tracks]) & once([bare(k) for k in old])
-    by, new = {bare(k): v for k, v in old.items()}, []
+    by, left, new = {bare(k): v for k, v in old.items()}, [], []
     for t in tracks:
         was = old.get(t.label) or (by.get(bare(t.label)) if bare(t.label) in safe else None)
         if was:
             t.role, t.name = was[0], was[1] or t.name
         else:
+            left.append(t)
+    names = {name.casefold(): (role, name) for role, name in [(None, n) for n in known] + list(old.values())}
+    for t in [t for t in left if t.name.casefold() in names]:
+        role, t.name = names[t.name.casefold()]
+        t.role = role or t.role
+        left.remove(t)
+    here = {t.name.casefold() for t in tracks if t not in left}
+    free = {spelled: v for v in names.values() for spelled in (v[1], *(bare(k) for k in old if old[k] == v)) if v[1].casefold() not in here}
+    for t in left:
+        like = near(t.name, free)
+        if like:
+            role, name = free[like]
+            t.role, t.name, t.ask = role or t.role, f"{name}?", f"Nearly the same as {name}, a name you have already. Is it the same?"
+        else:
             new.append(t.label)
     return new
 
 
-def write_setup(conf, tracks, last, stream=None):
+def write_setup(conf, tracks, last, stream=None, known=()):
     """setup.txt with what was known last time; returns the tracks nobody knows yet"""
     T = setup_file.find_tracks(tracks)
     old = remembered(last / "setup.txt") if last and (last / "setup.txt").is_file() else {}
-    new = carry(T, old)
+    new = carry(T, old, known)
     conf.parent.mkdir(parents=True, exist_ok=True)
-    s = setup_file.Setup(T, setup_file.find_songs(T), Path(stream).expanduser().resolve() if stream else None)
+    s = setup_file.Setup(T, songs.find(T), Path(stream).expanduser().resolve() if stream else None)
     setup_file.write(conf, s, "The names and roles come from the service before." if old else "")
     return new
 
 
-def show(conf, tracks, new=()):
-    s = setup_file.load(conf, tracks)
+def show(conf, tracks, new=(), guesses=True):
+    """what is in setup.txt, with the questions. guesses=False: somebody has looked at it, so a name that is still a guess stops"""
+    s = setup_file.load(conf, tracks, guesses)
     w, n = max(len(t.label) for t in s.tracks), max(len(t.name) for t in s.tracks)
-    rows = [f"  {t.label:{w}}  {t.name:{n}}  {t.role}" + ("   <- new, not in the service before" if t.label in new else "") for t in s.tracks]
-    return "\n".join(rows + [""] + [f"  {setup_file.clock(q.start)}-{setup_file.clock(q.end)}  {q.title}" for q in s.songs])
+    why = lambda x: f"   <- {x.ask}" if x.ask and guesses else ""
+    rows = [f"  {t.label:{w}}  {t.name:{n}}  {t.role}" + ("   <- new, not in the service before" if t.label in new else why(t)) for t in s.tracks]
+    return "\n".join(rows + [""] + [f"  {setup_file.clock(q.start)}-{setup_file.clock(q.end)}  {q.title}{why(q)}" for q in s.songs])
+
+
+def answer(conf, track, yes):
+    """writes down whether a track is the person it was taken for"""
+    name = track.name.rstrip("?") if yes else setup_file.pretty(Path(track.label).stem)
+    lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
+    for i, line in enumerate(lines):
+        if line.rpartition(" = ")[0].strip() == track.label:
+            role = track.role if yes else setup_file.guess_role(name)
+            lines[i] = f"{line.rpartition(' = ')[0]} = {role}, {name}"
+            if lines[i - 1].startswith(setup_file.ASK):
+                lines[i - 1] = "#"
+    Path(conf).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def ask(conf, tracks, read=input, say=print):
     """the one question. A wrong name would show one person's voice to another, so somebody has to look"""
     say("\nEvery person sees only the track with their own name, so the names have to be right.")
+    try:
+        guesses = [t for t in setup_file.load(conf, tracks, guesses=True).tracks if t.name.endswith("?")]
+    except SystemExit:
+        guesses = []  # a line can't be read; that is said below
+    for t in guesses:
+        said = ""
+        while said not in ("y", "n"):
+            said = read(f"Is {t.label} the same as {t.name.rstrip('?')}? y or n: ").strip().lower()[:1]
+        answer(conf, t, said == "y")
+    say("The songs are a guess: look at the start and the end of each one.")
     say(f"Did somebody else sing this time, or is a song missing or without a title? Fix it in this file and save it:\n  {conf}")
     while True:
         read("Press Enter when everything above, or in the file, is right. ")
         try:
-            say(show(conf, tracks))
+            say(show(conf, tracks, guesses=False))
             return
         except SystemExit as e:
             say(f"{e}\nFix that line and save the file.")

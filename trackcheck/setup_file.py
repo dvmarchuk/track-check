@@ -17,9 +17,11 @@ GUESS = [
               r"\bperc(ussion)?\b|\bcajon|\bshaker|барабан|кахон"),
     ("bass", r"\bbass|bass\b|\bбас\b"),
     ("melody", r"violin|\bviola|\bflute|\bsax|trumpet|\bhorn|clarinet|\boboe|\bcello|скрипк|флейт|саксофон|\bтруб"),
-    ("keys", r"piano|\w*pno\b|\bkeys?\b|keyboard|\bep\b|rhodes|\bnord\b|synth|\borgan|\bpads?\b|пиан|клавиш|синтез|\bорган"),
+    ("keys", r"piano|\w*pno\b|\bkeys?\b|\bkeyb\w*|\bep\b|rhodes|\bnord\b|synth|\borgan|\bpads?\b|пиан|клавиш|синтез|\bорган"),
     ("guitar", r"guitar|gtr|\be?ac(oustic)?\b|\belec|гитар"),
 ]
+NOTHING = "Nothing came in here"
+ASK = "# ? "  # a line above a track or a song: what to look at
 HEAD = """\
 # Fix this file, then run the same command again.
 #
@@ -31,6 +33,7 @@ HEAD = """\
 #   drums    any drum track; several are added together
 #   melody   an instrument that plays one note at a time, such as violin, flute or sax
 #   skip     leave it out: click, talkback, room mics, a preacher, spare tracks
+#   A name with a question mark, such as "Anna?", is a guess. Take the question mark away if it is right, or write the right name.
 #
 # [songs]   start-end  title      (times in the recording; add {3} after the title for a song counted in 3)
 #
@@ -46,6 +49,7 @@ class Track:
     role: str
     name: str
     label: str
+    ask: str = ""
 
 
 @dataclass
@@ -54,6 +58,7 @@ class Song:
     end: float
     title: str
     beats: int = 4
+    ask: str = ""  # what to look at, when it is a guess
 
 
 @dataclass
@@ -85,6 +90,7 @@ def guess_role(name):
 
 
 def pretty(stem):
+    stem = re.sub(r"([\s_\-]+ch\d+)?[\s_\-]+start[\s_\-]+\d{6}[\s_\-]+\d{4,6}$", "", stem, flags=re.I)  # a mixer's channel, day and time
     s = re.sub(r"^\s*(track|ch|channel|audio)?[\s_\-]*\d+[\s_\-.]*", "", stem, flags=re.I)
     s = re.sub(r"\s+\d{4}(?=\s*\[\d{4}-)", "", s)  # Ableton's take number
     s = re.sub(r"[\s_\-]*(\[?\d{4}[-_ ]\d\d[-_ ]\d\d.*|\d{5,})$", "", s)
@@ -94,7 +100,8 @@ def pretty(stem):
 def one_take(tracks):
     """
     Some mixers make a new set of files each time record is pressed, with the date and the time in the names:
-    Anna_Ch8_Start_060130_1003.wav, Anna_Ch8_Start_060130_1021.wav. Read together, every take would be a singer of its own.
+    Anna_Ch8_Start_060130_1003.wav, Anna_Ch8_Start_060130_1021.wav. Read together, every take would be a singer of its own. takes.join()
+    puts them together when it can read the names; this stops for the ones it can't.
     """
     stamp = re.compile(r"\d{6,}(?:[-_. :]+\d+)*|\d+(?:[-_. :]+\d{2,})+")
     takes = {}
@@ -149,57 +156,28 @@ def loudness(tracks, step=0.5):
     return np.stack([np.pad(r, (0, m - len(r)), constant_values=-120) for r in rows])
 
 
-def find_songs(tracks, step=0.5):
-    """stretches of at least a minute where two or more instruments, or most of the singers, are on"""
-    use = [t for t in tracks if t.role != "skip"]
-    if not use:
-        return []
-    L = loudness(use, step)
-    on = L > np.maximum(np.percentile(L, 97, axis=1) - 28, -65)[:, None]
-    k = np.ones(int(4 / step))
-    on = np.array([np.convolve(r, k, "same") >= 1 for r in on])
-    band = np.array([t.role != "voice" for t in use])
-    need = min(2, band.sum())
-    music = on[band].sum(0) >= need if need else on.sum(0) >= max(1, len(use) // 2)
-    runs, i = [], 0
-    while i < len(music):
-        if not music[i]:
-            i += 1
-            continue
-        j = i
-        while j < len(music) and music[j]:
-            j += 1
-        if runs and (i - runs[-1][1]) * step < 6:
-            runs[-1][1] = j
-        else:
-            runs.append([i, j])
-        i = j
-    total = len(music) * step
-    for shortest in (60, 15):
-        good = [r for r in runs if (r[1] - r[0]) * step >= shortest]
-        if good:
-            break
-    return [Song(max(0, a * step), min(total, b * step), f"Song {n + 1}") for n, (a, b) in enumerate(good)]
-
-
 def write(path, setup, note=""):
     w = max((len(t.label) for t in setup.tracks), default=0)
     lines = [HEAD + (f"#\n# {note}\n" if note else ""), "[tracks]"]
-    lines += [f"{t.label:{w}} = {t.role}, {t.name}" for t in setup.tracks]
-    lines += ["", "[songs]"] + [
-        f"{clock(s.start)}-{clock(s.end)} {s.title}" + (f" {{{s.beats}}}" if s.beats != 4 else "") for s in setup.songs
-    ]
+    ask = lambda x: [f"{ASK}{x.ask}"] if x.ask else []
+    for t in setup.tracks:
+        lines += [*ask(t), f"{t.label:{w}} = {t.role}, {t.name}"]
+    lines += ["", "[songs]"]
+    for s in setup.songs:
+        lines += [*ask(s), f"{clock(s.start)}-{clock(s.end)} {s.title}" + (f" {{{s.beats}}}" if s.beats != 4 else "")]
     lines += ["", "[stream]", str(setup.stream or ""), ""]
     Path(path).write_text("\n".join(lines), encoding="utf-8")
 
 
-def load(path, source):
+def load(path, source, guesses=False):
+    """guesses: read a file that nobody has looked at yet, with names that end in a question mark"""
     source = Path(source)
     known = {t.label: t for t in find_tracks(source)}
-    s, part = Setup(), None
+    s, part, ask = Setup(), None, ""
     for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
+            ask = line[len(ASK) :] if line.startswith(ASK) else ask
             continue
         if re.fullmatch(r"\[\w+\]", line):
             part = line[1:-1].lower()
@@ -211,14 +189,17 @@ def load(path, source):
                 raise SystemExit(f"setup.txt line {n}: there is no track called \"{left.strip()}\".")
             if role not in ROLES:
                 raise SystemExit(f"setup.txt line {n}: \"{role}\" is not a role. Use one of: {', '.join(ROLES)}.")
-            s.tracks.append(Track(t.path, t.channel, role, name.strip() or t.name, t.label))
+            name = name.strip() or t.name
+            if name.endswith("?") and not guesses:
+                raise SystemExit(f"setup.txt line {n}: is {t.label} really {name} Take the question mark away if it is, or write the right name.")
+            s.tracks.append(Track(t.path, t.channel, role, name, t.label, ask if name.endswith("?") or role == "skip" else ""))
         elif part == "songs":
             m = re.match(r"([\d:.]+)\s*[-–]\s*([\d:.]+)\s*(.*)", line)
             if not m:
                 raise SystemExit(f"setup.txt line {n}: write a song like this: 2:40-6:10 Title")
             b = re.search(r"\s*\{(\d+)\}\s*$", m[3])
             title = m[3][: b.start()] if b else m[3]
-            s.songs.append(Song(seconds(m[1]), seconds(m[2]), title.strip() or "Song", int(b[1]) if b else 4))
+            s.songs.append(Song(seconds(m[1]), seconds(m[2]), title.strip() or "Song", int(b[1]) if b else 4, ask))
             if s.songs[-1].end - s.songs[-1].start < 10:
                 raise SystemExit(f"setup.txt line {n}: this song is shorter than 10 seconds. Check the times.")
         elif part == "stream":
@@ -227,6 +208,7 @@ def load(path, source):
             if not p.is_file():
                 raise SystemExit(f"setup.txt line {n}: the stream file is not there: {p}")
             s.stream = p
+        ask = ""
     names = [t.name for t in s.tracks if t.role not in ("drums", "skip")]
     twice = {n for n in names if names.count(n) > 1}
     if twice:

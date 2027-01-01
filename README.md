@@ -69,8 +69,11 @@ Then your own recording:
 
 - **Tracks:** the role comes first, then the name for the report. Roles are `voice`, `keys`, `guitar`, `bass`, `drums`, `melody`
   (violin, flute, sax) and `skip`.
-- **Songs:** start, end and title. The times it found are a first guess: split songs that ran together, delete talking. Add `{3}` for
-  a song counted in three.
+- **Songs:** start, end and title. The times it found are a first guess: look at every start and end, delete talking, and split two songs
+  that came out as one. A line with `# ?` above a track or a song says what to look at. Add `{3}` for a song counted in three.
+
+Some mixers start new files every time you press record. Give the folder as it is: files named like `Anna_Ch8_Start_060130_1003.wav` are put
+together into one recording, and channels where nothing came in are left out.
 
 **Run the same command again** and the three pages are written. Expect about a third of the length of the
 songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.
@@ -83,7 +86,8 @@ Once you have a first report, and a site if you want one (further down), a new s
 
 It copies the tracks to your computer, says which microphone was broken or too loud, takes the names and roles from the service before, finds the
 songs, and stops **once** so you can look at the names and the songs. Then it checks every note and puts the service on your site. Press Enter
-when the list is right, or open `setup.txt` and fix it first. Nothing is deleted from the drive, an older recording on your computer is never
+when the list is right, or open `setup.txt` and fix it first. A name spelled nearly like one from before (Keybord and Keyboard, Anna and Hanna) is
+a question you answer with yes or no, because a wrong one would show one person's voice to another. Nothing is deleted from the drive, an older recording on your computer is never
 written over, and nothing goes online by itself: add
 `--online` if you have the `vercel` program, or drop the `upload` folder on your host as before.
 
@@ -253,6 +257,9 @@ The limits are at the top of `trackcheck/check.py`.
 - **The practice page:** a made-up singer's own line, played into the microphone of the browser, came back with the same notes marked. Nobody has sung
   into it on a real phone yet, and nobody has judged the in tune clips by ear.
 - **Questions, parts, the same song twice, one step, the deletion date:** tested with the demo band only, the pages in Chrome at phone size.
+- **Finding the songs:** on that real recording, cut into takes like a mixer's, every song was found, also a very short one and ones that start with
+  the piano alone or one singer. Starts were within 2 seconds, or a few more where the piano played on from the song before (it asks there).
+  Two songs in one key without a pause can come out as one: it says so when a song is very long.
 - **The one minute check:** every planted fault in its test is named, and a clean recording gets no warning. Not tried in a real soundcheck.
 - Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
   be told apart.

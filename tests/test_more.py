@@ -605,3 +605,111 @@ def test_an_instrument_that_played_the_next_note_is_not_out_of_tune():
         u = note(part, off)
         check._states([u, *others], [])
         assert (u["target"], u["off"], u["state"]) == want
+
+
+def test_a_name_that_is_nearly_the_same_is_a_question(tmp_path):
+    T = lambda *names: [setup_file.Track(tmp_path / n, None, setup_file.guess_role(Path(n).stem), Path(n).stem, n) for n in names]
+    old = {"Keyboard.wav": ("keys", "Piano"), "Vox 1.wav": ("voice", "Zoe"), "ch4.wav": ("voice", "Hanna"), "Ben.wav": ("voice", "Ben")}
+    now = T("Keybord.wav", "Vox 2.wav", "Anna.wav", "Ben.wav", "hanna.wav")
+    new = one_step.carry(now, old, ["Dora"])
+    assert new == ["Vox 2.wav", "Anna.wav"]  # Hanna is there already
+    assert [(t.role, t.name) for t in now] == [("keys", "Piano?"), ("voice", "Vox 2"), ("voice", "Anna"), ("voice", "Ben"), ("voice", "Hanna")]
+    now = T("Anna.wav", "Dorra.wav")  # Hanna isn't there, so it may be the same person: ask
+    assert one_step.carry(now, old, ["Dora"]) == [] and [t.name for t in now] == ["Hanna?", "Dora?"]
+
+    for n in ("Anna.wav", "Dorra.wav", "Ben.wav"):
+        sf.write(tmp_path / n, np.zeros(4800), 48000)
+    conf = tmp_path / "setup.txt"
+    quiet = setup_file.Track(tmp_path / "Ben.wav", None, "skip", "Ben", "Ben.wav", f"{setup_file.NOTHING} (voice).")
+    setup_file.write(conf, setup_file.Setup([*now, quiet], [setup_file.Song(0, 30, "One", ask="Only 30 seconds long. Is it a song?")]))
+    shown = one_step.show(conf, tmp_path)
+    assert shown.count("<-") == 4 and "Is it a song?" in shown and one_step.remembered(conf)["Ben.wav"] == ("voice", "Ben")  # off today, still a voice
+    with pytest.raises(SystemExit, match="Anna.wav really Hanna?"):  # nobody can go on past a guess
+        setup_file.load(conf, tmp_path)
+    said, answers_ = [], iter(["", "n", "y", ""])
+    one_step.ask(conf, tmp_path, lambda q: next(answers_), said.append)
+    assert [t.name for t in setup_file.load(conf, tmp_path).tracks] == ["Anna", "Dora", "Ben"] and "<-" not in said[-1]
+
+
+def test_takes_become_one_recording(tmp_path):
+    from trackcheck import takes
+
+    src, rate = tmp_path / "usb", 8000
+    src.mkdir()
+
+    def put(who, channel, stamp, seconds, level=0.1):
+        sf.write(src / f"{who}_Ch{channel}_Start_{stamp}.wav", level * np.sin(np.arange(int(seconds * rate)) / 5), rate, "PCM_24")
+
+    for stamp, seconds in (("311229_2350", 3), ("311229_2355", 2), ("010130_0004", 4)):  # over midnight, and 01.01. sorts before 31.12.
+        put("Ann", 1, stamp, seconds)
+        put("Spare", 9, stamp, seconds, 0)
+    put("Ben", 2, "311229_2355", 2)
+    said = []
+    takes.look(src)
+    to = takes.join(src, tmp_path / "one", said.append)
+    assert sorted(p.name for p in to.iterdir()) == ["Ann.wav", "Ben.wav", "takes.json"] and "Spare" in said[1]
+    assert json.loads((to / "takes.json").read_text()) == [[0.0, "23:50"], [8.0, "23:55"], [15.0, "00:04"]]
+    ann, ben = (sf.read(to / f"{n}.wav")[0] for n in ("Ann", "Ben"))
+    assert len(ann) == len(ben) == 19 * rate and sf.info(str(to / "Ann.wav")).subtype == "PCM_24"
+    loud = lambda x, a, b: np.abs(x[int(a * rate) : int(b * rate)]).max() > 0.05
+    assert [loud(ann, *r) for r in ((0, 2.9), (3, 8), (8, 9.9), (10, 15), (15, 19))] == [True, False, True, False, True]
+    assert [loud(ben, *r) for r in ((0, 8), (8, 9.9), (10, 19))] == [False, True, False]
+    was = (to / "Ann.wav").stat().st_mtime_ns
+    assert takes.join(src, to, said.append) == to and (to / "Ann.wav").stat().st_mtime_ns == was
+    put("Ann", 1, "070130_1000", 2)  # another service on the same drive
+    with pytest.raises(SystemExit, match="one service at a time"):
+        takes.join(src, tmp_path / "two", said.append)
+    once = tmp_path / "once"
+    once.mkdir()
+    for who in ("Ann", "Ben"):  # one take, or names without a time: nothing to join
+        sf.write(once / f"{who}_Ch1_Start_060130_1003.wav", np.zeros(800), rate)
+    assert takes.join(once, tmp_path / "three") is None and not (tmp_path / "three").exists()
+    assert [t.name for t in setup_file.find_tracks(once)] == ["Ann", "Ben"]
+    for stamp in ("99-99-99-10-03", "99-99-99-10-21"):  # takes, but no day anybody knows
+        for who in ("Ann", "Ben"):
+            sf.write(tmp_path / f"{who} {stamp}.wav", np.zeros(800), rate)
+    with pytest.raises(SystemExit, match="are 2 takes"):
+        takes.look(tmp_path)
+
+
+def test_songs_are_found(tmp_path):
+    from trackcheck import songs
+
+    rng, n = np.random.default_rng(1), 290
+    tracks = {k: np.zeros(n * RATE, np.float32) for k in ("Ann", "Ben", "Cleo", "Piano", "Bass")}
+
+    def put(who, a, b, note, level=0.2):
+        t = np.arange(int((b - a) * RATE)) / RATE
+        x = sum(np.sin(2 * np.pi * h * 440 * 2 ** ((note - 69) / 12) * t) / h for h in (1, 2, 3))
+        tracks[who][int(a * RATE) : int(a * RATE) + len(t)] = level * x * np.minimum(1, 20 * np.minimum(t, t[-1] - t))
+
+    def play(who, a, b, notes):
+        for i, t in enumerate(np.arange(a, b - 1.99, 2)):
+            put(who, t, t + 1.9, notes[i % len(notes)])
+
+    def everyone(a, b, up=0):
+        for who, notes in (("Ann", (69, 71)), ("Ben", (57, 59)), ("Cleo", (64, 62)), ("Piano", (60, 64, 67)), ("Bass", (36, 43))):
+            play(who, a, b, [k + up for k in notes])
+
+    everyone(0, 70)
+    everyone(75, 91)  # record was pressed again for 16 seconds
+    play("Piano", 96, 116, (60, 64, 67))  # an intro of the piano alone
+    everyone(116, 176)
+    play("Piano", 176, 212, (60, 64, 67))  # Ben talks while it plays on, then Ann starts alone
+    for t in np.arange(178, 190, 0.4):  # talking slides all the time
+        k = np.arange(int(0.35 * RATE)) / RATE
+        tracks["Ben"][int(t * RATE) : int(t * RATE) + len(k)] = 0.3 * np.sin(2 * np.pi * (110 * k + 200 * k**2)) * np.hanning(len(k))
+    play("Ann", 192, 212, (69, 71))
+    everyone(212, 290)
+    for who, x in tracks.items():
+        x += (1e-5 * rng.normal(size=len(x))).astype(np.float32)
+        for a, b in ((70, 75), (91, 96)):
+            x[a * RATE : b * RATE] = 0
+        sf.write(tmp_path / f"{who}.wav", x, RATE)
+    sf.write(tmp_path / "Dan.wav", 1e-5 * rng.normal(size=n * RATE), RATE)
+    found = setup_file.find_tracks(tmp_path)
+    got = songs.find(found)
+    want = [(0, 70), (75, 91), (96, 176), (192, 290)]
+    assert len(got) == 4 and all(abs(s.start - a) < 3 and abs(s.end - b) < 4 for s, (a, b) in zip(got, want)), [(s.start, s.end) for s in got]
+    assert ["song?" in s.ask for s in got] == [False, True, False, False] and "earlier" in got[3].ask
+    assert [(t.name, t.role) for t in found if t.role == "skip"] == [("Dan", "skip")]
