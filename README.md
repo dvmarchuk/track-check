@@ -192,7 +192,8 @@ one singer of a group was alone on another note. That is read from the recording
 
 **A day when recordings are deleted, if you want one.** Nothing is ever deleted unless you turn it on. Write `delete after = 90 days` under
 `[site]` in `site.txt`, and every service leaves the site that many days after it was added. The site shows the date, you are told two weeks before, and
-`make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. Because
+`make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. What
+was written about the service gets a `#` in front in `notes.txt` and `answers.txt`, so that it isn't shown on a later one with the same name. Because
 there is no server, it happens when you run it, not by itself, and the older deployments on your host have to be deleted there.
 
 **Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):

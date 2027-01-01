@@ -88,12 +88,15 @@ def main():
         site.links[a.new_link] = site.links.get(a.new_link, 1) + 1
     gone = take_off(site, a.delete_old)
     moved = website.catch_up(site)
+    if moved is not None:
+        website.put_away(site)
     wait = moved is None and not first and (gone or a.new_link)  # site.txt says it only when it is done, so that it isn't forgotten
     if moved or gone and not wait:
         site.save()
-    report = Path(a.report).expanduser().resolve() if a.report else None
+    report, fresh = Path(a.report).expanduser().resolve() if a.report else None, None
     if report and (report not in was or report in [r for _, r in site.services]):  # not the one that was deleted just now
-        site.add(report, a.label)
+        fresh = site.add(report, a.label)
+    before = website.from_before(site, fresh) if fresh else 0
     if not site.services:
         website.empty(site)
         site.save()
@@ -126,6 +129,9 @@ def main():
     print(f"  The leader's password: {site.password}   (change it in site.txt)")
     if first:
         print(f'  Ask everyone first:    make_site.py --site "{folder}" --permission   writes a text for that')
+    if before:
+        print(f"  Written before:        notes.txt and answers.txt hold {before} line(s) for {fresh} from before. They are shown again.")
+        print("                         Put # in front of them if they are about another service.")
     if new:
         print(f"  New link for:          {', '.join(new)}. The old one stops working once the site is online again and the older")
         print("                         deployments on your host are deleted.")

@@ -77,6 +77,7 @@ class Site:
         self.folder, self.up = Path(folder), Path(folder) / "upload"
         self.title, self.password = "Our recordings", "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(3))
         self.services, self.links, self.languages, self.added, self.days = [], {}, "English", {}, None
+        self.gone = set()  # services that were deleted in this run, until put_away()
         self.copied = set()  # notes.txt and answers.txt, once they were changed in this run: see rewrite()
         self.conf = self.folder / "site.txt"
         if self.conf.exists():
@@ -151,6 +152,7 @@ class Site:
         return self.key("person", name, self.links.get(name, 1))
 
     def add(self, report, label=None):
+        """returns the name of a service that is new here"""
         report = Path(report).expanduser().resolve()
         if not (report / "results.json").is_file():
             raise SystemExit(f"{report} is not a finished report. Run analyze.py first and give the folder it wrote.")
@@ -170,6 +172,7 @@ class Site:
             return
         self.services.insert(0, (name, report))
         self.added[name] = date.today()
+        return name
 
     def until(self, label):
         """the day a service is due to be deleted, None when nothing is"""
@@ -182,6 +185,7 @@ class Site:
 
     def take_off(self, labels):
         """the next build deletes their sounds and pages from the upload folder. The reports and the tracks are not touched"""
+        self.gone |= set(labels)
         self.services = [q for q in self.services if q[0] not in labels]
         self.added = {a: d for a, d in self.added.items() if a not in labels}
 
@@ -459,6 +463,7 @@ def build(site, say=print):
         s["ids"] = ids
     then(data, sung, site.folder / "cache")
     state = dict(people=people, low=low, data=data, at={n: site.person(n) for n in people})
+    put_away(site)
     follow(site, state, say)
     for name, i in ids.items():
         home = site.up / "p" / site.person(name)
@@ -488,6 +493,25 @@ def rewrite(site, change, say=print):
                 shutil.copyfile(file, file.with_name(name + ".before"))
                 site.copied.add(name)
             replace(file, "\n".join(new) + "\n")
+
+
+def about(labels):
+    """tells for a line of notes.txt or answers.txt whether it is about one of these services"""
+    return lambda line, key: key(line.partition("|")[0]) in {key(leader_notes._service(a)) for a in labels}
+
+
+def put_away(site):
+    """what was written about a deleted service gets a # in front: the next one with its name is another recording. Called once it is deleted"""
+    its = about(site.gone)
+    rewrite(site, lambda line, key, move: f"# {line}" if its(line, key) else line)
+    site.gone = set()
+
+
+def from_before(site, label):
+    """how many lines there are for a service that is new on the site. When its report was only moved to another folder, they are right"""
+    its, found = about({label} - site.gone), []
+    rewrite(site, lambda line, key, move: found.append(line) or line if its(line, key) else line)
+    return len(found)
 
 
 def follow(site, new=None, say=print):
@@ -581,6 +605,7 @@ def catch_up(site):
 
 def empty(site):
     """the last service is off the site: nothing of it may stay in the upload folder"""
+    put_away(site)
     for d in ("a", "c", "p", "r"):
         shutil.rmtree(site.up / d, ignore_errors=True)
     for f in (site.up / "index.html", site.folder / "Open on this computer.html", *(site.folder / "cache").glob("*")):

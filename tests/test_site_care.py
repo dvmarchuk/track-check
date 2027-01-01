@@ -618,3 +618,40 @@ def test_a_song_that_starts_later_after_all(week):
     song = pages(home)["Ben"][1]["data"][0]["songs"][0]
     assert song["title"] == "First" and "span" not in song and [n["t"] for n in song["tracks"][0]["notes"]] == [7.5]
     assert marks[-1] >= 2 and [w["state"] for w in song["tracks"][0]["wrong"]] == ["agree"] and round(marks[-1] - 2, 1) not in [m[0] for m in song["tracks"][0]["marks"]]
+
+
+def test_a_name_that_is_used_again(two):
+    """notes about last year's Easter were shown on the new one"""
+    home = two / "recordings site"
+    write_to_ben(home)
+    old = (home / "notes.txt").read_text(encoding="utf-8").splitlines()
+    conf = home / "site.txt"
+    due(home, "week")
+    conf.write_text(conf.read_text(encoding="utf-8").replace("\ndelete after = 100 days\n", "\n", 1), encoding="utf-8")
+    shutil.copytree(two / "week report", two / "new report")
+    (two / "next").rename(two / "away")
+    (home / "cache" / "state").rename(home / "state")
+    assert tool("make_site.py", "--site", home, "--delete-old").returncode == 1  # nothing is deleted yet
+    assert (home / "notes.txt").read_text(encoding="utf-8").splitlines() == old
+    (home / "state").rename(home / "cache" / "state")
+    (two / "away").rename(two / "next")
+    r = tool("make_site.py", two / "new report", "--label", "week", "--delete-old", "--site", home)
+    assert r.returncode == 0 and "left out" not in r.stdout and "from before" not in r.stdout, r.stdout + r.stderr
+    now = by_service(home)
+    assert now["week"][0] == 1 and now["week"][1:3] == ([], []) and now["next"][1:3] == ([(2, "For next | and more")], ["no"])
+    lines = (home / "notes.txt").read_text(encoding="utf-8").splitlines()
+    assert lines == [f"# {q}" if q.startswith("week") else q for q in old]
+
+    # a report that was only moved: its line is deleted by hand and it is added again. The notes come back, and the program says so
+    (two / "next report").rename(two / "moved report")
+    conf.write_text(re.sub(r"(?m)^next = .*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    r = tool("make_site.py", two / "moved report", "--label", "next", "--site", home)
+    assert r.returncode == 0 and "hold 3 line(s) for next from before" in r.stdout and by_service(home)["next"][:3] == now["next"][:3], r.stdout + r.stderr
+
+
+def test_what_was_written_about_the_last_service(week):
+    home = week / "recordings site"
+    (home / "notes.txt").write_text("week | One | Ben | 0:02 | Breathe\n", encoding="utf-8")
+    due(home, "week")
+    assert tool("make_site.py", "--site", home, "--delete-old").returncode == 0
+    assert (home / "notes.txt").read_text(encoding="utf-8") == "# week | One | Ben | 0:02 | Breathe\n"
