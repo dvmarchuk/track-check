@@ -341,3 +341,15 @@ def test_a_singer_who_is_a_little_low_everywhere_has_no_special_spot():
     assert spots.by_luck(leaning(-25, 15), 20) > 2  # so many places are flat every time, just by luck
     assert spots.find(leaning(-25, 15)) == []
     assert [(q["target"], q["usual"]) for q in spots.find(leaning(-8, 15, (-45, -41, -49, -44, -46)))] == [(80, -45)]
+
+
+def test_a_note_too_unclear_to_call_is_not_part_of_a_spot():
+    def listed(*states, cents=(-45, -41, -58, -44, -46)):
+        q = leaning(0, 12, cents[: len(states)])
+        for u, s in zip(q[-len(states) :], states):
+            u["state"] = s
+        return [[t[2] for t in p["times"]] for p in spots.find(q)]
+
+    assert listed(1, 1, 1, 1, 1) == [[-45, -41, -58, -44, -46]]
+    assert listed(1, 1, 2, 1, 1) == [[-45, -41, -44, -46]]
+    assert listed(1, 1, 2, 1) == [] and listed(2, 2, 2, 2) == []

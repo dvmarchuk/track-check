@@ -18,7 +18,7 @@ DRAWS = 20000
 
 
 def _places(notes):
-    """the same singer, song, note and step into the note, leaving out quick repeats"""
+    """the same singer, song, note and step into the note, leaving out quick repeats and the notes that were too unclear to call"""
     by = defaultdict(list)
     for u in notes:
         by[u["who"], u["song"]].append(u)
@@ -26,7 +26,7 @@ def _places(notes):
     for (who, song), q in by.items():
         q.sort(key=lambda u: u["a"])
         for p, u in zip([None] + q, q):
-            if u["len"] < 0.5 or abs(u["off"]) > 70:
+            if u["len"] < 0.5 or abs(u["off"]) > 70 or u.get("state") == 2:
                 continue
             step = p["target"] - u["target"] if p and u["a"] - p["b"] < 1 else None
             g = G[who, song, u["target"], step]
