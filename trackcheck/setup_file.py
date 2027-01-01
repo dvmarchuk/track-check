@@ -15,8 +15,10 @@ GUESS = [
              r"audience|crowd|playback|\bloops?\b|\bstream|\bmix\b|\bmaster|\bmain\b|\bfx\b|reverb|\bклик|\bзал\b|проповед"),
     ("drums", r"\bkick|snare|\bsn\b|\btoms?\b|\btom\d|\bhi.?hat|\bhats?\b|\bhh\b|\boh\b|overhead|cymbal|\bride\b|drum|"
               r"\bperc(ussion)?\b|\bcajon|\bshaker|барабан|кахон"),
+    # before the bass: a bass clarinet is no bass. "альт" is not here, because it is a voice part too
+    ("melody", r"violin|\bviola|\bflute|\bsax|sax\b|trumpet|\bhorn|clarinet|\boboe|\bcello|trombone|bassoon|"
+               r"скрипк|флейт|саксофон|\bтруб|виолончел|тромбон|фагот|валторн|кларнет"),
     ("bass", r"\bbass|bass\b|\bбас\b"),
-    ("melody", r"violin|\bviola|\bflute|\bsax|trumpet|\bhorn|clarinet|\boboe|\bcello|скрипк|флейт|саксофон|\bтруб"),
     ("keys", r"piano|\w*pno\b|\bkeys?\b|\bkeyb\w*|\bep\b|rhodes|\bnord\b|synth|\borgan|\bpads?\b|пиан|клавиш|синтез|\bорган"),
     ("guitar", r"guitar|gtr|\be?ac(oustic)?\b|\belec|гитар"),
 ]

@@ -315,6 +315,14 @@ def test_the_name_of_a_melody_track_says_whether_it_plays_low():
     assert low != other  # what was read with the other settings isn't used again
 
 
+def test_the_first_guess_knows_the_low_instruments():
+    for n in ("02 Cello", "Viola_1", "TenorSax", "Sax-Bari", "Trombone", "Bass Trombone", "Bassoon", "French Horn", "Bass Clarinet", "Виолончель",
+              "Тромбон", "Фагот", "Валторна", "Бас-кларнет"):
+        assert setup_file.Track(Path(n), None, setup_file.guess_role(n), n, n).kind == "low", n
+    for n, role in {"Bass": "bass", "SynthBass": "bass", "Бас": "bass", "Альт": "voice", "Marcello": "voice"}.items():
+        assert setup_file.guess_role(n) == role, n
+
+
 def test_the_one_who_was_off_most_is_named_and_the_alphabet_does_not_matter():
     def apart(shares, seed):
         rng = np.random.default_rng(seed)
