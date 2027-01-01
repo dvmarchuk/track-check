@@ -454,7 +454,7 @@ def parts_part(page, names):
         for q in moments:
             a, b = max(0, q["a"] - 2.5), q["b"] + 1.5
             x = sum(page.clean(i, n, a, b) for n in q["notes"][0] + q["notes"][1])
-            one, two = (f"{many(w)} sang {NOTE_NAMES[k % 12]}" for w, k in zip(q["notes"], q["keys"]))
+            one, two = (f"{many(w)} sang {spell(NOTE_NAMES[k % 12], q['key'])}" for w, k in zip(q["notes"], q["keys"]))
             h += f"<div class='row two'><div>{page.at(i, q['a'])}: {one}, {two}.</div>{page.button(x, 'Play')}</div>"
         h += "</div>"
     return h and (
@@ -665,12 +665,9 @@ def suspect_article(page, tracks, checks, kind):
             h += f"<p>The bass is {say}</p>"
             todo.append(f"The bass is {say}")
     else:
-        usual = {(i, p) for i, c in enumerate(checks) for p in c["usual"]}
+        usual = {i: dict.fromkeys(spell(NOTE_NAMES[p], k) for p, k in c["usual"]) for i, c in enumerate(checks) if c["usual"]}
         if usual:
-            w = "; ".join(
-                f"{page.title(i)}: {', '.join(spell(NOTE_NAMES[p], page.found['songs'][i]['keys'][0]) for k, p in sorted(usual) if k == i)}"
-                for i in sorted({i for i, _ in usual})
-            )
+            w = "; ".join(f"{page.title(i)}: {', '.join(names)}" for i, names in usual.items())
             h += f"<p class='soft'>Notes outside the key that come back again and again are left out, they are meant: {w}.</p>"
     for q in S:
         i, n = q["song"], note_name(q["note"], q["key"])
@@ -773,11 +770,10 @@ def charts(page, path):
         L = page.found["chords"][i]
         if not L:
             continue
-        key = song["keys"][0]
         d, beat = bar_lines(song, L)
 
         def word(c):
-            n = escape(spell(c["name"], key))
+            n = escape(spell(c["name"], c.get("key")))
             if c["walk"]:
                 return f'<span class="w">{n}</span>'
             return f'<span class="c{" pass" if c["e"] - c["s"] < 1.25 * beat else ""}">{n}</span>'

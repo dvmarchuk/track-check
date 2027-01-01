@@ -13,7 +13,7 @@ import soundfile as sf
 
 import analyze
 import make_practice
-from trackcheck import audio, check, chords, demo, levels, practice_page, recording, report, rhythm, setup_file, website_page, words
+from trackcheck import audio, check, chords, demo, levels, practice_page, recording, report, rhythm, setup_file, website, website_page, words
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -412,3 +412,44 @@ def test_a_closer_look_says_what_was_not_clear(tmp_path, capsys):
         "0:22.00 0.9 s Anna Ab4 -41 cents",
         "0:24.00 0.5 s bass Gb2 doesn't fit",
     ]
+
+
+def test_after_a_change_of_key_the_chords_are_named_for_the_new_key(tmp_path, capsys):
+    """a song that goes from E up to F, where the black keys are Bb and Eb"""
+    TRIADS.update({"E": (4, 8, 11), "B": (11, 3, 6), "C#m": (1, 4, 8)})
+    K, B, end = given([("E", 4), ("B", 11), ("C#m", 1), ("A", 9)] * 6 + [("F", 5), ("Bb", 10), ("C", 0), ("Dm", 2)] * 6, 90)
+    change = 1 + 24 * 4 * 60 / 90
+    flat = [(change + 16 * 60 / 90 * k + 0.7, change + 16 * 60 / 90 * k + 1.2, 75, 0.8, 3) for k in (1, 3, 5)]  # meant: it comes back
+    K = np.array(sorted([*map(tuple, K), *flat]))
+    keys, bass = (SimpleNamespace(name=n, role=n.lower()) for n in ("Keys", "Bass"))
+    src = SimpleNamespace(voices=[], melody=[], keys=[keys], guitar=[], bass=[bass], drums=[], single=[keys, bass])
+    setup = SimpleNamespace(songs=[setup_file.Song(1, end, "One")])
+    read = dict(voices=[], melody=[], guitar=[], drums=None, clipped=[[], []], bass=[dict(notes=B)], keys=[dict(notes=K, over=np.zeros(len(K)), tuning=(0, 1))])
+    found = check.judge(setup, src, [read])
+    assert found["songs"][0]["keys"] == [4, 5]
+    page = lambda: report.Page(setup, src, [], [0], None, found)
+    assert report.charts(page(), tmp_path / "chords.html")
+    text = (tmp_path / "chords.html").read_text(encoding="utf-8")
+    assert ">C#m</span>" in text and ">Bb</span>" in text and "A#" not in text
+    found["keys"][0]["suspects"] = []  # no clips to cut here
+    assert "they are meant: One: Eb." in report.suspect_article(page(), [keys], found["keys"], "keys")[0]
+    (tmp_path / "results.json").write_text(json.dumps(found, default=float), encoding="utf-8")
+    analyze.moment(tmp_path, change + 4 * 60 / 90 + 1)
+    assert re.search(r"chord +Bb\n", capsys.readouterr().out)
+    (chart,) = found["chords"]
+    assert {c["key"] for c in chart if c["s"] < change - 8} == {4} and {c["key"] for c in chart if c["s"] > change + 8} == {5}
+
+
+def test_who_sang_what_is_named_as_the_key_has_it():
+    """on the singers' page and on the site: in F, one singer on A while the others are on Bb"""
+    tune = [60, 62, 64, 65, 67, 69, 70] * 6
+    notes = [dict(who=w, song=0, part="voices", a=t + 10, b=t + 10.8, len=0.8, target=m, off=3.0, state=0, key=5)
+             for w in ("Anna", "Ben", "Cara") for t, m in enumerate(tune)]  # fmt: skip
+    notes[20]["target"] = 69
+    setup = SimpleNamespace(songs=[setup_file.Song(10, 60, "One")])
+    src = SimpleNamespace(names=["Anna", "Ben", "Cara"])
+    found = dict(songs=[dict(start=10)], voice_notes=notes, melody_notes=[], places=[])
+    page = report.Page(setup, src, [dict(start=8, clean=np.zeros((3, 60 * check.R24), np.int16))], [0], None, found)
+    assert "Anna sang A, Ben and Cara sang Bb." in report.parts_part(page, src.names)
+    assert website.split(notes, 10) == [[20.0, ["Anna"], "A", ["Ben", "Cara"], "Bb"]]
+    assert [d[2] for d in website.dots(found, "Ben", 0)["dots"][:7]] == ["C", "D", "E", "F", "G", "A", "Bb"]

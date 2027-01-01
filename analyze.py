@@ -29,7 +29,7 @@ def moment(out, t):
         sure = ", short, not checked" if u["len"] < check.HELD else ", too unclear to call" if u["state"] == 2 else ""
         lines.append((u["a"], u["b"], u["who"], f"{note_name(u['target'], u['key'])} {u['off']:+.0f} cents{sure}"))
     for i in near:
-        lines += [(c["s"], c["e"], "chord", c["name"]) for c in r["chords"][i]]
+        lines += [(c["s"], c["e"], "chord", spell(c["name"], c.get("key"))) for c in r["chords"][i]]
         for part in ("bass", "keys"):
             for q in r[part][i]["suspects"]:
                 lines.append((q["t"], q["t"] + q["len"], part, f"{note_name(q['note'], q['key'])} doesn't fit"))

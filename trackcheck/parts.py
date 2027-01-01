@@ -64,9 +64,9 @@ def heights(notes, group):
 def strays(notes):
     """
     Places where singers who were on the same part before and after sang notes a half or a whole step apart at the same moment:
-    [{a, b, notes: [[name, ...], [name, ...]], keys: [key, key], alone}]. alone: the one name that left at least two others, or None when
-    the group split. Nothing else finds these, because each note can be in tune and in the key. Further apart than a whole step is taken
-    for harmony. It may still be meant, so call it "worth a listen", not a mistake.
+    [{a, b, notes: [[name, ...], [name, ...]], keys: [note, note], key: the key of the song there, alone}]. alone: the one name that left at
+    least two others, or None when the group split. Nothing else finds these, because each note can be in tune and in the key. Further apart
+    than a whole step is taken for harmony. It may still be meant, so call it "worth a listen", not a mistake.
     """
     meet = _meet(notes)
     rows = {}
@@ -95,7 +95,7 @@ def strays(notes):
         there = sum((_pitch(x) - _pitch(u) + 6) % 12 - 6 for _, x in other) / len(other)
         if abs(there) < 0.8:
             continue  # out of tune, not another note: the other checks have that
-        found.append(dict(a=u["a"], b=u["b"], notes=[q[0] for q in sides], keys=[q[1] for q in sides]))
+        found.append(dict(a=u["a"], b=u["b"], notes=[q[0] for q in sides], keys=[q[1] for q in sides], key=u.get("key")))
     out = []
     for f in sorted(found, key=lambda f: (-len(f["notes"][0] + f["notes"][1]), f["a"])):  # the fullest view of one moment
         few, many = f["notes"]

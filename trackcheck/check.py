@@ -298,6 +298,8 @@ def judge(setup, src, songs, cache=None):
         for u in V:
             out["voice_notes" if u["part"] == "voices" else "melody_notes"].append(u)
         CH = chords.read(KN, BN, a, b) if len(KN) > 10 else []
+        for c in CH:
+            c["key"] = key_at(c["s"])
         keys = [int(path[0])] + [int(q) for p, q in zip(path, path[1:]) if p != q]
         beat = r["drums"]["tempo"] if r["drums"] else None
         top = {}
@@ -504,7 +506,7 @@ def _keys_check(KN, over, CH, key_at, song):
     ]
     what = lambda u: (int(u[2]) % 12, (_chord_at(CH, u[0] + 0.05) or dict(r=-1))["r"])
     usual = _recurring([(u[0], what(u)) for u, _ in outside])
-    out["usual"] = sorted({p for p, _ in usual})
+    out["usual"] = sorted({(int(u[2]) % 12, key_at(u[0])) for u, _ in outside if what(u) in usual})  # with the key, for the names
     group = []
     for u, o in outside:
         p = int(u[2]) % 12
