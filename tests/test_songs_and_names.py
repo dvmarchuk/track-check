@@ -1,0 +1,53 @@
+"""Where the songs are, the questions about them and who is on which track. Everything here is made up."""
+
+import re
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from trackcheck import one_step, setup_file, songs
+
+RATE = 24000
+NOTES = dict(Piano=(0, 4, 7), Bass=(-24,), Violin=(12,), Ann=(7,), Ben=(-12,))
+ALL = tuple(NOTES)
+BETWEEN = ("Piano", "Violin")  # two instruments that play on: then the songs around them are one stretch of music
+
+
+def find(folder, seconds, *parts, who=ALL):
+    """
+    the songs in a made-up recording. Every part is (start, end, half steps up, who plays), everywhere else there is only the noise of the
+    room. Instruments without the singers are quieter
+    """
+    rng, time = np.random.default_rng(1), np.arange(int(1.9 * RATE)) / RATE
+    x = {k: 1e-5 * rng.normal(size=seconds * RATE) for k in who}
+    for start, end, up, here in parts:
+        loud = 0.15 if "Ann" in here else 0.05
+        for t in range(start, end, 2):
+            for k in here:
+                hz = [440 * 2 ** ((60 + 5 * (t // 2 % 2) + up + n - 69) / 12) for n in NOTES[k]]
+                x[k][t * RATE : t * RATE + len(time)] += loud * sum(np.sin(2 * np.pi * f * time) for f in hz)
+    for k, y in x.items():
+        sf.write(folder / f"{k}.wav", y, RATE)
+    return songs.find(setup_file.find_tracks(folder))
+
+
+def asked(song):
+    """[(seconds, seconds)] of the rests that the question of a song names"""
+    sec = lambda t: sum(60**i * int(v) for i, v in enumerate(reversed(t.split(":"))))
+    return [(sec(a), sec(b)) for a, b in re.findall(r"from ([\d:]+) to ([\d:]+)\. Are these two songs\?", song.ask)]
+
+
+def near(got, want, by):
+    return len(got) == len(want) and all(abs(g - w) <= by for a, b in zip(got, want) for g, w in zip(a, b))
+
+
+@pytest.mark.parametrize("last", [0, 6])
+def test_three_songs_while_the_piano_plays_on(tmp_path, last):
+    """every border is found at its own place, and a rest inside one key is asked about where it is"""
+    got = find(tmp_path, 352, (0, 80, 0, ALL), (80, 96, 0, BETWEEN), (96, 216, 6, ALL), (216, 232, 6, BETWEEN), (232, 352, last, ALL))
+    where = [(s.start, s.end) for s in got]
+    if last == 0:
+        assert near(where, [(0, 80), (96, 216), (232, 352)], 4), where
+    else:
+        assert near(where, [(0, 80), (96, 352)], 4) and near(asked(got[1]), [(216, 232)], 4), (where, got[1].ask)

@@ -171,8 +171,7 @@ def find(tracks):
                 for s, e in _held(use[i], L[i], on[i], a + p, a + q):
                     if not busy[int(s / STEP) : int(e / STEP) + 1].all() and not _only_hears(use[i], played_along, s, e):
                         busy[max(a + p, int(s / STEP) - 4) : int(e / STEP) + 5] = True
-        for p, q in _runs(~busy[a:b]):
-            p, q = a + p, a + q
+        for p, q in [(a + p, a + q) for p, q in _runs(~busy[a:b])]:  # all of them before the loop: a moves on with every new song
             if (q - p) * STEP < 3 or (p - a) * STEP < 45 or (b - q) * STEP < 45 or not chords:
                 continue
             chroma = _chroma(chords, int(n * STEP) + 1) if chroma is None else chroma
