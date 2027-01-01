@@ -82,6 +82,7 @@ def main():
             print(one_step.show(conf, source))
             return
     setup = setup_file.load(conf, source)
+    setup_file.in_time(setup)
     if a.stream:
         setup.stream = Path(a.stream).expanduser().resolve()
         if not setup.stream.is_file():

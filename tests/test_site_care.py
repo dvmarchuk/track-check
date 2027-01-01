@@ -762,3 +762,29 @@ def test_answers_wait_on_the_phone_until_they_are_sent(later):
         assert json.loads(drawn(v, stored=stored, taps=[tap])["stored"])["wrong"] == []  # Undo
     old = json.dumps(dict(wrong=[[f"{here}-p2", at[0]]], sent=[f"{here}-p2 {at[0]:g}"]))
     assert "Sent to your leader" in drawn(v, stored=old)["html"]
+
+
+@drawing
+def test_a_song_without_any_sound(week):
+    """a wrong time in setup.txt made the whole page of the leader blank"""
+    home, conf = week / "recordings site", week / "week report" / "setup.txt"
+    for n, f in dict(Anna=220, Ben=330, Cara=440).items():  # only a hiss at the start
+        x = voice(f, int(f))
+        sf.write(week / "week" / f"{n}.wav", np.concatenate([x[: 48000 * 12] * 1e-3, x]), 48000)
+    text = conf.read_text(encoding="utf-8")
+    conf.write_text(text.replace("0:00-0:16 One", "0:00-0:11 Talk\n0:12-0:28 One\n0:40-0:55 Two"), encoding="utf-8")
+    (week / "week report" / "results.json").unlink()  # another recording
+    r = tool("analyze.py", week / "week", "--no-piano-model")
+    line = next(n for n, q in enumerate(conf.read_text(encoding="utf-8").splitlines(), 1) if "Two" in q)
+    assert r.returncode == 1 and f"setup.txt line {line}: this song starts at 0:40, but the recording ends at 0:28." in r.stderr, r.stdout + r.stderr
+    conf.write_text(conf.read_text(encoding="utf-8").replace("0:40-0:55 Two\n", ""), encoding="utf-8")
+    for call in (["analyze.py", week / "week", "--no-piano-model"], ["make_site.py", "--site", home]):
+        r = tool(*call)
+        assert r.returncode == 0, r.stderr
+    assert "week: song 1, Talk at 0:00, holds no sound" in r.stdout and "song 2" not in r.stdout
+    lead = leads(home)
+    songs = lead["data"][0]["songs"]
+    assert [len(g["tracks"]) for g in songs] == [0, 4]
+    for hash in ("", "#people", f"#{songs[1]['id']}/everyone"):
+        html = drawn(lead, hash)["html"]
+        assert "Talk" not in html and ("People" in html if "people" in hash else f'href="#{songs[1]["id"]}/' in html)

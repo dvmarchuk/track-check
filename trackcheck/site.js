@@ -2,6 +2,7 @@
 // Addresses after the #: a service, a service with song and voice, people, or person/ID/SERVICE. So the browser's Back button works.
 const $=(s,r)=>(r||document).querySelector(s),$$=(s,r)=>[...(r||document).querySelectorAll(s)];
 function show(D){
+D.data.forEach(S=>S.songs=S.songs.filter(g=>g.tracks.length)); // no microphone played in it. The ids of the others hold their number
 const A=new Audio(),L=D.lead;A.preload='metadata';
 if(L&&!D.here)D.links=Object.fromEntries(Object.keys(D.pages).map(i=>[i,new URL(D.pages[i].replace('index.html',''),location.href.split('#')[0]).href]));
 const svg=p=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+p+'"/></svg>',PL=svg('M7 4v16l13-8z'),PA=svg('M6 4h4v16H6zM14 4h4v16h-4z'),GO='<svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l8 8-8 8-1.6-1.6L12.800 12 6.400 5.600z"/></svg>',UP=svg('M16 4l-8 8 8 8 1.600-1.600L11.200 12l6.400-6.400z');

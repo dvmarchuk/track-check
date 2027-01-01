@@ -335,6 +335,9 @@ def read_service(site, label, report, say):
 
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         songs = list(pool.map(song, range(len(setup.songs))))
+    for n, g in enumerate(songs, 1):
+        if not g["tracks"]:
+            say(f"  {label}: song {n}, {g['title']} at {g['clock']}, holds no sound, so the pages leave it out. Check its times in setup.txt.")
     held = {n: [u for u in found["voice_notes"] + found["melody_notes"] if u["who"] == n and u["len"] >= HELD] for n in names}
     sings, people = {t.name for t in src.voices}, {}
     for n in names:
