@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import threading
+from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -53,18 +55,22 @@ def finished(tmp_path_factory):
     return d
 
 
+def copy(finished, new):
+    shutil.copytree(finished, new)
+    for f in new.glob("* report/results.json"):
+        found = json.loads(f.read_text(encoding="utf-8"))
+        time = f.stat()
+        f.write_text(json.dumps({**found, "source": str(new / Path(found["source"]).name)}), encoding="utf-8")
+        os.utime(f, ns=(time.st_atime_ns, time.st_mtime_ns))  # the practice pages are newer than the check
+    conf = new / "recordings site" / "site.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace(str(finished), str(new)), encoding="utf-8")
+    return new
+
+
 @pytest.fixture
 def week(finished, tmp_path):
     """a copy of it that a test may change"""
-    shutil.copytree(finished, tmp_path / "w")
-    f = tmp_path / "w" / "week report" / "results.json"
-    found = json.loads(f.read_text(encoding="utf-8"))
-    time = f.stat()
-    f.write_text(json.dumps({**found, "source": str(tmp_path / "w" / "week")}), encoding="utf-8")
-    os.utime(f, ns=(time.st_atime_ns, time.st_mtime_ns))  # the practice pages are newer than the check
-    conf = tmp_path / "w" / "recordings site" / "site.txt"
-    conf.write_text(conf.read_text(encoding="utf-8").replace(str(finished), str(tmp_path / "w")), encoding="utf-8")
-    return tmp_path / "w"
+    return copy(finished, tmp_path / "w")
 
 
 def everything(folder):
@@ -246,3 +252,133 @@ def test_the_page_with_the_notes_leaves_sounds_that_are_being_cut(desk):
     assert ask()[0] == ask(note("Ben"))[0] == 200 and all(f.is_file() for f in new)
     r = tool("make_site.py", "--site", home)
     assert r.returncode == 0 and not any(f.exists() for f in new), r.stderr
+
+
+# ---- the tracks of a service are on a drive that isn't plugged in -----------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def finished_twice(finished, tmp_path_factory):
+    """the same site with a newer service, "next": Ben again, and Dan"""
+    d = copy(finished, tmp_path_factory.mktemp("two") / "w")
+    record(d / "next", Ben=330, Dan=262)
+    (d / "next report").mkdir()
+    (d / "next report" / "setup.txt").write_text("[tracks]\nBen.wav = voice, Ben\nDan.wav = voice, Dan\n[songs]\n0:00-0:16 One\n", encoding="utf-8")
+    for call in (["analyze.py", d / "next", "--no-piano-model"], ["make_practice.py", d / "next report"], ["make_site.py", d / "next report"]):
+        r = tool(*call)
+        assert r.returncode == 0, r.stderr
+    return d
+
+
+@pytest.fixture
+def two(finished_twice, tmp_path):
+    d = copy(finished_twice, tmp_path / "w")
+    assert tool("make_site.py", "--site", d / "recordings site").returncode == 0
+    return d
+
+
+def due(home, label):
+    """the day to delete this service has come"""
+    conf = home / "site.txt"
+    text = conf.read_text(encoding="utf-8").replace("\n[site]\n", "\n[site]\ndelete after = 90 days\n")
+    conf.write_text(re.sub(rf"(?m)^{label} = \d{{4}}-.*$", f"{label} = {date.today() - timedelta(91)}", text), encoding="utf-8")
+
+
+def leads(home):
+    box = json.loads(re.search(r'id="l">(.*?)</script>', (home / "upload" / "index.html").read_text(encoding="utf-8"), re.S)[1])
+    return json.loads(unlock(box, website.Site(home).password))
+
+
+def on_disk(home):
+    return {str(f.relative_to(home / "upload")) for f in (home / "upload").rglob("*") if f.is_file()}
+
+
+def practices(v):
+    return [t["practice"] for s in v["data"] for g in s["songs"] for t in g["tracks"] if "practice" in t]
+
+
+@pytest.mark.parametrize("by_hand", (False, True))
+def test_an_old_link_goes_when_the_tracks_of_another_service_are_away(two, by_hand):
+    home = two / "recordings site"
+    before, files = pages(home), on_disk(home)
+    (two / "week").rename(two / "away")
+    (two / "week report").rename(two / "away report")
+    for f in (two / "next report" / "practice").glob("*.html"):  # a report that isn't looked at yet gives nothing to a page
+        f.write_text("somebody else", encoding="utf-8")
+    old = {f"p/{before['Ben'][0]}/index.html", *(f"p/{before['Ben'][0]}/{p}" for p in practices(before["Ben"][1])), *sounds(before["Ben"][1])}
+    assert len(practices(before["Ben"][1])) == 2 and old <= files and any(f.startswith("c/") for f in old)
+    if by_hand:
+        conf, state = home / "site.txt", home / "cache" / "state"
+        conf.write_text(conf.read_text(encoding="utf-8").replace("\n[links]\n", "\n[links]\nBen = 2\n"), encoding="utf-8")
+        state.write_text(json.dumps({k: v for k, v in json.loads(state.read_text(encoding="utf-8")).items() if k != "at"}), encoding="utf-8")  # an older site
+    r = tool("make_site.py", "--site", home, *[] if by_hand else ["--new-link", "Ben"])
+    assert r.returncode == 1 and "is not there" in r.stderr
+    assert "The old link is gone" in r.stderr and "older deployments" in r.stderr and r.stderr.strip().endswith("Then run make_site.py again.")
+    after = pages(home)
+    assert not old & on_disk(home) and website.Site(home).links["Ben"] == 2
+    assert sounds(after["Ben"][1]) | {f"p/{after['Ben'][0]}/{p}" for p in practices(after["Ben"][1])} <= on_disk(home)
+    assert len(practices(after["Ben"][1])) == (0 if by_hand else 2)  # an older site doesn't know where they were
+    assert len(after["Ben"][1]["data"]) == 2 and {n: v for n, v in after.items() if n != "Ben"} == {n: v for n, v in before.items() if n != "Ben"}
+    assert not any("somebody else" in f.read_text(encoding="utf-8") for f in (home / "upload" / "p").glob("*/*.html"))
+    (two / "away").rename(two / "week")
+    (two / "away report").rename(two / "week report")
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in after.items()}, r.stderr
+    assert len(on_disk(home)) == len(files)
+
+
+def test_a_due_service_is_deleted_when_the_tracks_of_another_one_are_away(two):
+    home = two / "recordings site"
+    f = home / "cache" / "state"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    new, old = state["data"]
+    ben = next(t for t in new["songs"][0]["tracks"] if t["who"] == "p1")
+    ben["then"] = [dict(id=f"{old['id']}/1-p1", map=[[0, 0], [9, 9]])]
+    new["fair"]["people"]["p1"]["than"] = "more"  # than in the service before
+    f.write_text(json.dumps(state), encoding="utf-8")
+    before = pages(home)
+    gone = {t["file"] for s in leads(home)["data"] if s["label"] == "week" for g in s["songs"] for t in g["tracks"]}
+    gone |= {r["file"] for s in leads(home)["data"] if s["label"] == "week" for r in s["reports"]}
+    assert len(gone) > 4 and gone <= on_disk(home)
+    due(home, "week")
+    (two / "next").rename(two / "away")
+    r = tool("make_site.py", "--site", home, "--delete-old")
+    assert r.returncode == 1 and "not where they were" in r.stderr
+    assert "Deleted from the upload folder all the same: week." in r.stderr and "older deployments" in r.stderr
+    after, lead = pages(home), leads(home)
+    assert not gone & on_disk(home) and [a for a, _ in website.Site(home).services] == ["next"]
+    assert {n: k for n, (k, _) in after.items()} == {n: before[n][0] for n in ("Ben", "Dan")} and sorted(lead["names"].values()) == ["Ben", "Dan"]
+    for v in (lead, *(v for _, v in after.values())):
+        assert [s["label"] for s in v["data"]] == ["next"] and '"then"' not in json.dumps(v) and '"than"' not in json.dumps(v)
+        assert sounds(v) <= on_disk(home)
+    (two / "away").rename(two / "next")
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in after.items()}, r.stderr
+
+
+def test_what_could_not_be_done_yet_is_said_and_asked_again(two):
+    """without cache/state nothing can be deleted before the site is made again"""
+    home = two / "recordings site"
+    due(home, "week")
+    (home / "cache" / "state").unlink()
+    (two / "next").rename(two / "away")
+    before = everything(home)
+    r = tool("make_site.py", "--site", home, "--delete-old", "--new-link", "Ben")
+    assert r.returncode == 1 and "Nothing was deleted yet. Still on the site: week." in r.stderr and "The old link of Ben still works." in r.stderr
+    assert everything(home) == before
+    (two / "away").rename(two / "next")
+    was = pages(home)["Ben"][0]
+    r = tool("make_site.py", "--site", home, "--delete-old", "--new-link", "Ben")
+    assert r.returncode == 0 and "Deleted from the site: week" in r.stdout and "older deployments" in r.stdout, r.stderr
+    s = website.Site(home)
+    assert pages(home)["Ben"][0] != was and s.links["Ben"] == 2 and [a for a, _ in s.services] == ["next"]
+
+
+def test_the_report_that_is_due_is_not_put_on_the_site_again(two):
+    home = two / "recordings site"
+    due(home, "week")
+    r = tool("make_site.py", two / "week report", "--delete-old")
+    assert r.returncode == 0 and [a for a, _ in website.Site(home).services] == ["next"], r.stderr
+    due(home, "next")
+    r = tool("make_site.py", "--site", home, "--delete-old")
+    assert r.returncode == 0 and "Every service is deleted" in r.stdout and website.Site(home).services == [] and on_disk(home) == {"robots.txt"}

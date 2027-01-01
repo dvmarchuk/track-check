@@ -208,6 +208,9 @@ delete the older deployments of the project:
 
     venv/bin/python make_site.py --site "recordings site" --new-link "Maria"
 
+When the tracks of some service are not on this computer, the old link (or a service that is due) still leaves the `upload` folder. Then the
+program stops and says how to go on.
+
 The password is the only lock on the leader's page, and there is no limit on tries, so keep it long. Ask people before you put their
 voices online, even behind a link (**Ask people first**, above).
 

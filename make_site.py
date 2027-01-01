@@ -3,6 +3,7 @@
 
 import argparse
 import sys
+import traceback
 from pathlib import Path
 
 
@@ -33,6 +34,27 @@ def take_off(site, sure):
     return [label for label, _ in now]
 
 
+def stopped(new_link, gone, moved):
+    """the last words when the site can't be made again: what is done all the same, what isn't, and what to do"""
+    say, sure = [], moved is not None
+    if gone and sure:
+        say.append(f"Deleted from the upload folder all the same: {', '.join(gone)}.")
+    if moved:
+        say.append(f"The old link is gone from the upload folder all the same, and a new one is there, for: {', '.join(moved)}.")
+    if say:
+        say.append("Put the upload folder online again, and delete the older deployments on your host: they still hold the old recordings.")
+    if gone and not sure:
+        say.append(f"Nothing was deleted yet. Still on the site: {', '.join(gone)}.")
+    if new_link and not sure:
+        say.append(f"No link was changed yet. The old link of {new_link} still works.")
+    elif new_link and new_link not in moved:
+        say.append(f"Nobody on the site is called {new_link}, so no link was changed.")
+    if say:
+        say.append("If tracks are away, put them back, or take the line of that service out of site.txt.")
+        say.append("Then run make_site.py again." if sure else "Then run the same command again.")
+    return "\n".join(say)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("report", nargs="?", help="a report folder that analyze.py wrote; leave it out to build the site again")
@@ -59,20 +81,36 @@ def main():
         for f in permission.write(folder, site.title, site.days):
             print(f"  {f}")
         return
-    first = not site.services
-    if a.report:
-        site.add(a.report, a.label)
+    first, was = not site.services, [r for _, r in site.services]
     if a.new_link:
         site.links[a.new_link] = site.links.get(a.new_link, 1) + 1
     gone = take_off(site, a.delete_old)
-    for service in site.services:  # all of them before anything is written, so that a stop leaves the site as it was
-        website.ready(*service)
-    site.save()
+    moved = website.catch_up(site)
+    wait = moved is None and not first and (gone or a.new_link)  # site.txt says it only when it is done, so that it isn't forgotten
+    if moved or gone and not wait:
+        site.save()
+    report = Path(a.report).expanduser().resolve() if a.report else None
+    if report and (report not in was or report in [r for _, r in site.services]):  # not the one that was deleted just now
+        site.add(report, a.label)
     if not site.services:
         website.empty(site)
+        site.save()
         print("Every service is deleted from the site, so there is nothing to put online. Take the old site off your host.")
         return
-    people = website.build(site)
+    try:
+        for service in site.services:  # all of them before anything is cut, so that a stop leaves the rest of the site as it was
+            website.ready(*service)
+        if not wait:
+            site.save()
+        people = website.build(site)
+    except BaseException as e:  # a full disk and Ctrl+C too
+        last = stopped(a.new_link, gone, moved)
+        if not last:
+            raise
+        if not isinstance(e, SystemExit):
+            traceback.print_exc()
+        raise SystemExit(f"{e}\n\n{last}".strip()) from None
+    site.save()
     if a.new_link and a.new_link not in people:
         print(f"Nobody on the site is called {a.new_link}. The names are: {', '.join(people)}")
     size = sum(f.stat().st_size for f in site.up.rglob("*") if f.is_file()) / 1e6

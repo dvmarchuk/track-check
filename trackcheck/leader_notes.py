@@ -44,6 +44,11 @@ def _lines(folder):
 _plain = lambda s: s.replace("|", "/").strip()  # the bar stands between the parts of a line
 
 
+def numbers(people):
+    """{name: p1, p2 and so on}, as the pages call them. None keeps the number of somebody who is not on the site any more"""
+    return {n: f"p{k}" for k, n in enumerate(people, 1) if n}
+
+
 def _song_name(songs, k):
     """a title, or the number of the song when two have the same title"""
     same = [g["title"] for g in songs].count(songs[k]["title"]) > 1
@@ -81,7 +86,7 @@ def put(folder, data, ids, say=print):
 
 def add(folder, state, track, at, text):
     """writes one more line. Raises ValueError with what to tell the leader"""
-    names = {f"p{k}": n for k, n in enumerate(state["people"], 1)}
+    names = {i: n for n, i in numbers(state["people"]).items()}
     here = [(s, k, t) for s in state["data"] for k, g in enumerate(s["songs"]) for t in g["tracks"] if t["id"] == track and t["who"] in names]
     if not here:
         raise ValueError("There is no such recording.")
@@ -188,7 +193,7 @@ def server(site, write, port=0):
                         from . import answers  # it needs this module first
 
                         state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
-                        answers.paste(folder, state["data"], {n: f"p{k}" for k, n in enumerate(state["people"], 1)}, q.get("text", ""))
+                        answers.paste(folder, state["data"], numbers(state["people"]), q.get("text", ""))
                     elif q.get("do") == "settle":
                         from . import answers
 
