@@ -1,12 +1,15 @@
 """Where the songs are, the questions about them and who is on which track. Everything here is made up."""
 
+import os
 import re
+import shutil
+import sys
 
 import numpy as np
 import pytest
 import soundfile as sf
 
-from trackcheck import one_step, recording, setup_file, songs, takes
+from trackcheck import audio, moved, one_step, recording, setup_file, songs, takes
 
 RATE = 24000
 LATER = "An instrument plays on after this. Does the song end later?"
@@ -15,9 +18,9 @@ ALL = tuple(NOTES)
 BETWEEN = ("Piano", "Violin")  # two instruments that play on: then the songs around them are one stretch of music
 
 
-def find(folder, seconds, *parts, who=ALL):
+def play(seconds, *parts, who=ALL):
     """
-    the songs in a made-up recording. Every part is (start, end, half steps up, who plays), everywhere else there is only the noise of the
+    {name: sound} of a made-up recording. Every part is (start, end, half steps up, who plays), everywhere else there is only the noise of the
     room. Instruments without the singers are quieter
     """
     rng, time = np.random.default_rng(1), np.arange(int(1.9 * RATE)) / RATE
@@ -28,7 +31,12 @@ def find(folder, seconds, *parts, who=ALL):
             for k in here:
                 hz = [440 * 2 ** ((60 + 5 * (t // 2 % 2) + up + n - 69) / 12) for n in NOTES[k]]
                 x[k][t * RATE : t * RATE + len(time)] += loud * sum(np.sin(2 * np.pi * f * time) for f in hz)
-    for k, y in x.items():
+    return x
+
+
+def find(folder, seconds, *parts, who=ALL):
+    """the songs in it"""
+    for k, y in play(seconds, *parts, who=who).items():
         sf.write(folder / f"{k}.wav", y, RATE)
     return songs.find(setup_file.find_tracks(folder))
 
@@ -180,3 +188,237 @@ def test_the_evening_is_not_copied_into_the_morning(tmp_path, monkeypatch):
     for week in (usb("multi 1") / "multi 1.wav", usb("multi 2") / "multi 2.wav"):  # the folder that keeps every recording
         one_step.bring(week, tmp_path / "keep", week.stem, lambda _: None)
     assert {"multi 1.wav", "multi 2.wav"} <= set(names(tmp_path / "keep"))
+
+
+def take(folder, stamp, seconds, **who):
+    """one take of a mixer: every file is written in the same second and has the same size. who: how high the tone on a track is"""
+    folder.mkdir(exist_ok=True)
+    for name, hz in who.items():
+        f = folder / f"{name}_Ch1_Start_060130_{stamp}.wav"
+        sf.write(f, 0.1 * np.sin(2 * np.pi * hz * np.arange(seconds * 8000) / 8000), 8000, "PCM_24")
+        os.utime(f, (1.9e9, 1.9e9))
+    audio._pieces.cache_clear()  # every run is a new program
+
+
+def heard(folder, *seconds):
+    """{name: the tones on the joined track at these moments}"""
+    top = lambda x: int(np.abs(np.fft.rfft(x)).argmax()) if np.abs(x).max() > 0.01 else 0
+    return {f.stem: [top(sf.read(f)[0][t * 8000 : (t + 1) * 8000]) for t in seconds] for f in sorted(folder.glob("*.wav")) if f.stem != "mine"}
+
+
+def test_files_that_changed_are_joined_again(tmp_path):
+    """only the ones that changed: everybody else, and a folder from an older version, stays as it is"""
+    usb, to = tmp_path / "usb", tmp_path / "joined"
+    written = lambda: {p.stem: p.stat().st_mtime_ns for p in to.glob("*.wav")}
+    join = lambda: takes.join(usb, to, lambda _: None)
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 3, Ann=440, Ben=660, Dan=1100)
+    join()
+    (to / "mine.wav").write_bytes(b"x")  # not from this program, so it is left alone
+    was = written()
+    join()
+    assert written() == was and heard(to, 1, 9) == dict(Ann=[440] * 2, Ben=[660] * 2, Dan=[1100] * 2)
+    for stamp in ("1003", "1021"):  # two names trade places, and one person was forgotten
+        take(usb, stamp, 3, Ann=660, Ben=440, Cara=880)
+    join()
+    assert heard(to, 1, 9) == dict(Ann=[660] * 2, Ben=[440] * 2, Cara=[880] * 2, Dan=[1100] * 2)
+    assert {who for who, at in written().items() if at == was.get(who)} == {"Dan", "mine"}
+    for f in usb.glob("Dan*"):
+        f.unlink()
+    take(usb, "1021", 5, Ann=660, Ben=440, Cara=880)  # the last take was cut off for everyone
+    join()
+    assert heard(to, 1, 12) == dict(Ann=[660] * 2, Ben=[440] * 2, Cara=[880] * 2) and (to / "mine.wav").exists()
+
+    (tmp_path / "joined.json").unlink()  # an older version joined it, and then somebody was added
+    (to / "mine.wav").unlink()
+    was = written()
+    take(usb, "1003", 3, Dan=1100)
+    join()
+    assert heard(to, 1, 12)["Dan"] == [1100, 0] and {k: v for k, v in written().items() if k != "Dan"} == was
+
+
+def test_a_join_that_broke_off_goes_on(tmp_path, monkeypatch):
+    usb, to, replace = tmp_path / "usb", tmp_path / "joined", os.replace
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 3, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    take(usb, "1040", 3, Ann=440, Ben=660)
+
+    def full(a, b):
+        if str(b).endswith("Ben.wav"):
+            raise OSError("no more room")
+        replace(a, b)
+
+    monkeypatch.setattr(os, "replace", full)
+    with pytest.raises(OSError):
+        takes.join(usb, to, lambda _: None)
+    monkeypatch.undo()
+    was = (to / "Ann.wav").stat().st_mtime_ns
+    takes.join(usb, to, lambda _: None)
+    assert heard(to, 1, 9, 17) == dict(Ann=[440] * 3, Ben=[660] * 3) and (to / "Ann.wav").stat().st_mtime_ns == was
+
+
+def test_names_after_files_were_renamed(tmp_path):
+    """a leader may have corrected a name in setup.txt first, so files that trade names are named, and new people get a line"""
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660, Dan=1100, Eve=770)
+    takes.join(usb, to, lambda _: None)
+    assert moved.follow(conf) == []
+    text = "[tracks]\n# the two were swapped\nAnn.wav = voice, Ben\nBen.wav = voice, Ann\n{}Eve.wav = melody, Eve\n\n[songs]\n0:00-0:12 One\n"
+    conf.write_text(text.format(f"{setup_file.ASK}Is it?\nDan.wav = voice, Dan?\n"), encoding="utf-8")
+    assert moved.follow(conf) == []
+    for f in usb.glob("Dan*"):
+        f.unlink()
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=660, Ben=440, Anna=880)
+    take(usb, "1021", 12, Eve=775)
+    last = tmp_path / "last"
+    last.mkdir()
+    (last / "setup.txt").write_text("[tracks]\nHanna.wav = voice, Hanna\n", encoding="utf-8")
+    takes.join(usb, to, lambda _: None)
+    news = "\n".join(moved.follow(conf, last))
+    got = conf.read_text(encoding="utf-8")
+    assert "Ann.wav is Ben, Ben.wav is Ann. Is each name still right?" in news and "made again: Eve.wav." in news and ": Dan." in news
+    want = text.format("").replace("\n\n[songs]", f"\n{setup_file.ASK}Nearly the same as Hanna, a name you have already. Is it the same?\nAnna.wav = voice, Hanna?\n\n[songs]")
+    assert got == want and "Dan.wav" in (tmp_path / "setup.txt.before").read_text(encoding="utf-8")
+    assert "\n".join(moved.follow(conf)) == news  # until somebody was told
+    moved.seen(conf)
+    assert moved.follow(conf) == [] and conf.read_text(encoding="utf-8") == got
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_songs_move_with_their_take(tmp_path, older):
+    """an earlier take comes in, then the first ones are taken away: every title stays at its own music"""
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    usb.mkdir()
+
+    def put(stamp, seconds, *parts):
+        for who, x in play(seconds, *parts).items():
+            sf.write(usb / f"{who}_Ch1_Start_060130_{stamp}.wav", x, RATE)
+
+    def again():
+        takes.join(usb, to, lambda _: None)
+        news = "\n".join(moved.follow(conf))
+        moved.seen(conf)
+        return news, [line for line in conf.read_text(encoding="utf-8").split("[songs]\n")[1].split("\n\n")[0].splitlines()]
+
+    put("1010", 72, (0, 70, 0, ALL))
+    put("1021", 76, (2, 74, 6, ALL))
+    takes.join(usb, to, lambda _: None)
+    one_step.write_setup(conf, to, None)
+    assert moved.follow(conf) == []
+    text = conf.read_text(encoding="utf-8")
+    stop = f"{setup_file.ASK}The singing stops from 1:40 to 1:42. Are these two songs? 9:00 long. Are these two songs?"
+    lines = ["0:00-1:10 In C {3}", "# Ann starts late", stop, "1:19-2:31 In F sharp"]
+    conf.write_text(text.split("\n[songs]\n")[0] + "\n".join(["", "[songs]", *lines, "", "[stream]", "", ""]), encoding="utf-8")
+    put("1003", 73, (0, 71, 3, ALL))  # 78 seconds with the gap
+    if older:  # the folder is from a version that kept only the starts of the takes
+        (tmp_path / "joined.json").unlink()
+    news, got = again()
+    assert got[0].startswith(f"{setup_file.ASK}New, from the take of 10:03.") and re.match("0:00-1:1[0-3] Song 1$", got[1])
+    assert got[2:] == ["1:18-2:28 In C {3}", "# Ann starts late", stop.replace("1:40 to 1:42", "2:58 to 3:00"), "2:37-3:49 In F sharp"]
+    assert "New takes: 10:03" in news and "songs moved" in news and again() == ("", got)
+
+    for f in usb.glob("*_10[01]*"):  # only the last one is left
+        f.unlink()
+    news, got = again()
+    assert got == ["# Ann starts late", stop.replace("1:40 to 1:42", "0:23 to 0:25"), "0:02-1:14 In F sharp"] and sf.info(to / "Ann.wav").frames == 76 * RATE
+    assert "Takes that are gone: 10:03, 10:10" in news and "In C {3} (1:18-2:28)" in news
+
+
+def test_a_second_take_after_a_single_one(tmp_path):
+    """a single take isn't joined, so setup.txt has the names of its files"""
+    usb, conf = tmp_path / "usb", tmp_path / "setup.txt"
+    take(usb, "1003", 12, Ann=440, Ben=660, Dan=0)
+    conf.write_text(
+        f"[tracks]\nAnn_Ch1_Start_060130_1003.wav = voice, Anna\nBen_Ch1_Start_060130_1003.wav = bass, Ben\n{setup_file.ASK}{setup_file.NOTHING} (voice).\n"
+        "Dan_Ch1_Start_060130_1003.wav = skip, Dan\n\n[songs]\n0:00-0:12 One\n", encoding="utf-8",
+    )  # fmt: skip
+    assert takes.join(usb, tmp_path / "joined") is None and moved.follow(conf) == []
+    take(usb, "0955", 3, Ann=440, Ben=660, Dan=1100)
+    to = takes.join(usb, tmp_path / "joined", lambda _: None)
+    assert moved.follow(conf)
+    s = setup_file.load(conf, to)
+    assert [(t.label, t.role, t.name) for t in s.tracks] == [("Ann.wav", "voice", "Anna"), ("Ben.wav", "bass", "Ben"), ("Dan.wav", "voice", "Dan")]
+    assert [(q.start, q.end, q.title) for q in s.songs] == [(8, 20, "One")]
+    moved.seen(conf)
+    take(usb, "1003", 30, Ann=440, Ben=660, Dan=0)  # it was cut off
+    takes.join(usb, to, lambda _: None)
+    assert any("Longer or shorter than before: 10:03." in n for n in moved.follow(conf)) and "\n0:08-0:20 One\n" in conf.read_text(encoding="utf-8")
+
+
+def test_another_recording_in_the_folder_of_the_first(tmp_path):
+    """nothing is changed then, and the way out that it names works"""
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 3, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    conf.write_text("[tracks]\nAnn.wav = voice, Ann\n\n[songs]\n0:00-0:11 One\n", encoding="utf-8")
+    moved.follow(conf)
+    state = lambda: {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in tmp_path.rglob("*") if p.is_file() and usb not in p.parents}
+    was = state()
+    for stamps, up in ((("1800", "1821"), 0), (("1003", "1021"), 5), ((), 0)):  # other times, a mixer whose clock stands still, no times
+        shutil.rmtree(usb)
+        for stamp in stamps:
+            take(usb, stamp, 3, Ann=440 + up, Ben=660 + up)
+        if not stamps:
+            usb.mkdir()
+            sf.write(usb / "Ann.wav", np.zeros(8000), 8000)
+        with pytest.raises(SystemExit, match="Another recording is in"):
+            takes.join(usb, to)
+        assert state() == was
+    shutil.rmtree(usb)
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 3, Ann=445, Ben=665)
+    shutil.rmtree(to), (tmp_path / "joined.json").unlink()
+    assert heard(takes.join(usb, to, lambda _: None), 1) == dict(Ann=[445], Ben=[665]) and moved.follow(conf) == []
+
+
+@pytest.mark.parametrize("program", ["analyze", "new_service"])
+def test_it_stops_once_after_a_change(tmp_path, monkeypatch, capsys, program):
+    """also when the service was finished already: the person looks at setup.txt, and the next run goes on"""
+    import analyze
+    import new_service
+
+    from trackcheck import check
+
+    usb, report, went_on = tmp_path / "usb", tmp_path / "usb report", []
+    conf = report / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660)
+    report.mkdir()
+
+    class Checked(Exception):
+        pass
+
+    def goes_on(*_):
+        went_on.append(1)
+        raise Checked
+
+    monkeypatch.setattr(check, "analyze", goes_on)
+    monkeypatch.setattr(new_service, "run", goes_on)
+    monkeypatch.setattr(sys, "stdin", open(os.devnull))
+    main = dict(analyze=analyze, new_service=new_service)[program].main
+
+    def start(*more):
+        """does it go on with the check?"""
+        monkeypatch.setattr(sys, "argv", [program, str(usb), *(more if program == "new_service" else ())])
+        before = len(went_on)
+        try:
+            main()
+        except Checked:
+            pass
+        return len(went_on) > before
+
+    assert not start("--yes") and conf.exists()
+    assert start("--yes")
+    (report / "results.json").write_text("{}", encoding="utf-8")
+    assert start()
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Cara=880)
+    capsys.readouterr()
+    assert not start("--yes")
+    said = capsys.readouterr().out
+    assert "changed since setup.txt was written" in said and "New, with a line of their own: Cara.wav." in said and str(conf) in said
+    assert start("--yes") and "changed since" not in capsys.readouterr().out

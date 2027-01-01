@@ -26,7 +26,7 @@ def main():
     p.add_argument("--online", action="store_true", help="put the site online at the end with the vercel program, if it is installed")
     p.add_argument("--no-piano-model", action="store_true", help="skip the optional piano model even if it is installed")
     a = p.parse_args()
-    from trackcheck import one_step, recording, setup_file, takes, website
+    from trackcheck import moved, one_step, recording, setup_file, takes, website
 
     source = Path(a.tracks).expanduser().resolve()
     if not source.exists():
@@ -44,15 +44,20 @@ def main():
         print(f"  {line}")
 
     say(2, "Who is on which track, and where the songs are")
-    conf, looked = report / "setup.txt", (report / "setup.txt").exists()
+    conf = report / "setup.txt"
+    news, looked = moved.follow(conf, last), conf.exists()
     new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream)
+    if news:
+        print("  The files in the folder changed since setup.txt was written.", *news, sep="\n  ", end="\n\n")
     print(one_step.show(conf, tracks, new if last else ()))
-    if not (a.yes and looked) and not (report / "results.json").exists():
+    if news or not looked or not a.yes and not (report / "results.json").exists():
         try:
             if not sys.stdin.isatty():
                 raise EOFError
             one_step.ask(conf, tracks)
+            moved.seen(conf)
         except EOFError:  # nobody can type here
+            moved.seen(conf)
             print(f"\nLook at this file and fix what is wrong:\n  {conf}\nThen run the same command again with --yes.")
             return 1
 

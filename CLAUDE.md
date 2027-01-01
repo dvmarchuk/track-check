@@ -13,6 +13,7 @@ write code. Explain in plain words, not in cents and decibels alone.
 4. Fix `setup.txt` with them. Ask who sings on which track if the file names don't say it. Never guess a person's name. Song times are a
    guess: a song that is very long is probably two, a stretch of talking with a pad under it isn't a song. A line that starts with `# ?` is a
    question about the line below it. A name that ends in `?` stops everything until they say who it is: ask, don't decide.
+   When files of a mixer's takes were added, taken away or renamed later, it stops once more and says what changed: go through that with them too.
 5. Run the same command again, in the background if the recording is long (about a third of the length of the songs on 4 cores). Finished
    songs are cached.
 6. Read `results.json` and look closer before you report:
@@ -58,7 +59,7 @@ only when they ask, and never add `--delete-old` by yourself. Who sings which pa
 ## Code map
 
 `analyze.py` command line. `trackcheck/setup_file.py` setup.txt. `songs.py` where the songs are. `takes.py` the files of a mixer that starts new ones at every
-press of record. `audio.py` reading, clips, lining up the stream. `bleed.py` other
+press of record. `moved.py` brings setup.txt along when those files change later. `audio.py` reading, clips, lining up the stream. `bleed.py` other
 sources out of each mic. `pitch.py` held notes of one voice. `notes.py` notes of instruments and their exact start. `rhythm.py` tempo, beat,
 early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.py` runs all of it per song with a cache, then judges.
 `meant.py` whether a far note was another note that was meant. `second.py` the second look at every note

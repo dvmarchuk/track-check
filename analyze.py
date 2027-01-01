@@ -49,7 +49,7 @@ def main():
     p.add_argument("--workers", type=int, default=max(1, min(4, (os.cpu_count() or 2) - 1)), help="songs read side by side")
     p.add_argument("--at", metavar="TIME", help="after a run: print what was heard around a time, such as 12:40")
     a = p.parse_args()
-    from trackcheck import check, demo, intune, one_step, report, setup_file, songs, takes
+    from trackcheck import check, demo, intune, moved, one_step, report, setup_file, songs, takes
 
     if a.demo:
         source = Path(a.out or "demo").resolve() / "tracks"
@@ -70,6 +70,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
     source = takes.join(source, out / "joined") or source
+    news = moved.follow(conf)
     if not conf.exists():
         tracks = setup_file.one_take(setup_file.find_tracks(source))
         print(f"{len(tracks)} tracks found. Looking for the songs.")
@@ -80,6 +81,12 @@ def main():
             print(f"\nOpen this file, check who is who and where the songs are, then run the same command again:\n  {conf}\n")
             print(one_step.show(conf, source))
             return
+    elif news:
+        print("\nThe files in the folder changed since setup.txt was written.", *news, sep="\n  ")
+        print(f"\nLook at this file, then run the same command again:\n  {conf}\n")
+        moved.seen(conf)
+        print(one_step.show(conf, source))
+        return
     setup = setup_file.load(conf, source)
     if a.stream:
         setup.stream = Path(a.stream).expanduser().resolve()

@@ -73,7 +73,9 @@ Then your own recording:
   that came out as one. A line with `# ?` above a track or a song says what to look at. Add `{3}` for a song counted in three.
 
 Some mixers start new files every time you press record. Give the folder as it is: files named like `Anna_Ch8_Start_060130_1003.wav` are put
-together into one recording, and channels where nothing came in are left out.
+together into one recording, and channels where nothing came in are left out. If you add, take away, repair or rename files there later, run the
+same command again: the songs move with their take, new people and new takes get their lines in `setup.txt`, and it stops once and says what
+changed, so that you can look at the names and the songs. The file as it was before is kept as `setup.txt.before`.
 
 **Run the same command again** and the three pages are written. Expect about a third of the length of the
 songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.

@@ -183,11 +183,25 @@ def _yes(read, question):
     return said == "y"
 
 
+def section(lines, name):
+    """(first line, line after the last) of one part of setup.txt"""
+    begin = next((i for i, line in enumerate(lines) if line.strip().lower() == f"[{name}]"), len(lines)) + 1
+    return begin, next((i for i in range(begin, len(lines)) if re.match(r"\s*\[\w+\]\s*$", lines[i])), len(lines))
+
+
+def numbered(lines):
+    """Song 1, Song 2, ... in order again; a title somebody wrote stays"""
+    out, k = [], 0
+    for line in lines:
+        k += bool(re.match(r"\s*[\d:.]+\s*[-–]", line))
+        out.append(re.sub(r"^(\s*[\d:.]+\s*[-–]\s*[\d:.]+\s+)Song \d+(?=\s*(\{\d+\})?\s*$)", lambda m: f"{m[1]}Song {k}", line))
+    return out
+
+
 def part_songs(conf, read):
     """asks at every rest whether a new song starts there, and writes the songs down that way. Returns how often it asked"""
     lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
-    begin = next((i for i, line in enumerate(lines) if line.strip().lower() == "[songs]"), len(lines)) + 1
-    until = next((i for i in range(begin, len(lines)) if re.match(r"\s*\[\w+\]\s*$", lines[i])), len(lines))
+    begin, until = section(lines, "songs")
     out, doubt, asked = [], "", 0
     for line in lines[begin:until]:
         song = re.match(r"\s*([\d:.]+)\s*[-–]\s*([\d:.]+)(.*)", line)
@@ -221,13 +235,8 @@ def part_songs(conf, read):
         out += [setup_file.ASK + rest] if rest else []
         out += [*pieces, f"{start}-{end}{title}"]
         doubt = ""
-    k = 0
-    for i, line in enumerate(out):  # Song 1, Song 2, ... in order again; a title somebody wrote stays
-        if re.match(r"\s*[\d:.]+\s*[-–]", line):
-            k += 1
-            out[i] = re.sub(r"^(\s*[\d:.]+\s*[-–]\s*[\d:.]+\s+)Song \d+(?=\s*(\{\d+\})?\s*$)", lambda m: f"{m[1]}Song {k}", line)
     if asked:
-        Path(conf).write_text("\n".join(lines[:begin] + out + lines[until:]) + "\n", encoding="utf-8")
+        Path(conf).write_text("\n".join(lines[:begin] + numbered(out) + lines[until:]) + "\n", encoding="utf-8")
     return asked
 
 
