@@ -170,8 +170,10 @@ def _in_stream(rough, song, stream, off):
         found = (audio.refine(rough, *p, stream, off) for p in places) if off is not None else ()
         return next((o for o in found if o is not None), None)
 
+    # one moment is enough, near() checks it: of a short song, or one that is only half in the stream, no two can be found
+    tries = (near(audio.align(rough, [t], stream)) for t in ((a + b) / 2 - 10, a, b - 20))
     o = near(off)
-    return near(audio.align(rough, [a + 5, (a + b) / 2 - 10, b - 25], stream)) if o is None else o
+    return next((o for o in tries if o is not None), None) if o is None else o
 
 
 def analyze(setup, cache, workers, piano=True, say=print):

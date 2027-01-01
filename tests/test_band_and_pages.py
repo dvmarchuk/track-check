@@ -104,6 +104,23 @@ def test_a_stream_that_holds_only_the_end_of_a_song_keeps_its_place(tmp_path):
     assert check._in_stream(rough, song, tmp_path / "late.wav", -42.0) == pytest.approx(-42, abs=0.01)
 
 
+def test_a_short_song_or_half_a_song_is_found_in_the_stream(tmp_path):
+    """two takes with 5 seconds between them, while the stream ran on for 30"""
+
+    def places(one, two, cut=0, end=None):
+        """where the two songs are found when the stream leaves out the first seconds and stops at a moment of the second song"""
+        A, B = mixed(singing(one, 21)), mixed(singing(two, 22))
+        sf.write(tmp_path / "all.wav", np.r_[A, rest(5), B, rest(5)], RATE, subtype="PCM_24")
+        sf.write(tmp_path / "stream.wav", np.r_[A[cut * RATE :], rest(30), B[: end and end * RATE], rest(0 if end else 5)], RATE, subtype="PCM_24")
+        rough = lambda a, b: audio.read(tmp_path / "all.wav", a, b, audio.RATE)
+        songs = setup_file.Song(0, one, "One"), setup_file.Song(one + 5, one + 5 + two, "Two")
+        return [check._in_stream(rough, s, tmp_path / "stream.wav", None) for s in songs]
+
+    found = dict(only_the_end_of_one=places(45, 45, cut=24), only_the_start_of_two=places(45, 45, end=21), short=places(12, 14), last=places(14, 12, end=12))
+    right = dict(only_the_end_of_one=[-24, 1], only_the_start_of_two=[0, 25], short=[0, 25], last=[0, 25])
+    assert {k: [o is not None and round(o, 1) for o in v] for k, v in found.items()} == right
+
+
 def test_a_song_that_is_only_partly_in_the_stream():
     song = singing(40, 11)
     tracks = [x + rest(40, k) for k, x in enumerate(song.values())]
