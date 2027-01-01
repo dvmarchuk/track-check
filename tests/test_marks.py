@@ -7,16 +7,21 @@ import pytest
 import soundfile as sf
 
 from helpers import run
+from trackcheck import second
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
-# who, start, what is sung: (MIDI number, cents beside it, seconds). None: a short break
+SECOND, THIRD = (-17, 0, -19, -21, -25), (-20, -19, 0, -21, -25)  # one of them much louder than the rest
+# who, start, what is sung: (MIDI number, cents beside it, seconds), the voice. None: a short break
 SUNG = {
     "half step up": ("Anna", 3, [(64, 28, 1.1), (65, -28, 1.0)]),
     "half step down": ("Anna", 6, [(72, -28, 0.8), (71, 28, 1.0)]),
     "again after a break": ("Anna", 9, [(64, 0, 0.9), None, (64, -50, 0.9)]),
     "bends and settles": ("Anna", 12, [(67, -60, 0.6), (67, 0, 1.0)]),
     "off all the way": ("Anna", 15, [(67, -50, 1.5)]),
+    "second harmonic, fine": ("Hanna", 18, [(61, 0, 1.3)], SECOND),
+    "second harmonic, off": ("Hanna", 21, [(64, -50, 1.3)], SECOND),
+    "third harmonic, off": ("Hanna", 24, [(62, -50, 1.3)], THIRD),
 }
 
 
@@ -36,23 +41,23 @@ def sing(pieces, loud=EVEN):
 def marks(tmp_path_factory):
     """{what was sung: its held notes in the report}"""
     d, rng = tmp_path_factory.mktemp("marks"), np.random.default_rng(1)
-    X = {w: 0.0003 * rng.normal(size=20 * RATE) for w in ("Anna", "Hanna", "Piano")}
-    for who, at, pieces in SUNG.values():
-        x = sing(pieces)
+    X = {w: 0.0003 * rng.normal(size=29 * RATE) for w in ("Anna", "Hanna", "Piano")}
+    for who, at, *what in SUNG.values():
+        x = sing(*what)
         X[who][at * RATE : at * RATE + len(x)] += x
         for m in (48, 52, 55):
-            t = np.arange(len(x)) / RATE
-            X["Piano"][at * RATE : at * RATE + len(x)] += 0.03 * np.exp(-t) * sum(np.sin(2 * np.pi * h * 440 * 2 ** ((m - 69) / 12) * t) / h**2 for h in (1, 2, 3, 4))
+            t = 2 * np.pi * 440 * 2 ** ((m - 69) / 12) * np.arange(len(x)) / RATE
+            X["Piano"][at * RATE : at * RATE + len(x)] += 0.03 * np.exp(-t / 1000) * sum(np.sin(h * t) / h**2 for h in (1, 2, 3, 4))
     (d / "rec").mkdir()
     (d / "rec report").mkdir()
     for w, x in X.items():
         sf.write(d / "rec" / f"{w}.wav", x.astype(np.float32), RATE, subtype="PCM_24")
     tracks = "Anna.wav = voice, Anna\nHanna.wav = voice, Hanna\nPiano.wav = keys, Piano\n"
-    (d / "rec report" / "setup.txt").write_text(f"[tracks]\n{tracks}\n[songs]\n0:02-0:19 Song\n\n[stream]\n", encoding="utf-8")
+    (d / "rec report" / "setup.txt").write_text(f"[tracks]\n{tracks}\n[songs]\n0:02-0:28 Song\n\n[stream]\n", encoding="utf-8")
     r = run(d / "rec", "--workers", 1, "--no-piano-model")
     assert r.returncode == 0, r.stderr
     N = [u for u in json.loads((d / "rec report" / "results.json").read_text(encoding="utf-8"))["voice_notes"] if u["len"] >= 0.5]
-    return {k: [u for u in N if u["who"] == who and at - 0.3 < u["a"] < at + 2.5] for k, (who, at, _) in SUNG.items()}
+    return {k: [u for u in N if u["who"] == who and at - 0.3 < u["a"] < at + 2.5] for k, (who, at, *_) in SUNG.items()}
 
 
 def test_two_fine_notes_a_half_step_apart_are_not_marked_as_one(marks):
@@ -70,6 +75,19 @@ def test_an_off_note_right_after_a_good_one_is_found(marks):
 def test_a_note_that_bends_and_settles_is_still_one_note(marks):
     assert [(u["target"], u["state"]) for u in marks["bends and settles"]] == [(67, 0)]
     assert [(u["target"], u["state"]) for u in marks["off all the way"]] == [(67, 1)]
+
+
+def test_a_strong_voice_is_read_when_one_harmonic_is_the_loudest(marks):
+    for k, key, off in (("second harmonic, fine", 61, 0), ("second harmonic, off", 64, -50), ("third harmonic, off", 62, -50)):
+        assert [u["target"] for u in marks[k]] == [key], (k, marks[k])
+        # with the third one the second look may find the note too unclear to call, but it has to be there, and not 550 cents flat
+        assert marks[k][0]["state"] in ((1, 2) if "third" in k else (int(off != 0),)) and marks[k][0]["off"] == pytest.approx(off, abs=6)
+
+
+def test_a_harmonic_taken_for_the_note_is_no_proof_that_it_was_off():
+    low, right = np.full(60, -548.0), np.full(60, -50.0)
+    assert second.verdict(-50, [low, low, right]) == (second.UNCLEAR, -50)
+    assert second.verdict(-50, [right, right, right]) == (second.IS_OFF, -50)
 
 
 def test_planted_off_notes_are_marked_and_no_good_one(demo):

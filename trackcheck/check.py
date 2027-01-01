@@ -246,7 +246,7 @@ def judge(setup, src, songs, cache=None):
         V = []
         for part in ("voices", "melody"):
             for t, ref, q in zip(getattr(src, part), refs[part], r[part]):
-                for u in pitch.held_notes(q, ref, q["share"]):
+                for u in pitch.held_notes(pitch.same_note(q), ref, q["share"]):
                     if a <= u["a"] < b:
                         u.update(who=t.name, part=part, song=i, cents=u["cents"] - tune)
                         _two_fine(u, tune)

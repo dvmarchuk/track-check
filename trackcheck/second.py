@@ -18,7 +18,7 @@ from .fair import OFF
 RATE = 16000
 SIZE = 1024
 HOP = 160
-VERSION = 2  # raise it when a verdict can come out differently: what was found before is kept in the cache
+VERSION = 3  # raise it when a verdict can come out differently: what was found before is kept in the cache
 AGREE = 30  # cents every reading has to be off, all to the same side
 EDGE = 2  # cents the readings are usually wrong by: this close to the limit it is too unclear to call
 THROUGH = 25  # cents every third of the note has to be off
@@ -109,6 +109,8 @@ def verdict(off, readings):
         return UNCLEAR, off
     side, v = np.sign(off), [float(np.median(r)) for r in R]
     mid = float(np.median([off, *v]))
+    if max(abs(x - off) for x in v) > 300:  # one of them took a loud harmonic for the note
+        return UNCLEAR, off
     if max(side * x for x in v) < AGREE:  # nobody else hears it off
         return FINE, float(np.clip(mid, 1 - OFF, OFF - 1))
     if min(side * x for x in v) < AGREE:

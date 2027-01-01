@@ -120,6 +120,18 @@ def _steps(m, ok, least):
     return _steps(m[:c], ok[:c], least) + [(a + c, b + c) for a, b in _steps(m[c:], ok[c:], least)]
 
 
+def same_note(r):
+    """
+    readings() for judging: where one harmonic is much louder than the rest, the second reading takes it for the note itself, an octave
+    or more too high. songs.py does without this: it would hear singing in a microphone that only picks up the piano
+    """
+    c1, c2 = cents(r["f1"]), cents(r["f2"])
+    f2 = r["f2"]
+    for h in (2, 3):
+        f2 = np.where(np.abs(c2 - c1 - 1200 * np.log2(h)) < 100, r["f2"] / h, f2)
+    return dict(r, f2=f2)
+
+
 def held_notes(r, ref, share=None):
     """
     Notes held steadily, from readings(). ref: the level of the track's loud moments (dB). share: how much of the sound
