@@ -101,6 +101,8 @@ def main():
     src, songs, offsets, stream = check.analyze(setup, out / "cache", a.workers, not a.no_piano_model)
     print("Judging the notes and writing the report")
     found = check.judge(setup, src, songs, out / "cache")
+    if report.tuned_by(found):
+        print(report.tuned_by(found))
     found["levels"], found["tracks"] = check.mix_levels(src, songs), src.names
     found["sources"] = unchanged.sources(src)
     found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets, "fingerprint": audio.fingerprint(stream)} if stream else None

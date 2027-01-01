@@ -69,6 +69,8 @@ Then your own recording:
 
 - **Tracks:** the role comes first, then the name for the report. Roles are `voice`, `keys`, `guitar`, `bass`, `drums`, `melody`
   (violin, flute, sax) and `skip`. Every file stands on one line. Two people who shared a microphone are one line with one name for both.
+  A `melody` instrument is read from F#3 up, the F sharp below middle C. Low ones are read from about B1 up if the file or the name says
+  what they are: cello, viola, tenor or baritone sax, trombone, bassoon, French horn or bass clarinet.
 - **Songs:** start, end and title. The times it found are a first guess: look at every start and end, delete talking, and split two songs
   that came out as one. A line with `# ?` above a track or a song says what to look at. Add `{3}` for a song counted in three.
 
@@ -240,8 +242,8 @@ voices online, even behind a link (**Ask people first**, above).
 | Step | How |
 |---|---|
 | Neighbors out of each mic | Every mic also hears the others. How much is measured per frequency band and filtered out (after Prätzlich and others, 2015) |
-| Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off |
-| Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it. A note 65 cents or more off is a miss only when nobody else has the note that was really sung. A violin or a horn 80 cents or more off played the next note, and is not called out of tune |
+| Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off. Without keys, a guitar says how the band is tuned. Without both, three or more singers do, if they agree, are more than half of them, and no violin or other melody instrument is tuned differently. Otherwise it is standard tuning (A is 440 Hz), and the pages say so. Two fine notes a half step apart, sung without a break, can count as one fine note |
+| Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it. A note 65 cents or more off is a miss only when nobody else has the note that was really sung for at least 30 percent of its length (for a note outside the key, somebody who is far off as well doesn't count). A violin or a horn 80 cents or more off played the next note, and is not called out of tune |
 | Second look | Every held note that seems off is read three more times: CREPE, a small neural network made for pitch, on the microphone and on the cleaned voice, and YIN on the microphone. It is marked only when they agree, every third of it was off, and it isn't right at the limit. Otherwise its dot is hollow, and it isn't counted. The small CREPE is used: on real voices moved by known amounts it was as exact as the large one, which takes 20 times as long |
 | In tune, in your own voice | The single waves of the cleaned voice are moved closer together or further apart (PSOLA), only inside the off note and by one fixed amount, so vibrato and sound stay. Each clip is read again and left out if it isn't in tune then. Notes more than about a half step off and unclear notes get none |
 | What the misses have in common | Mostly flat, short notes, low notes or one song: said only when a test shows it is unlikely to be luck (under 5 in 100). With a few misses there is always a "worst note", so none is named |
@@ -260,8 +262,8 @@ The limits are at the top of `trackcheck/check.py`.
 
 ## How far it is tested
 
-- **This tool, on the demo recording** (computer-made sound, 3 singers, a violin, 2 songs): 24 of 28 off notes found, 2 more shown as too
-  unclear, and none of 245 good notes marked. All 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass
+- **This tool, on the demo recording** (computer-made sound, 3 singers, a violin, 2 songs): 27 of 28 off notes found, the other one shown as
+  too unclear, and none of 245 good notes marked. All 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass
   player who was 30 ms late (read as 28).
 - **Nobody has checked its marks on a real recording by ear.** Made-up mistakes are cleaner than real ones. A computer picked the notes:
   play one before you believe it.

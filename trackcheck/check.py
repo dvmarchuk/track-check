@@ -10,6 +10,7 @@ import json
 import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,14 @@ R48 = 48000
 PAD = 2.0  # seconds read before and after every song
 OFF = 35  # cents from which a held note counts as off
 HELD = 0.5  # seconds from which a note counts as held
+PLAYED = 10  # notes or strums a track needs in a song before it says how the band is tuned
+QUIET = 30  # dB under its loudest song a track only hums
+# dB under a singer's own loud level from which a song holds only the others in that microphone. Songs that were sung are up to 8 dB under it
+SILENT = 12
+# the singers say how the group is tuned only together: how many of them, with how many held notes, and how well the notes of each agree
+# (0 to 1). Real singers mostly reach 0.35 to 0.7. Under 10 cents it is no more than the usual leaning of voices
+SINGERS, NOTES, AGREE, LEAST = 3, 100, 0.25, 10
+SAME = 20  # cents within which singers are tuned alike
 
 
 class Sources:
@@ -53,7 +62,7 @@ class Sources:
 
 
 def file_id(t):
-    return [*audio.identity(t.path), t.channel, t.role]
+    return [*audio.identity(t.path), t.channel, t.kind]
 
 
 def _key(*what):
@@ -107,7 +116,7 @@ def analyze_song(src, song, L, cache, stream, offset, piano):
         sung = len(src.voices) + len(src.melody)
         C = bleed.clean(X, L, range(sung)) if len(X) > 1 else X[:sung].copy()
         for j in range(sung):
-            kind = src.roles[j]
+            kind = src.single[j].kind
             r = pitch.readings(C[j], R24, kind)
             r["share"] = _power(C[j], r) - _power(X[j], r)
             r["first"] += a
@@ -131,7 +140,7 @@ def analyze_song(src, song, L, cache, stream, offset, piano):
         for t in src.guitar:
             x = src.one(t, a, b, R48)
             N = notes.note_list(*notes.basic_pitch(x, R48))
-            out["guitar"].append(dict(attacks=_shift(notes.attacks(x, R48, N, "guitar"), a, 1)))
+            out["guitar"].append(dict(attacks=_shift(notes.attacks(x, R48, N, "guitar"), a, 1), tuning=pitch.tuning(x, R48)))
         for t in src.bass:
             N, A = notes.bass_notes(src.one(t, a, b, R48), R48)
             out["bass"].append(dict(notes=_shift(N, a, 2), attacks=_shift(A, a, 1)))
@@ -233,22 +242,24 @@ def find_keys(events, a, b, step=4.0):
 
 def judge(setup, src, songs, cache=None):
     """dict with voices, melody, bass, keys, guitar, drums, chords: only plain numbers and lists"""
-    tune = _band_tuning(songs)
-    refs = {}
-    for part in ("voices", "melody"):
+    held = {}
+    for part in ("voices", "melody"):  # for every track its notes in every song
         n = len(getattr(src, part))
-        refs[part] = [np.percentile(np.concatenate([s[part][j]["e"] for s in songs]), 95) for j in range(n)]
+        refs = [np.percentile(np.concatenate([s[part][j]["e"] for s in songs]), 95) for j in range(n)]
+        held[part] = [[pitch.held_notes(pitch.same_note(s[part][j]), refs[j], s[part][j]["share"]) for s in songs] for j in range(n)]
+    tune, by = _band_tuning(src, songs, held["voices"], held["melody"])
     played = []
-    out = dict(tuning=tune, songs=[], voice_notes=[], melody_notes=[], bass=[], keys=[], timing=[], chords=[])
+    out = dict(tuning=tune, tuned_by=by, songs=[], voice_notes=[], melody_notes=[], bass=[], keys=[], timing=[], chords=[])
     for i, (song, r) in enumerate(zip(setup.songs, songs)):
         a, b = song.start, song.end
         inside = lambda N: N[(N[:, 0] >= a) & (N[:, 0] < b)] if len(N) else N
         V = []
         for part in ("voices", "melody"):
-            for t, ref, q in zip(getattr(src, part), refs[part], r[part]):
-                for u in pitch.held_notes(q, ref, q["share"]):
+            for t, q in zip(getattr(src, part), held[part]):
+                for u in q[i]:
                     if a <= u["a"] < b:
                         u.update(who=t.name, part=part, song=i, cents=u["cents"] - tune)
+                        _two_fine(u, tune)
                         V.append(u)
         KN = inside(np.concatenate([k["notes"] for k in r["keys"]])) if r["keys"] else np.zeros((0, 5))
         over = np.concatenate([k["over"] for k in r["keys"]]) if r["keys"] else np.zeros(0)
@@ -281,21 +292,57 @@ def judge(setup, src, songs, cache=None):
         out["timing"].append(_timing(src, r, a, b))
     _second_look(src, songs, out["voice_notes"] + out["melody_notes"], played, tune, cache)
     out["voice_timing"] = _voice_timing(src, songs)
-    nv, names = len(src.voices), [t.name for t in src.voices]
-    out["together"] = [
-        together.check(s["clean"][:nv].astype(np.float32) / 32767, R24, names, s["start"]) for s in songs
-    ] if nv >= together.SINGERS else []
+    out["together"] = _together(src, songs)
     held = [u for u in out["voice_notes"] if u["len"] >= HELD]
     out["apart"] = fair.stand_apart(held)
     out["places"] = spots.find(out["voice_notes"] + out["melody_notes"])
     return out
 
 
-def _band_tuning(songs):
-    """cents the keys sit from A440: electric keys are at 0, a real piano may not be"""
-    T = [k["tuning"] for s in songs for k in s["keys"]]
-    T = [(c, w) for c, w in T if w > 0.3]
-    return float(np.average([c for c, _ in T], weights=[w for _, w in T])) if T else 0.0
+def _band_tuning(src, songs, sung, melody=()):
+    """
+    (cents the group sits from A440, what says so: "keys", "guitar", "voices" or "" for nothing). Electric keys are at 0, a real piano may
+    not be. Hum is at a clear pitch too, so a song counts only when the keys or the guitar were played in it. sung: the held notes of
+    every singer in every song. They count only when nothing else does, and one singer as much as another: who sings most of the notes and
+    is always flat would be excused, and the others marked. melody: the same of every melody instrument. One that isn't tuned like the
+    singers shows that they may have moved away from it, so then they say nothing
+    """
+    first = len(src.voices) + len(src.melody)
+    for part, hits in (("keys", "notes"), ("guitar", "attacks")):
+        T = []
+        for j in range(len(getattr(src, part))):
+            loud = [s["bands"][first + j].sum(1).mean() for s in songs]
+            T += [(*s[part][j]["tuning"], len(s[part][j][hits])) for s, x in zip(songs, loud) if x > max(loud) * 10 ** (-QUIET / 10)]
+        first += len(getattr(src, part))
+        T = [(c, w, n) for c, w, n in T if w > 0.3 and n]
+        T = [(c, w) for c, w, n in T if n >= PLAYED] or [(c, w) for c, w, _ in T]
+        if T:
+            return pitch.middle(*zip(*T))[0], part
+    each, apart = _usual(sung), lambda a, b: abs(pitch.off_grid(a, b))
+    if each:
+        center = min((m for m, _ in each), key=lambda m: (sum(apart(d, m) for d, _ in each), abs(m)))
+        alike = [(m, n) for m, n in each if apart(m, center) < SAME]
+        tune = pitch.middle([m for m, _ in alike])[0]
+        enough = len(alike) >= SINGERS and 2 * len(alike) > len(each) and sum(n for _, n in alike) >= NOTES
+        if enough and abs(tune) > LEAST and all(apart(m, tune) < SAME for m, _ in _usual(melody)):
+            return tune, "voices"
+    return 0.0, ""
+
+
+def _usual(tracks):
+    """[(cents from the nearest key, notes)] of every track with enough held notes that mostly sit at the same distance"""
+    L = [[u["cents"] for q in of for u in q if u["b"] - u["a"] >= HELD] for of in tracks]
+    return [(pitch.middle(c)[0], len(c)) for c in L if len(c) >= PLAYED and pitch.middle(c)[1] >= AGREE]
+
+
+def _two_fine(u, tune):
+    """
+    fine notes on different keys, sung without a break, are read as one note between them: the longest of them stands for it. Which key it
+    was meant for is asked as for any other note: far under a note and then closer to it looks the same
+    """
+    steps = [c - tune for c in u.pop("steps", [])]
+    if len({round(c / 100) for c in steps}) > 1 and all(abs(pitch.off_grid(c)) < OFF for c in steps):
+        u["cents"] = steps[0]
 
 
 def _targets(V, KN, BN, key_at):
@@ -354,7 +401,7 @@ def _second_look(src, songs, every, played, tune, cache):
         s, a, b = songs[u["song"]], max(0, u["a"] - 0.1), u["b"] + 0.1
         i, n = int((a - s["start"]) * R24), int((u["len"] + 0.2) * R24)
         miss = np.zeros(int((0.1 - (u["a"] - a)) * R24), np.float32)  # a note right at the start of the recording
-        return np.r_[miss, src.one(t, a, b, R24)], np.r_[miss, s["clean"][j][i : i + n].astype(np.float32) / 32767], R24
+        return np.r_[miss, src.one(t, a, b, R24)], np.r_[miss, s["clean"][j][i : i + n].astype(np.float32) / 32767], R24, t.kind
 
     new = [u for u in todo if name(u) not in known]
     if new:
@@ -372,6 +419,19 @@ def _second_look(src, songs, every, played, tune, cache):
                 continue
             if meant.check(u, V, played[i]) in ("meant", "alone") or u["part"] == "melody" and abs(u["off"]) >= meant.NEXT:
                 u["state"] = 2
+
+
+def _together(src, songs):
+    """starts and ends the singers share, one entry per song. Who sits a song out is left out of it: that microphone follows the others"""
+    if len(src.voices) < together.SINGERS:
+        return []
+    loud = lambda j, songs: np.percentile(np.concatenate([s["voices"][j]["e"] for s in songs]), 95)
+    out = []
+    for s in songs:
+        sang = [j for j in range(len(src.voices)) if loud(j, [s]) > loud(j, songs) - SILENT]
+        voices = [s["clean"][j].astype(np.float32) / 32767 for j in sang]
+        out.append(together.check(voices, R24, [src.voices[j].name for j in sang], s["start"]))
+    return out
 
 
 def _tempo_facts(t):
@@ -517,11 +577,14 @@ def _timing(src, r, a, b):
 def _voice_timing(src, songs):
     if len(src.voices) < 2:
         return {}
-    got = {t.name: [] for t in src.voices}
-    for s in songs:
-        for t, r in zip(src.voices, rhythm.voices_timing([v["curve"] for v in s["voices"]])):
-            got[t.name] += r
-    return {k: dict(ms=float(np.median(v)), n=len(v)) for k, v in got.items() if len(v) >= 4}
+    pairs, n = {}, {t.name: 0 for t in src.voices}
+    for i, j in permutations(range(len(src.voices)), 2):
+        ms = sum((rhythm.lags(s["voices"][i]["curve"], s["voices"][j]["curve"]) for s in songs), [])
+        if len(ms) >= 4:
+            pairs[i, j] = float(np.median(ms))
+            n[src.voices[i].name] += len(ms)
+    times = rhythm.voices_timing(pairs, len(src.voices))
+    return {t.name: dict(ms=float(v), n=n[t.name]) for t, v in zip(src.voices, times) if not np.isnan(v)}
 
 
 def mix_levels(src, songs):

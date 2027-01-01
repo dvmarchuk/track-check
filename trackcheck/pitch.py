@@ -83,6 +83,9 @@ KINDS = {
     # least clearness (comb, second), how far under the loud level a note may be, how many cents the readings may differ
     "voice": dict(rate=44100, size=8192, fmin=80, fmax=1000, hop=0.02, win=0.06, s=0.3, q=0.0, gate=22, apart=25),
     "melody": dict(rate=24000, size=4096, fmin=180, fmax=2600, hop=0.01, win=0.04, s=0.0, q=0.75, gate=24, apart=30),
+    # a melody instrument that plays low (setup_file.LOW). Its waves are longer, so the second reading needs a longer window. With a higher
+    # fmax the soft low tones of a horn are lost; what it plays above is read an octave lower, which changes nothing about how far off it is
+    "low": dict(rate=24000, size=4096, fmin=60, fmax=1000, hop=0.01, win=0.06, s=0.0, q=0.75, gate=24, apart=30),
 }
 
 
@@ -97,15 +100,47 @@ def readings(x, rate, kind):
     return dict(f1=f1, s=s, e=e, f2=f2, q=q, kind=kind, first=first)
 
 
+LEAST = 0.3  # seconds a voice stays on a pitch before that can be a note of its own
+STEP = 40  # cents between two such pitches
+DIP = 6  # dB the level drops between two notes. Without that it may be one note that bends or settles
+
+
 def cents(f):
     return 1200 * np.log2(np.maximum(f, 20) / 440)
+
+
+def _steps(m, ok, least):
+    """[(first, after the last)]: the parts of a held stretch that each stay on a pitch of their own, at least `least` frames long"""
+    far = lambda x: np.abs(x - np.median(x)).sum()
+    best = (0.55 * far(m[ok]), 0)  # two pitches have to fit clearly better than one
+    for c in range(least, len(m) - least + 1):
+        p, q = m[:c][ok[:c]], m[c:][ok[c:]]
+        if min(len(p), len(q)) >= least / 2:
+            best = min(best, (far(p) + far(q), c))
+    c = best[1]
+    if not c or abs(np.median(m[:c][ok[:c]]) - np.median(m[c:][ok[c:]])) < STEP:
+        return [(0, len(m))]
+    return _steps(m[:c], ok[:c], least) + [(a + c, b + c) for a, b in _steps(m[c:], ok[c:], least)]
+
+
+def same_note(r):
+    """
+    readings() for judging: where one harmonic is much louder than the rest, the second reading takes it for the note itself, an octave
+    or more too high. songs.py does without this: it would hear singing in a microphone that only picks up the piano
+    """
+    c1, c2 = cents(r["f1"]), cents(r["f2"])
+    f2 = r["f2"]
+    for h in (2, 3):
+        f2 = np.where(np.abs(c2 - c1 - 1200 * np.log2(h)) < 100, r["f2"] / h, f2)
+    return dict(r, f2=f2)
 
 
 def held_notes(r, ref, share=None):
     """
     Notes held steadily, from readings(). ref: the level of the track's loud moments (dB). share: how much of the sound
     in the microphone was its own, in dB, on the same frames; where it is mostly the neighbors, nothing is read.
-    Each note: start, end, cents from A440, spread, level under ref.
+    Each note: start, end, cents from A440, spread, level under ref. steps: the cents of every part, the longest first, where a
+    note went over to another pitch without a break.
     """
     k = KINDS[r["kind"]]
     hop, voice = k["hop"], r["kind"] == "voice"
@@ -116,6 +151,25 @@ def held_notes(r, ref, share=None):
     m = (c1 + c2) / 2
     back, gap = (15, 4) if voice else (25, 5)
     out, i, n = [], 0, len(m)
+
+    def settled(a, b):
+        """its readings without the slide into the note and its end"""
+        cut = int(0.15 * (b - a)) if voice else min(int(0.2 * (b - a)), 12)
+        u = m[a + cut : b - cut][ok[a + cut : b - cut]]
+        return u[np.abs(u - np.median(u)) < 80] if len(u) > 5 else u[:0]
+
+    def notes(i, j):
+        """the notes of one held stretch, each as a list of its parts"""
+        w, level = int(round(0.1 / hop)), lambda a, b: np.median(r["e"][a:b])
+        out = []
+        for a, b in _steps(m[i:j], ok[i:j], int(round(LEAST / hop))):
+            a, b = a + i, b + i
+            if out and min(level(out[-1][0][0], a), level(a, b)) - r["e"][a - w : a + w].min() < DIP:
+                out[-1].append((a, b))
+            else:
+                out.append([(a, b)])
+        return out
+
     while i < n:
         if not ok[i]:
             i += 1
@@ -128,22 +182,24 @@ def held_notes(r, ref, share=None):
             miss = 0 if ok[j] and abs(m[j] - mid) < 65 else miss + 1
             j += 1
         j -= miss
-        t = np.arange(i, j)[ok[i:j]]
-        if j - i >= 20 and len(t) >= 0.7 * (j - i):
-            # the settled part: the slide into the note and its end don't count
-            cut = int(0.15 * (j - i)) if voice else min(int(0.2 * (j - i)), 12)
-            u = m[t[(t >= i + cut) & (t < j - cut)]]
-            if len(u) > 5:
-                u = u[np.abs(u - np.median(u)) < 80]
+        if j - i >= 20 and ok[i:j].mean() >= 0.7:
+            for parts in notes(i, j):
+                a, b = parts[0][0], parts[-1][1]
+                u = settled(a, b)
+                if not len(u):
+                    continue
                 out.append(
                     dict(
-                        a=i * hop + r["first"],
-                        b=j * hop + r["first"],
+                        a=a * hop + r["first"],
+                        b=b * hop + r["first"],
                         cents=float(np.median(u)),
                         spread=float(np.percentile(u, 84) - np.percentile(u, 16)) / 2,
-                        db=float(np.median(r["e"][t]) - ref),
+                        db=float(np.median(r["e"][a:b][ok[a:b]]) - ref),
                     )
                 )
+                each = [settled(*p) for p in sorted(parts, key=lambda p: p[0] - p[1])]
+                if len(parts) > 1 and all(len(u) for u in each):
+                    out[-1]["steps"] = [float(np.median(u)) for u in each]
         i = max(j, i + 1)
     return out
 
@@ -151,6 +207,12 @@ def held_notes(r, ref, share=None):
 def off_grid(c, tune=0.0):
     """cents to the nearest key of a piano that sits `tune` cents from A440"""
     return (c - tune + 50) % 100 - 50
+
+
+def middle(c, weights=None):
+    """the usual distance to the nearest key, and how well all agree on it (0..1). On a circle, because 48 cents up and 48 down are neighbors"""
+    z = np.average(np.exp(2j * np.pi * np.array(c) / 100), weights=weights)
+    return float(np.angle(z) / 2 / np.pi * 100), float(abs(z))
 
 
 def tuning(x, rate):
