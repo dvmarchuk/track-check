@@ -46,7 +46,7 @@ add('(.+), (@d|'+MO+' \\d{1,2})',m=>names(m[1])+', '+date(m[2]));add(MO+' \\d{1,
 add('That was the right tune, but it started (.+) too (high|low)\\.',m=>'Мелодия верная, но начало '+(FAR[m[1]]||'на '+count(parseInt(m[1]),['полутон','полутона','полутонов']))+HI(m[2])+'.');
 add('The tune was right, but all of it was (.+) (high|low)\\.',m=>'Мелодия верная, но вся она '+FAR[m[1]]+HI(m[2])+'.');
 add('On (?:“(.+)”|the (.+) note) you were (.+) (high|low)\\.',m=>(m[1]?'На слове «'+m[1]+'»':'Нота '+nth(m[2]))+(m[1]?' было ':': ')+FAR[m[3]]+HI(m[4])+'.');
-add('From (.+) breath',m=>'Вдох '+nth(m[1]));add('Your tries: (.*)',m=>'Ваши попытки: '+m[1].replace(/ of /g,' из '));
+add('Your tries: (.*)',m=>'Ваши попытки: '+m[1].replace(/ of /g,' из '));
 const known=new Map(),missing=window.ruMissing=new Set();
 const one=s=>{if(same.has(s))return same.get(s);for(const[r,f]of rules){const m=r.exec(s);if(m){const x=f(m);if(x)return x}}return null};
 function words(s){if(known.has(s))return known.get(s);let r=one(s);if(r===null){const a=s.split(/(?<=[.?!]) (?=[A-ZА-ЯЁ“{\d])/);if(a.length>1){const b=a.map(one);if(b.some(x=>x!==null))r=b.map((x,i)=>x===null?a[i]:x).join(' ')}}

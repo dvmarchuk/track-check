@@ -74,7 +74,7 @@ def main():
             if a.around:
                 k = [q for q in range(len(T)) if q != j and (a.around == "everyone" or q >= len(singers))]
                 around = practice.mix([T[q] for q in k], [src.roles[q] for q in k], R24, g=g[k]) if k else None
-            d = practice_page.song(s.title, w, C[j], r["start"], N, found["tuning"], heard, around)
+            d = practice_page.song(s.title, w, C[j], r["start"], N, found["tuning"], heard, around, s.start)
             if not d["lines"]:
                 continue
             f = out / practice_page.name(i, j)

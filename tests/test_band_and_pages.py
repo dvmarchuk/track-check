@@ -1,12 +1,18 @@
 """The band, the finished mix, and what the pages say about them."""
 
+import json
 import re
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
 
-from trackcheck import audio, check, chords, demo, levels, practice_page, report, rhythm, setup_file
+import make_practice
+from trackcheck import audio, check, chords, demo, levels, practice_page, report, rhythm, setup_file, website_page
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -275,3 +281,41 @@ def test_a_short_note_is_not_marked_on_a_practice_page():
         first, second = practice_page.song("One", "Anna", x, 0.0, notes)["lines"]
         assert [n[4] for n in first["notes"]] == [2, 1, 0] and [n[4] for n in second["notes"]] == [2, 0, 0]
         assert "good" in first and "good" not in second
+
+
+def practice_lines(tmp_path, monkeypatch, x, notes, start, *args):
+    """the lines on Anna's page that make_practice.py writes for a song at `start`. x: her voice from 2 seconds before it"""
+    sf.write(tmp_path / "Anna.wav", x, check.R24)
+    (tmp_path / "setup.txt").write_text(f"[tracks]\nAnna.wav = voice, Anna\n[songs]\n{start // 60}:{start % 60:02}-{start // 60 + 2}:00 One\n", encoding="utf-8")
+    (tmp_path / "results.json").write_text(json.dumps(dict(source=str(tmp_path), tuning=0.0, voice_notes=notes)), encoding="utf-8")
+    song = dict(clean=(x[None] * 32767).astype(np.int16), start=start - check.PAD)
+    monkeypatch.setattr(check, "analyze", lambda *a, **k: (SimpleNamespace(voices=[SimpleNamespace(name="Anna")]), [song], None, None))
+    monkeypatch.setattr(sys, "argv", ["make_practice.py", str(tmp_path), *args])
+    make_practice.main()
+    page = (tmp_path / "practice" / "1-1.html").read_text(encoding="utf-8")
+    return json.loads(re.search(r'id="data".*?>(.*?)</script>', page, re.S)[1])["lines"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_a_line_without_words_says_where_it_is_in_the_song(tmp_path, monkeypatch):
+    """also when the worst line, which stands first on the page, is not the first line of the song"""
+    x, N = sung((1, 0.3, 0), (3, 0.7, 0), (3.8, 0.7, 0), (66.4, 0.7, 50), (67.2, 0.7, -50), (70, 0.7, 50), (70.8, 0.7, 0))
+    notes = [dict(u, a=u["a"] + 98, b=u["b"] + 98) for u in N]
+    data = dict(title="One", who="Anna", tuning=0, lines=practice_lines(tmp_path, monkeypatch, x, notes, 100))
+    assert [l["at"] for l in data["lines"]] == [1.0, 64.4, 68.0]
+    # the page's own script with a stand-in for the browser, then the page in Russian
+    body = practice_page.HTML.split("</script><script>")[1].split("</script>")[0]
+    russian = website_page.russian()[len("<script>") : -len("</script>")].replace("const ask=", "window.words=words;const ask=")
+    (tmp_path / "run.cjs").write_text(f"""const said=[],E=()=>new Proxy(()=>0,{{get:(t,k)=>k===Symbol.iterator?[][k]:k==='length'?0:k===Symbol.toPrimitive?()=>'':E(),set:()=>true,apply:()=>E()}});
+    const el=t=>{{const e={{style:{{}},classList:{{toggle(){{}},add(){{}}}},children:[],setAttribute(){{}},append(...x){{e.children.push(...x)}},after(){{}},addEventListener(k,f){{if(k==='toggle'){{e.open=true;f()}}}},
+      set textContent(x){{if(t==='h3')said.push(x)}},get textContent(){{return {json.dumps(json.dumps(data))}}}}};return e}};
+    const document={{getElementById:el,createElement:el,createElementNS:(n,t)=>el(t),querySelector:el}},addEventListener=()=>0,innerWidth=400;
+    (()=>{{{body}}})();
+    const window={{}};(()=>{{const navigator={{language:'ru'}},localStorage={{getItem:()=>null}},document={{documentElement:E(),readyState:'loading',addEventListener(){{}}}},
+      MutationObserver=class{{observe(){{}}}};{russian}}})();
+    console.log(JSON.stringify([said,said.map(window.words)]))""", encoding="utf-8")
+    r = subprocess.run(["node", str(tmp_path / "run.cjs")], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    english, other = json.loads(r.stdout)
+    assert english == ["At 1:04 in the song", "At 1:08 in the song", "At 0:01 in the song"]
+    assert all(re.match(r"\d:\d\d ", o) and not re.search("[A-Za-z]", o) for o in other)

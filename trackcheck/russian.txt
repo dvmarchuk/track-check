@@ -299,6 +299,7 @@ This one was in tune = Эта строка чистая
 All # held notes were in tune here. = Все долгие ноты здесь чистые, их $1.
 Line by line = Строка за строкой
 At @t = $1
+At @t in the song = $1 от начала песни
 The notes of this line = Ноты этой строки
 Wait for the green line to move, then sing with it. = Дождитесь, пока зелёная черта пойдёт, и пойте вместе с ней.
 Checking… = Проверяю…

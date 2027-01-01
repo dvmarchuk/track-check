@@ -33,12 +33,13 @@ def find_lines(notes, heard=None, longest=12.0):
     return [l for l in out if l[1] - l[0] > 1.0]
 
 
-def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None):
+def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None, zero=None):
     """
     voice: the cleaned voice of this singer, from `start` seconds on, at 24 kHz. notes: all voice notes of the song. heard: the song's
     words (words.fit or words.agree), or None. others: a mix without this singer (practice.mix), same start, or None: then the page holds
-    nothing but the singer's own voice.
+    nothing but the singer's own voice. zero: where the song starts in the recording, if that isn't `start`.
     """
+    zero = start if zero is None else zero
     # the second look reads only held notes again, so nobody knows if a shorter one was really off
     mine = [dict(u, state=2) if u["len"] < HELD and _wrong(u) else dict(u) for u in notes if u["who"] == who]
     if heard:
@@ -52,7 +53,7 @@ def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None):
         if len(x) < R24 or len(N) < 2:
             continue
         off = [u for u in N if _wrong(u) and abs(u["off"]) <= intune.MOST]
-        line = dict(text=text, len=round(b - a, 2), mine=audio.clip(x, R24),
+        line = dict(text=text, at=round(min(u["a"] for u in N) - zero, 2), len=round(b - a, 2), mine=audio.clip(x, R24),
                     notes=[[round(u["a"] - a, 2), round(u["b"] - a, 2), int(u["target"]), round(u["off"]), 2 if u.get("state") == 2 else int(_wrong(u)), u.get("word", "")] for u in N])
         if off:
             line["good"] = audio.clip(intune.phrase(x, R24, a, off, tuning), R24)
@@ -197,6 +198,7 @@ function wav(x,rate){const b=new ArrayBuffer(44+x.length*2),v=new DataView(b),s=
 /* ---- saying it ---- */
 const far=c=>{c=Math.abs(c);return c<60?'about a quarter step':c<85?'more than a quarter step':c<130?'about a half step':'more than a half step'};
 const nth=i=>['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'][i]||'number '+(i+1);
+const clock=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}; // as the player on the site shows it
 function say(line,r){
   if(!r.heard)return'I heard nothing. Hold the phone a hand away from your mouth and try again.';
   if(r.wrongKey){const k=Math.abs(r.wrongKey);return'That was the right tune, but it started '+(k===1?'a half step':k===2?'a whole step':k+' half steps')+' too '+(r.wrongKey>0?'high':'low')+'. Listen once more and catch the first note.'}
@@ -215,7 +217,7 @@ function add(line,into){
   const B=(t,c)=>{const b=el('button',{type:'button','aria-pressed':'false'},t);if(c)b.className=c;return b};
   const hear=B(line.good?'Listen: you, in tune':'Listen: you that day','go'),sing=B('Sing it alone'),day=line.good?B('You that day'):null,others=line.others?B('The rest, without you'):null,mine=B('Your last try');
   const src=k=>'data:audio/mpeg;base64,'+line[k];let last=null,n=[];mine.hidden=true;
-  box.append(el('h3',{},line.text||'From the '+nth(all.length)+' breath'),svg,hear,sing);if(day)box.append(day);if(others)box.append(others);box.append(mine,said,tries);into.append(box);
+  box.append(el('h3',{},line.text||'At '+clock(line.at)+' in the song'),svg,hear,sing);if(day)box.append(day);if(others)box.append(others);box.append(mine,said,tries);into.append(box);
   svg._off=line.notes.map(q=>q[3]);svg._fine=line.notes.map(q=>q[4]);svg._draw();
   const tog=(b,f)=>b.addEventListener('click',()=>{if(busy)return;if(pressed===b)return quiet();f()});
   tog(hear,()=>{svg._show(line.notes.map(()=>0));play(src(line.good?'good':'mine'),hear,line,svg)});
