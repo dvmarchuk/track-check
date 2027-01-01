@@ -11,8 +11,9 @@ DEAD = -110  # dB in every track at once: nobody was recording, so no song goes 
 SHORT, LEAST, LONG = 60, 12, 480  # seconds
 STOP = 3  # every track is silent at once for this long. Singers alone do that between two lines
 REST = 6  # bass, drums and singers are all quiet for this long, and 2 seconds more on both sides
-HUM = 15  # nobody holds a note this long: that is a cable
 ALONE = 20  # the same without bass and drums, where singers often pause while the piano plays
+HUM = 15  # nobody holds a note this long: that is a cable
+LATER = "An instrument plays on after this. Does the song end later?"
 BREATH = 12  # a singer may pause this long inside a song
 SUNG = 0.2  # held notes are at least this share of the time a voice is on: singing has a third and more, talking has next to none
 
@@ -213,8 +214,11 @@ def find(tracks):
         begin = max([q for _, q in _runs(dead) if q <= a], default=0)
         a = begin if (a - begin) * STEP < 3 else a  # record was pressed when the song started
         end = [r for r in _runs(plays[b - 2 : last], 3) if r[0] == 0]
-        if end and end[0][1] * STEP < 20 and (b - 2 + end[0][1] < last or last == n):  # the last chord rings out
-            b = max(b, b - 2 + end[0][1])
+        later = b - 2 + end[0][1] if end else b
+        if end and end[0][1] * STEP < 20 and (later < last or last == n):  # the last chord rings out
+            b = max(b, later)
+        elif end and later < last:  # the piano ends the song alone, or it plays under a prayer
+            ask.append(LATER)
         for end, start in (m for m in maybe if a < m[0] < b):
             ask.append(f"{stop(end, start)}. Are these two songs?")
         if long((a, b)) < SHORT:

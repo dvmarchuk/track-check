@@ -205,15 +205,19 @@ def part_songs(conf, read):
             # one song with the line before, and the rests inside this line are still to be asked. It isn't a short one any more
             start, title = re.match(r"\s*([\d:.]+)\s*[-–]\s*[\d:.]+(.*)", out.pop(before)).groups()
             if before and out[before - 1].startswith(setup_file.ASK):
-                rest = f"{out.pop(before - 1)[len(setup_file.ASK) :]} {rest}"
+                rest = f"{out.pop(before - 1)[len(setup_file.ASK) :].replace(songs.LATER, '')} {rest}"
             rest = re.sub(r"Only \d+ seconds long\. Is it a song\?\s*", "", rest).strip()
-        out += [setup_file.ASK + rest] if rest else []
+        pieces = []
         for stop, go in rests:
             when = f"from {stop} to {go}" if stop else f"at {go}"
             if _yes(read, f"{title.strip()}: nobody sings, no bass and no drums {when}. Does a new song start at {go}?"):
-                out.append(f"{start}-{stop or go}{title}")
+                pieces.append(f"{start}-{stop or go}{title}")
                 start = go
-        out.append(f"{start}-{end}{title}")
+        if pieces and songs.LATER in rest:  # that is about the end of the last one
+            rest = rest.replace(songs.LATER, "").strip()
+            pieces.append(setup_file.ASK + songs.LATER)
+        out += [setup_file.ASK + rest] if rest else []
+        out += [*pieces, f"{start}-{end}{title}"]
         doubt = ""
     k = 0
     for i, line in enumerate(out):  # Song 1, Song 2, ... in order again; a title somebody wrote stays

@@ -9,6 +9,7 @@ import soundfile as sf
 from trackcheck import one_step, setup_file, songs
 
 RATE = 24000
+LATER = "An instrument plays on after this. Does the song end later?"
 NOTES = dict(Piano=(0, 4, 7), Bass=(-24,), Violin=(12,), Ann=(7,), Ben=(-12,))
 ALL = tuple(NOTES)
 BETWEEN = ("Piano", "Violin")  # two instruments that play on: then the songs around them are one stretch of music
@@ -93,3 +94,25 @@ def test_no_new_song_and_the_next_question(tmp_path, second):
     assert [line for line in text.splitlines() if re.match(r"\d", line)] == want, text
     assert "3:00 to 3:10" in said[0] and "7:00 to 7:12" in said[1] and "15:10 to 15:20" in said[2]
     assert "Only" not in text and text.count("12:00 long") == 1, text
+
+
+@pytest.mark.parametrize("alone, silent", [(30, 20), (10, 20), (30, 0)])
+def test_the_piano_ends_a_song_alone(tmp_path, alone, silent):
+    """a long end of one instrument is a question, a short one belongs to the song, and one that goes on until the next song is between them"""
+    b = 70 + alone + silent
+    got = find(tmp_path, b + 70, (0, 70, 0, ALL), (70, 70 + alone, 0, ["Piano"]), (b, b + 70, 6, ALL))
+    assert len(got) == 2 and abs(got[0].end - (80 if alone == 10 else 70)) <= 4, got
+    assert (LATER in got[0].ask) == (alone == 30 and silent > 0) and LATER not in got[1].ask, got
+
+
+def test_the_question_about_the_end_stays_with_the_end(tmp_path):
+    conf, ask = tmp_path / "setup.txt", f"{setup_file.ASK}{LATER}"
+    first = f"[songs]\n{ask} The singing stops from 2:00 to 2:30. Are these two songs?\n0:00-5:00 Song 1\n"
+    conf.write_text(f"{first}{setup_file.ASK}The singing stops at 5:30. Is this a new song?\n5:30-8:00 Song 2\n", encoding="utf-8")
+    said = iter("yy")
+    one_step.part_songs(conf, lambda q: next(said))
+    assert conf.read_text(encoding="utf-8").splitlines() == ["[songs]", "0:00-2:00 Song 1", ask, "2:30-5:00 Song 2", "5:30-8:00 Song 3"]
+    conf.write_text(f"{first}{setup_file.ASK}The singing stops at 5:30. Is this a new song?\n5:30-8:00 Song 2\n", encoding="utf-8")
+    said = iter("nn")
+    one_step.part_songs(conf, lambda q: next(said))
+    assert conf.read_text(encoding="utf-8").splitlines() == ["[songs]", "0:00-8:00 Song 1"]
