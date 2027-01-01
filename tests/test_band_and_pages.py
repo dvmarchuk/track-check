@@ -453,3 +453,48 @@ def test_who_sang_what_is_named_as_the_key_has_it():
     assert "Anna sang A, Ben and Cara sang Bb." in report.parts_part(page, src.names)
     assert website.split(notes, 10) == [[20.0, ["Anna"], "A", ["Ben", "Cara"], "Bb"]]
     assert [d[2] for d in website.dots(found, "Ben", 0)["dots"][:7]] == ["C", "D", "E", "F", "G", "A", "Bb"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_song_titles_stay_as_they_are_in_russian(tmp_path):
+    """also a title that starts like a button ("Open ...") or is one of the words on the page ("Practice")"""
+    def track(k, n, **more):
+        dots = [[1.0, 50, "C", 0.9, 1, 60], [3.0, 2, "D", 0.9, 0, 62]]
+        return dict(dict(id=f"s{k}/{n}/p1", who="p1", file="x.mp3", sec=20.0, wave="09z0", dots=dots, held=2, marks=[dots[0][:4]], practice="x.html"), **more)
+
+    def songs(k):
+        then = dict(then=[dict(id=f"s{1 - k}/0/p1", map=[[0, 0], [20, 20]], same=[2, 2], again=[])])
+        return [dict(id=f"s{k}/{n}", title=t, clock="0:10", dur=20.0, tracks=[track(k, n, **(then if n == 0 else {}))]) for n, t in enumerate(("Practice", "Yes", "Drums"))]
+
+    days = [dict(id=f"s{k}", label=x, songs=songs(k), fair=dict(apart={}, people=dict(p1=dict(n=6, k=3, lo=1, hi=90, sings=True)))) for k, x in enumerate(("Sunday, January 6", "Christmas"))]
+    days[0]["songs"][1]["tracks"][0]["wrong"] = [dict(id="w", t=1.0, state="open")]
+    site = dict(title="Our recordings", names=dict(p1="Anna"), base="", data=days, pages={})
+    russian = website_page.russian()[len("<script>") : -len("</script>")].replace("const ask=", "window.words=words;const ask=")
+    (tmp_path / "run.cjs").write_text(f"""const E=()=>new Proxy(()=>0,{{get:(t,k)=>k===Symbol.iterator?[][k]:k==='length'?0:k===Symbol.toPrimitive?()=>'':E(),set:()=>true,apply:()=>E()}});
+    const drawn=[],heads=[];
+    for(const[lead,hash]of[[false,''],[false,'#s0/0/p1'],[false,'#s1/0/p1'],[true,''],[true,'#s0/1/p1'],[true,'#people'],[true,'#person/p1/s0']]){{
+      const app=new Proxy({{}},{{get:()=>E(),set:(t,k,v)=>{{if(k==='innerHTML')drawn.push(v);return true}}}});
+      const document={{querySelector:s=>s==='.app'?app:E(),querySelectorAll:()=>[],addEventListener(){{}},set title(x){{heads.push(x)}}}},location={{hash,href:'http://x/',pathname:'/'}},history={{}},navigator={{}},addEventListener=()=>0,innerWidth=400,scrollY=0,scrollTo=()=>0,
+        IntersectionObserver=class{{observe(){{}}disconnect(){{}}}},Audio=function(){{return E()}},localStorage={{getItem:()=>null}};
+      {website_page.JS}
+      show({{...{json.dumps(site)},lead,...(lead?{{}}:{{me:'p1'}})}})}}
+    const window={{}};let h1=null;(()=>{{const navigator={{language:'ru'}},localStorage={{getItem:()=>null}},document={{documentElement:E(),readyState:'loading',addEventListener(){{}},querySelector:()=>h1}},
+      MutationObserver=class{{observe(){{}}}};{russian}}})();
+    const say=a=>a.map(x=>window.words(x)),out={{drawn,heads,
+      titles:say(['Open the Eyes of My Heart','Open Up the Heavens','Notes for the King','Hallelujah! Open the Gates','Open the Gates | Our recordings']),
+      labels:say(['Christmas','Open Youth night','Practice: Friday night','Youth and choir, May 5']),
+      buttons:say(['Open {{0}}','Jan 6','Bass, Jan 6','{{0}}, Jan 6','Practice | Our recordings'])}};
+    h1={{textContent:'Yes'}};out.tab=say(['Yes | Our recordings','People | Our recordings']);console.log(JSON.stringify(out))""", encoding="utf-8")
+    r = subprocess.run(["node", str(tmp_path / "run.cjs")], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got["titles"] == [None, None, None, None, "Open the Gates | Наши записи"]
+    assert got["labels"] == [None, None, None, "Youth and choir, 5 мая"]
+    assert got["buttons"] == ["Открыть {0}", "6 янв", "Бас, 6 янв", "{0}, 6 янв", "Репетиция | Наши записи"]
+    assert got["tab"] == ["Yes | Наши записи", "Люди | Наши записи"]
+    assert len(got["drawn"]) == len(got["heads"]) == 7 and got["heads"][1] == "Practice | Our recordings"
+    # every title stands alone in something that is marked, and russian.js leaves that alone
+    found = [x for html in got["drawn"] for x in re.findall(r"<[^<>]*>(?=(?:Practice|Yes|Drums)<)", html) if x != "<h2>"]
+    assert len(found) > 30 and all('translate="no"' in x or "data-hv=" in x for x in found), [x for x in found if 'translate="no"' not in x]
+    assert "[translate=no]'" in russian and '<h1 translate="no">__TITLE__</h1>' in practice_page.HTML
+    assert 'Open <span>Christmas</span>' in got["drawn"][1] and 'Open <span>Jan 6</span>' in got["drawn"][2]

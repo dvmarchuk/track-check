@@ -114,7 +114,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--up);outline-offset:
 .key i.up{background:var(--up)}.key i.down{background:var(--down)}.key i.o{background:none;border:2px solid var(--soft)}.key i.b{border-radius:0;background:var(--zone);width:22px}
 @media(prefers-reduced-motion:no-preference){.dot{transition:cy .25s ease-out}}
 </style></head><body><main>
-<!--BACK--><h1>__TITLE__</h1><p>__WHO__, one line at a time. Listen first, then sing it alone, without the music.</p>
+<!--BACK--><h1 translate="no">__TITLE__</h1><p>__WHO__, one line at a time. Listen first, then sing it alone, without the music.</p>
 <p class="soft">Your singing stays on this phone. Nothing is sent or saved.</p>
 <div class="key"><span><i class="b"></i>where the note is</span><span><i></i>you, on the note</span><span><i class="up"></i>high</span><span><i class="down"></i>low</span><span><i class="o"></i>not clear</span></div>
 <div id="list"></div></main>
