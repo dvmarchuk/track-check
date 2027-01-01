@@ -465,3 +465,66 @@ def test_a_number_sign_in_the_takes_of_a_mixer(tmp_path):
         f.unlink()
     takes.join(usb, to, lambda _: None)
     assert any("no sound from them now: Anna." in n for n in moved.follow(conf)) and "Anna.wav" not in conf.read_text(encoding="utf-8")
+
+
+def channels(path, *tones, seconds=12):
+    """one file with many channels, every one a tone of its own"""
+    path.parent.mkdir(exist_ok=True)
+    sf.write(path, 0.1 * np.sin(2 * np.pi * np.array(tones) * np.arange(seconds * 8000)[:, None] / 8000), 8000, "PCM_24")
+    audio._pieces.cache_clear()
+    return path
+
+
+def test_a_folder_with_one_file_of_many_channels(tmp_path, monkeypatch):
+    f = channels(tmp_path / "usb" / "Live_20300106_1003.wav", 440, 550, 660, 770)
+    got = lambda source: [(t.path, t.channel, t.label, t.name) for t in setup_file.find_tracks(source)]
+    assert got(f.parent) == got(f) and len(got(f)) == 4
+    takes.look(f.parent)
+    monkeypatch.setattr(one_step, "_same_drive", lambda a, b: False)
+    said = []
+    home = one_step.bring(f.parent, tmp_path / "keep", "January 6", said.append)
+    assert [p.name for p in home.iterdir()] == [f.name] and sum("Copying" in s for s in said) == 1
+    last, now = tmp_path / "last", channels(tmp_path / "next" / "Live_20300113_1003.wav", 440, 550, 660, 770).parent
+    last.mkdir()
+    (last / "setup.txt").write_text("".join(["[tracks]\n", *(f"channel {k} = voice, {n}\n" for k, n in enumerate(("Anna", "Ben", "Cara", "Dan"), 1))]))
+    T = setup_file.find_tracks(now)
+    assert one_step.carry(T, one_step.remembered(last / "setup.txt")) == [] and [t.name for t in T] == ["Anna", "Ben", "Cara", "Dan"]
+
+
+def test_takes_of_a_file_with_many_channels(tmp_path):
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    channels(usb / "Live_20300106_1003.wav", 440, 550, 660)
+    conf.write_text("[tracks]\nchannel 1 = voice, Anna\n\n[songs]\n0:00-0:12 One\n", encoding="utf-8")
+    assert takes.join(usb, to) is None and moved.follow(conf) == []
+    channels(usb / "Live_20300106_1021.wav", 440, 550, 660)
+    takes.look(usb)
+    with pytest.raises(SystemExit, match="Give setup.txt another name"):  # its songs may be from either one
+        takes.join(usb, to)
+    conf.rename(tmp_path / "setup old.txt")
+    T = setup_file.find_tracks(takes.join(usb, to, lambda _: None))
+    assert [(t.path.name, t.channel, t.label) for t in T] == [("Live.wav", k, f"channel {k + 1}") for k in range(3)]
+    setup_file.write(conf, setup_file.Setup(T, [setup_file.Song(0, 12, "One"), setup_file.Song(17, 29, "Two")]))
+    assert moved.follow(conf) == []
+    was = conf.read_text(encoding="utf-8")
+    channels(usb / "Live_20300106_1040.wav", 440, 550, 660)
+    takes.join(usb, to, lambda _: None)
+    assert any("New takes: 10:40" in n for n in moved.follow(conf))
+    assert conf.read_text(encoding="utf-8").split("[songs]")[0] == was.split("[songs]")[0]  # every channel keeps its line
+
+
+def test_folders_that_are_no_recording_with_separate_tracks(tmp_path):
+    with pytest.raises(SystemExit, match="finished mix"):
+        takes.look(quiet_files(tmp_path / "mix", "Mix_20300106_1003.wav", channels=2))
+    assert [t.channel for t in setup_file.find_tracks(quiet_files(tmp_path / "one", "Anna.wav"))] == [None]
+    assert len(setup_file.find_tracks(quiet_files(tmp_path / "stereo", "Anna.wav", "Piano.wav", channels=2))) == 2
+    with pytest.raises(SystemExit, match="Only one such file can be read"):  # else the second hour would be more singers in the first one
+        takes.look(quiet_files(tmp_path / "parts", "00000001.wav", "00000002.wav", channels=4))
+
+
+def test_the_note_about_channels_without_names(tmp_path, monkeypatch, capsys):
+    import analyze
+
+    f = channels(tmp_path / "usb" / "00000001.wav", 440, 550, 660)
+    monkeypatch.setattr(sys, "argv", ["analyze", str(f.parent)])
+    analyze.main()
+    assert "doesn't name its channels" in (tmp_path / "usb report" / "setup.txt").read_text(encoding="utf-8") and "3 tracks found" in capsys.readouterr().out

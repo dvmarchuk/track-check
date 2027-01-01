@@ -26,7 +26,7 @@ def places(site, keep):
 
 
 def _files(source):
-    return [source] if source.is_file() else [t.path for t in setup_file.find_tracks(source)]
+    return [source] if source.is_file() else sorted(filter(setup_file.is_track, source.iterdir()))
 
 
 def _same(a, b):

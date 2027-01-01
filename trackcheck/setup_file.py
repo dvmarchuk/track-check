@@ -137,6 +137,14 @@ def find_tracks(source):
     files = sorted(filter(is_track, source.iterdir()))
     if not files:
         raise SystemExit(f"No audio tracks in {source}. Export one file per microphone or instrument (wav, aif or flac).")
+    wide = [p.name for p in files if audio.info(p)[2] > 2]
+    if len(wide) > 1:
+        raise SystemExit(
+            f"{len(wide)} files in {source} have many channels each: {', '.join(wide[:4])}. Only one such file can be read at a time. "
+            "If they are parts of one recording, put them together into one file first. Then give that file."
+        )
+    if len(files) == 1 and audio.info(files[0])[2] > 1:  # one file with many channels, or a finished mix
+        return find_tracks(files[0])
     out = []
     for p in files:
         name = pretty(p.stem)

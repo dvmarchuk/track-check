@@ -76,7 +76,7 @@ def main():
         print(f"{len(tracks)} tracks found. Looking for the songs.")
         many = "This file doesn't name its channels, so every channel is set to voice: fix the roles and names."
         s = setup_file.Setup(tracks, songs.find(tracks), Path(a.stream).expanduser().resolve() if a.stream else None)
-        setup_file.write(conf, s, many if source.is_file() else "")
+        setup_file.write(conf, s, many if tracks[0].channel is not None else "")
         if not a.demo:
             print(f"\nOpen this file, check who is who and where the songs are, then run the same command again:\n  {conf}\n")
             print(one_step.show(conf, source))

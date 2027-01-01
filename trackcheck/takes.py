@@ -60,9 +60,9 @@ def look(source):
     """stops when this is not a recording with separate tracks, or has takes that can't be told apart by their names"""
     from . import setup_file
 
-    tracks = setup_file.find_tracks(source)
-    if not (Path(source).is_dir() and plan(source)):
-        setup_file.one_take(tracks)
+    by = plan(source) if Path(source).is_dir() else None
+    if not by or max(map(len, by.values())) < 2:
+        setup_file.one_take(setup_file.find_tracks(source))
 
 
 def read(to):
@@ -109,6 +109,11 @@ def _before(to, conf, now):
         return dict(wrote=ours, setup=dict(rate=rate, takes=takes, people={w: {} for w in ours}))
     files = {file for takes in now["people"].values() for file, _ in takes.values()}
     labels = one_step.remembered(conf, files) if conf.exists() else {}
+    if any(re.fullmatch(r"channel \d+", label) for label in labels):  # one file with many channels, and now there is another take
+        raise SystemExit(
+            f"There was one take when {conf} was written, and now there are {len(now['takes'])}. It doesn't say which take it was written for. "
+            "Give setup.txt another name, run this again, and copy the names of the channels from the old file."
+        )
     names = [NAME.fullmatch(Path(label).stem) for label in labels]
     if not labels or not all(names) or len({m.groups()[1:] for m in names}) > 1:
         return {}
