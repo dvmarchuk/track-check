@@ -175,8 +175,8 @@ def write_setup(conf, tracks, last, stream=None, known=()):
 
 def left_out(setup, source):
     """one sentence about the files of the folder that are in no line of setup.txt, broken ones too, "" without any. Not the mix, and nothing silent"""
-    lines, mix = {t.label for t in setup.tracks}, setup.stream and setup.stream.resolve()
-    some = [t for t in setup_file.find_tracks(source) if t.label not in lines and t.channel is None and t.path.resolve() != mix]
+    used, mix = {t.path for t in setup.tracks}, setup.stream and setup.stream.resolve()
+    some = [t for t in setup_file.known_tracks(source) if t.path not in used and t.channel is None and t.path.resolve() != mix]
     some = [t.label for t in some if not setup_file.channels(t.path) or recording.measure(t)[0]["loud"] >= recording.NOTHING]
     if not some:
         return ""

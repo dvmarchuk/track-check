@@ -792,3 +792,31 @@ def test_a_broken_file_that_nobody_uses(tmp_path):
     assert "left out" not in one_step.show(report / "setup.txt", usb)
     finished(report, usb, ["Anna", "Ben"], both)
     assert "so it is left out: Click.wav." in one_step.show(report / "setup.txt", usb)
+
+
+def test_an_old_report_of_a_folder_that_stops_today(tmp_path):
+    """one old service can't block the whole site. A new recording of that kind still stops"""
+    mix, many, rooms = tmp_path / "mix", tmp_path / "many", tones(tmp_path / "rooms", "Anna.wav")
+    channels(mix / "Anna.wav", 440, 550)
+    channels(many / "00000001.wav", 440, 550, 660)
+    for name in ("Room.wav", "Surround mix.wav"):
+        channels(rooms / name, 440, 550, 660)
+    skipped = ["Anna.wav = voice, Anna", "Room.wav = skip, Room", "Surround mix.wav = skip, Surround mix"]
+    reports = [
+        finished(tmp_path / "January", mix, ["Anna"], ["Anna.wav = voice, Anna"]),
+        finished(tmp_path / "February", many, ["Band"], ["00000001.wav = voice, Band"]),
+        finished(tmp_path / "March", rooms, ["Anna"], skipped),
+        finished(tmp_path / "April", many, ["Anna"], ["channel 2 = voice, Anna"]),
+    ]
+    got = site_of(tmp_path / "site", *reports)
+    assert {k: sorted(v) for k, v in got.items()} == dict(
+        January=["Anna", "everyone"], February=["Band", "everyone"], March=["Anna", "everyone"], April=["Anna", "everyone"]
+    )
+    for report, source in zip(reports, (mix, many, rooms, many)):  # analyze.py can run on it again too
+        assert "left out" not in one_step.show(report / "setup.txt", source)
+    for source, why in ((mix, "finished mix"), (rooms, "Only one such file can be read")):
+        with pytest.raises(SystemExit, match=why):
+            takes.look(source)
+        with pytest.raises(SystemExit, match=why):
+            one_step.write_setup(tmp_path / "new" / "setup.txt", source, None)
+    assert [t.label for t in setup_file.find_tracks(many)] == ["channel 1", "channel 2", "channel 3"]

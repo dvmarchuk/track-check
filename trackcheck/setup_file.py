@@ -161,22 +161,36 @@ def find_tracks(source):
                 "microphone or instrument. A finished mix can't show who was off."
             )
         return [Track(source, c, "voice", f"Channel {c + 1}", f"channel {c + 1}") for c in range(n)]
-    files = sorted(filter(is_track, source.iterdir()))
-    if not files:
-        raise SystemExit(f"No audio tracks in {source}. Export one file per microphone or instrument (wav, aif or flac).")
-    wide = [p.name for p in files if channels(p) > 2]
+    out = by_file(source)
+    wide = [t.path.name for t in out if channels(t.path) > 2]
     if len(wide) > 1:
         raise SystemExit(
             f"{len(wide)} files in {source} have many channels each: {', '.join(wide[:4])}. Only one such file can be read at a time. "
             "If they are parts of one recording, put them together into one file first. Then give that file."
         )
-    if len(files) == 1 and channels(files[0]) > 1:  # one file with many channels, or a finished mix
-        return find_tracks(files[0])
-    out = []
-    for p in files:
-        name = pretty(nfc(p.stem))
-        out.append(Track(p, None, guess_role(name), name, nfc(p.name).strip()))
+    if len(out) == 1 and channels(out[0].path) > 1:  # one file with many channels, or a finished mix
+        return find_tracks(out[0].path)
     return out
+
+
+def by_file(source):
+    """every file of a folder as one track, whatever is in it"""
+    files = sorted(filter(is_track, Path(source).iterdir()))
+    if not files:
+        raise SystemExit(f"No audio tracks in {source}. Export one file per microphone or instrument (wav, aif or flac).")
+    names = [pretty(nfc(p.stem)) for p in files]
+    return [Track(p, None, guess_role(name), name, nfc(p.name).strip()) for p, name in zip(files, names)]
+
+
+def known_tracks(source):
+    """
+    what setup.txt may name. A file is always one of them: a report of an older version can have a mix or a file with many channels as one track,
+    and it stays as it is. find_tracks() stops for those before a new setup.txt is written
+    """
+    if Path(source).is_file():
+        return find_tracks(source)
+    out = by_file(source)
+    return out + (find_tracks(out[0].path) if len(out) == 1 and channels(out[0].path) > 2 else [])
 
 
 def loudness(tracks, step=0.5):
@@ -211,7 +225,7 @@ def write(path, setup, note=""):
 def load(path, source, guesses=False):
     """guesses: read a file that nobody has looked at yet, with names that end in a question mark"""
     source = Path(source)
-    known = {t.label: t for t in find_tracks(source)}
+    known = {t.label: t for t in known_tracks(source)}
     s, part, ask, used = Setup(), None, "", {}
     for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
