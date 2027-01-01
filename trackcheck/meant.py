@@ -8,6 +8,7 @@ only a voice that is close to the note counts.
 import numpy as np
 
 FAR = 65  # cents
+NEXT = 80  # cents from which an instrument simply played the next note: a finger lands there, a voice slides there
 NEAR = 0.1  # seconds the other note may start late or end early
 SHARED = 0.15  # seconds both must sound
 CLOSE = 0.35  # of a half step a voice may be away from the note it is said to have

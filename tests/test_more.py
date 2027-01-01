@@ -208,6 +208,9 @@ def test_second_look():
     assert state(40, 5) == second.FINE  # the first check was wrong
     assert state(45, 45, other=sung_at(-10)) == second.UNCLEAR  # the readings don't agree
     assert state(45, 45, slide=250) == second.UNCLEAR  # a slide
+    assert state(36, 36) == second.UNCLEAR and state(39, 39) == second.IS_OFF  # right at the limit
+    dip = lambda *v: np.repeat(np.array(v, float), 20)
+    assert second.verdict(45, [dip(45, 45, 45)] * 3)[0] == second.IS_OFF and second.verdict(45, [dip(20, 45, 45)] * 3)[0] == second.UNCLEAR
     assert state(45, 45, other=np.zeros(len(sung_at(0)))) == second.IS_OFF  # one couldn't be read, two agree
     assert second.verdict(45, [None, None, None])[0] == second.UNCLEAR
 
@@ -591,3 +594,14 @@ def test_the_one_question(tmp_path):
 
     one_step.ask(conf, tmp_path, read, said.append)
     assert len(asked) == 2 and any("Fix that line" in q for q in said) and "Ben" in said[-1]
+
+
+def test_an_instrument_that_played_the_next_note_is_not_out_of_tune():
+    from trackcheck import check
+
+    note = lambda part, off: dict(who="A", part=part, a=0.0, b=1.0, target=76, off=off)
+    others = [dict(who="B", part="voices", a=0.0, b=1.0, target=76, off=0.0)]
+    for part, off, want in (("melody", -92.0, (75, 8.0, 0)), ("melody", -50.0, (76, -50.0, 1)), ("voices", -92.0, (76, -92.0, 1))):
+        u = note(part, off)
+        check._states([u, *others], [])
+        assert (u["target"], u["off"], u["state"]) == want

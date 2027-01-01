@@ -18,7 +18,10 @@ from .fair import OFF
 RATE = 16000
 SIZE = 1024
 HOP = 160
+VERSION = 2  # raise it when a verdict can come out differently: what was found before is kept in the cache
 AGREE = 30  # cents every reading has to be off, all to the same side
+EDGE = 2  # cents the readings are usually wrong by: this close to the limit it is too unclear to call
+THROUGH = 25  # cents every third of the note has to be off
 SURE = 0.5  # how sure CREPE has to be of a moment
 CLEAR = 0.6  # the same for YIN
 RANGE = {"voices": (70, 1000), "melody": (170, 1900)}  # Hz
@@ -112,9 +115,11 @@ def verdict(off, readings):
         return UNCLEAR, off
     if abs(mid) < OFF:
         return FINE, mid
+    if abs(mid) < OFF + EDGE:
+        return UNCLEAR, mid
     for r in (r for r in readings[:2] if r is not None):  # all the way through, not a slide or a short dip
         q = [side * float(np.median(p)) for p in np.array_split(r, 3)]
-        if np.mean(side * r >= 25) < 0.65 or min(q) < 15 or q[1] < 28 or max(q) - min(q) > 60:
+        if np.mean(side * r >= 25) < 0.65 or min(q) < THROUGH or q[1] < 28 or max(q) - min(q) > 60:
             return UNCLEAR, off
     return IS_OFF, mid
 

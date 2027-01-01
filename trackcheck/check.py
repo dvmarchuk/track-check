@@ -239,6 +239,7 @@ def judge(setup, src, songs, cache=None):
     for part in ("voices", "melody"):
         n = len(getattr(src, part))
         refs[part] = [np.percentile(np.concatenate([s[part][j]["e"] for s in songs]), 95) for j in range(n)]
+    played = []
     out = dict(tuning=tune, songs=[], voice_notes=[], melody_notes=[], bass=[], keys=[], timing=[], chords=[])
     for i, (song, r) in enumerate(zip(setup.songs, songs)):
         a, b = song.start, song.end
@@ -265,7 +266,8 @@ def judge(setup, src, songs, cache=None):
         path, step = find_keys(ev, a, b)
         key_at = lambda t: int(path[min(len(path) - 1, max(0, int((t - a) / step)))])
         _targets(V, KN, BN, key_at)
-        _states(V, [*KN, *BN])
+        played.append([*KN, *BN])
+        _states(V, played[i])
         for u in V:
             out["voice_notes" if u["part"] == "voices" else "melody_notes"].append(u)
         CH = chords.read(KN, BN, a, b) if len(KN) > 10 else []
@@ -278,7 +280,7 @@ def judge(setup, src, songs, cache=None):
         out["bass"].append(_bass_check(BN, KN, CH, key_at, i))
         out["keys"].append(_keys_check(KN, over, CH, key_at, i))
         out["timing"].append(_timing(src, r, a, b))
-    _second_look(src, songs, out["voice_notes"] + out["melody_notes"], tune, cache)
+    _second_look(src, songs, out["voice_notes"] + out["melody_notes"], played, tune, cache)
     out["voice_timing"] = _voice_timing(src, songs)
     nv, names = len(src.voices), [t.name for t in src.voices]
     out["together"] = [
@@ -330,7 +332,7 @@ def _states(V, played):
     for u in V:
         u["state"] = int(abs(u["off"]) >= OFF)
         far = meant.check(u, V, played)
-        if far == "meant":
+        if far == "meant" or u["part"] == "melody" and abs(u["off"]) >= meant.NEXT:
             new.append(u)
         elif far == "alone":
             u["state"] = 2
@@ -339,12 +341,12 @@ def _states(V, played):
         u.update(target=u["target"] + way, off=u["off"] - 100 * way, state=0)
 
 
-def _second_look(src, songs, every, tune, cache):
+def _second_look(src, songs, every, played, tune, cache):
     """reads every held note that seems off again in other ways (second.py); what is known already comes from the cache"""
     tracks = {t.name: (j, t) for j, t in enumerate(src.voices + src.melody)}
     ids = {n: file_id(t) for n, (_, t) in tracks.items()}
     todo = [u for u in every if u["state"] == 1 and u["len"] >= HELD]
-    name = lambda u: _key(ids[u["who"]], u["a"], u["b"], u["target"], u["off"], tune)
+    name = lambda u: _key(second.VERSION, ids[u["who"]], u["a"], u["b"], u["target"], u["off"], tune)
     path = cache / "second.json" if cache else None
     known = json.loads(path.read_text(encoding="ascii")) if path and path.exists() else {}
 
@@ -364,6 +366,13 @@ def _second_look(src, songs, every, tune, cache):
     for u in todo:
         u["first"] = u["off"]
         u["state"], u["off"] = known[name(u)]
+    for i in range(len(songs)):  # the second look may have moved a note so far that another one was meant after all
+        V = [u for u in every if u["song"] == i]
+        for u in V:
+            if u["state"] != 1 or "first" not in u:
+                continue
+            if meant.check(u, V, played[i]) in ("meant", "alone") or u["part"] == "melody" and abs(u["off"]) >= meant.NEXT:
+                u["state"] = 2
 
 
 def _tempo_facts(t):
