@@ -213,3 +213,16 @@ def test_two_voices_far_off_are_no_proof_for_each_other():
     # both a little low on F, which is in the key, while the others hold E: another part, not a miss
     assert judged([held("Anna", 0.5, 3.5, 64.72), held("Ben", 0.5, 3.5, 64.7), held("Cara", 0, 4, 64.02), held("Dan", 0, 4, 52)], *chord)[:2] == [
         (65, -28, 0), (65, -30, 0)]
+
+
+def test_a_note_that_only_passes_by_is_no_proof():
+    off, ben = dict(who="Anna", a=10.0, b=13.0, target=64, off=70.0), [dict(who="Ben", a=9.9, b=13.1, target=64, off=0.0)]
+    for why, played in {
+        "the bass walks through": [[11.0, 11.18, 65]],
+        "the chord before still rings": [[8.0, 10.06, 65]],
+        "two hands for a moment": [[11.0, 11.5, 53], [11.0, 11.5, 65]],
+    }.items():
+        assert meant.check(off, ben, played) == "missed", why
+    for why, played in {"held": [[11.0, 12.5, 65]], "struck again and again": [[10.2 + 0.7 * k, 10.5 + 0.7 * k, 65] for k in range(4)]}.items():
+        assert meant.check(off, ben, played) == "meant", why
+    assert meant.check(off, [], [[11.0, 11.3, 64]]) == "missed"  # for the note that should have been sung, a moment is enough
