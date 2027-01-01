@@ -9,8 +9,11 @@ STEP = 0.5
 SILENT = -65  # dB, the loudest half second
 DEAD = -110  # dB in every track at once: nobody was recording, so no song goes on here
 SHORT, LEAST, LONG = 60, 12, 480  # seconds
+STOP = 3  # every track is silent at once for this long. Singers alone do that between two lines
 REST = 6  # bass, drums and singers are all quiet for this long, and 2 seconds more on both sides
+ALONE = 20  # the same without bass and drums, where singers often pause while the piano plays
 HUM = 15  # nobody holds a note this long: that is a cable
+LATER = "An instrument plays on after this. Does the song end later?"
 BREATH = 12  # a singer may pause this long inside a song
 SUNG = 0.2  # held notes are at least this share of the time a voice is on: singing has a third and more, talking has next to none
 
@@ -161,7 +164,7 @@ def find(tracks):
     # where bass, drums and singing all stop, a new song may start. Another key afterwards makes it sure, otherwise it is a question
     rhythm, chords = np.array([t.role in ("bass", "drums") for t in use]), [t for t in use if t.role in ("keys", "guitar", "bass")]
     played_along = [t for t in use if t.role in ("keys", "guitar", "melody")]
-    runs, maybe, apart, chroma = [], [], {}, None
+    runs, maybe, apart, chroma, known = [], [], {}, None, np.zeros(n, bool)
     played = np.array([np.convolve(r, np.ones(int(4 / STEP)), "same") >= 2 for r in raw[rhythm]]).any(0) if rhythm.any() else np.zeros(n, bool)
     level = 10 * np.log10(np.convolve((10 ** (L[tuned] / 10)).sum(0), np.ones(4) / 4, "same") + 1e-12)
     for a, b in joined(music):
@@ -171,18 +174,24 @@ def find(tracks):
                 for s, e in _held(use[i], L[i], on[i], a + p, a + q):
                     if not busy[int(s / STEP) : int(e / STEP) + 1].all() and not _only_hears(use[i], played_along, s, e):
                         busy[max(a + p, int(s / STEP) - 4) : int(e / STEP) + 5] = True
-        for p, q in _runs(~busy[a:b]):
-            p, q = a + p, a + q
+        for p, q in [(a + p, a + q) for p, q in _runs(~busy[a:b])]:  # all of them before the loop: a moves on with every new song
             if (q - p) * STEP < 3 or (p - a) * STEP < 45 or (b - q) * STEP < 45 or not chords:
                 continue
             chroma = _chroma(chords, int(n * STEP) + 1) if chroma is None else chroma
             end, start = _around(level, p, q)
             if max(_new_key(chroma, int(a * STEP), int(b * STEP), int(i * STEP)) for i in (end, start)) > 0.6:
                 runs.append([a, end])
-                a, apart[start] = start, end
-            elif (q - p) * STEP >= REST and rhythm.any():
+                a, apart[start], known[p:q] = start, end, True
+            elif (q - p) * STEP >= (REST if rhythm.any() else ALONE):
                 maybe.append((end, start))
+                known[p:q] = True
         runs.append([a, b])
+    # a stop of everything inside a song is often the end of one, but a song can have a full stop too: only ask
+    for a, b in runs if not voice.all() else ():
+        for p, q in [(a + p, a + q) for p, q in _runs(~raw[:, a:b].any(0))]:
+            if (q - p) * STEP >= STOP and min(p - a, b - q) * STEP >= LEAST and not known[p:q].any():
+                maybe.append((p, q))
+    maybe.sort()
     long = lambda r: (r[1] - r[0]) * STEP
     good = [r for r in runs if long(r) >= SHORT or long(r) >= LEAST and singing(*r)] or [r for r in runs if long(r) >= LEAST]
 
@@ -205,8 +214,11 @@ def find(tracks):
         begin = max([q for _, q in _runs(dead) if q <= a], default=0)
         a = begin if (a - begin) * STEP < 3 else a  # record was pressed when the song started
         end = [r for r in _runs(plays[b - 2 : last], 3) if r[0] == 0]
-        if end and end[0][1] * STEP < 20 and (b - 2 + end[0][1] < last or last == n):  # the last chord rings out
-            b = max(b, b - 2 + end[0][1])
+        later = b - 2 + end[0][1] if end else b
+        if end and end[0][1] * STEP < 20 and (later < last or last == n):  # the last chord rings out
+            b = max(b, later)
+        elif end and later < last:  # the piano ends the song alone, or it plays under a prayer
+            ask.append(LATER)
         for end, start in (m for m in maybe if a < m[0] < b):
             ask.append(f"{stop(end, start)}. Are these two songs?")
         if long((a, b)) < SHORT:

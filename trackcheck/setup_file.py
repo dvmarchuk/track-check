@@ -1,6 +1,8 @@
 """setup.txt: which track is what, where the songs are. Written on the first run, then corrected by a person."""
 
+import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,6 +73,23 @@ class Setup:
         return [t for t in self.tracks if t.role in roles]
 
 
+def nfc(text):
+    """names of files from a Mac often hold й or ë as two signs that look like one. With one way to write a name, one person stays one person"""
+    return unicodedata.normalize("NFC", text)
+
+
+def finished(report):
+    """results.json of a report, with every name written in that one way, also when an older version wrote it. The paths stay as they are"""
+
+    def same(x):
+        if isinstance(x, dict):
+            return {nfc(k): same(v) for k, v in x.items()}
+        return nfc(x) if isinstance(x, str) else [same(v) for v in x] if isinstance(x, list) else x
+
+    found = json.loads((Path(report) / "results.json").read_text(encoding="utf-8"))
+    return {**same(found), **{k: found[k] for k in ("source", "stream") if k in found}}
+
+
 def clock(t):
     t = max(0, t)
     h, m, s = int(t // 3600), int(t % 3600 // 60), int(t % 60)
@@ -91,7 +110,7 @@ def guess_role(name):
 
 def pretty(stem):
     stem = re.sub(r"([\s_\-]+ch\d+)?[\s_\-]+start[\s_\-]+\d{6}[\s_\-]+\d{4,6}$", "", stem, flags=re.I)  # a mixer's channel, day and time
-    s = re.sub(r"^\s*(track|ch|channel|audio)?[\s_\-]*\d+[\s_\-.]*", "", stem, flags=re.I)
+    s = re.sub(r"^[\s#]*(track|ch|channel|audio)?[\s_\-#]*\d+[\s_\-.]*", "", stem, flags=re.I)
     s = re.sub(r"\s+\d{4}(?=\s*\[\d{4}-)", "", s)  # Ableton's take number
     s = re.sub(r"[\s_\-]*(\[?\d{4}[-_ ]\d\d[-_ ]\d\d.*|\d{5,})$", "", s)
     return re.sub(r"[_]+", " ", s).strip() or stem
@@ -119,6 +138,18 @@ def one_take(tracks):
     return tracks
 
 
+def is_track(p):
+    return p.suffix.lower() in audio.READABLE and not p.name.startswith(".")
+
+
+def channels(path):
+    """0 for a file that can't be read: it may be one that nobody uses, and a file that is used says so later"""
+    try:
+        return audio.info(path)[2]
+    except sf.LibsndfileError:
+        return 0
+
+
 def find_tracks(source):
     """a folder of one file per track, or one file with many channels"""
     source = Path(source)
@@ -130,14 +161,36 @@ def find_tracks(source):
                 "microphone or instrument. A finished mix can't show who was off."
             )
         return [Track(source, c, "voice", f"Channel {c + 1}", f"channel {c + 1}") for c in range(n)]
-    files = sorted(p for p in source.iterdir() if p.suffix.lower() in audio.READABLE and not p.name.startswith("."))
+    out = by_file(source)
+    wide = [t.path.name for t in out if channels(t.path) > 2]
+    if len(wide) > 1:
+        raise SystemExit(
+            f"{len(wide)} files in {source} have many channels each: {', '.join(wide[:4])}. Only one such file can be read at a time. "
+            "If they are parts of one recording, put them together into one file first. Then give that file."
+        )
+    if len(out) == 1 and channels(out[0].path) > 1:  # one file with many channels, or a finished mix
+        return find_tracks(out[0].path)
+    return out
+
+
+def by_file(source):
+    """every file of a folder as one track, whatever is in it"""
+    files = sorted(filter(is_track, Path(source).iterdir()))
     if not files:
         raise SystemExit(f"No audio tracks in {source}. Export one file per microphone or instrument (wav, aif or flac).")
-    out = []
-    for p in files:
-        name = pretty(p.stem)
-        out.append(Track(p, None, guess_role(name), name, p.name))
-    return out
+    names = [pretty(nfc(p.stem)) for p in files]
+    return [Track(p, None, guess_role(name), name, nfc(p.name).strip()) for p, name in zip(files, names)]
+
+
+def known_tracks(source):
+    """
+    what setup.txt may name. A file is always one of them: a report of an older version can have a mix or a file with many channels as one track,
+    and it stays as it is. find_tracks() stops for those before a new setup.txt is written
+    """
+    if Path(source).is_file():
+        return find_tracks(source)
+    out = by_file(source)
+    return out + (find_tracks(out[0].path) if len(out) == 1 and channels(out[0].path) > 2 else [])
 
 
 def loudness(tracks, step=0.5):
@@ -172,11 +225,12 @@ def write(path, setup, note=""):
 def load(path, source, guesses=False):
     """guesses: read a file that nobody has looked at yet, with names that end in a question mark"""
     source = Path(source)
-    known = {t.label: t for t in find_tracks(source)}
-    s, part, ask = Setup(), None, ""
+    known = {t.label: t for t in known_tracks(source)}
+    s, part, ask, used = Setup(), None, "", {}
     for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
-        if not line or line.startswith("#"):
+        named = part == "tracks" and nfc(line.rpartition(" = ")[0].strip()) in known  # a file can be called "#1 Anna.wav"
+        if not line or line.startswith("#") and not named:
             ask = line[len(ASK) :] if line.startswith(ASK) else ask
             continue
         if re.fullmatch(r"\[\w+\]", line):
@@ -184,12 +238,17 @@ def load(path, source, guesses=False):
         elif part == "tracks":
             left, _, right = line.rpartition(" = ")
             role, _, name = right.partition(",")
-            t, role = known.get(left.strip()), role.strip().lower()
+            t, role = known.get(nfc(left.strip())), role.strip().lower()
             if t is None:
                 raise SystemExit(f"setup.txt line {n}: there is no track called \"{left.strip()}\".")
             if role not in ROLES:
                 raise SystemExit(f"setup.txt line {n}: \"{role}\" is not a role. Use one of: {', '.join(ROLES)}.")
-            name = name.strip() or t.name
+            if role != "skip" and used.setdefault(t.label, n) != n:
+                raise SystemExit(
+                    f"setup.txt line {n}: {t.label} is on line {used[t.label]} already. If one of the two lines is about another file, write the name of "
+                    'that file. If two people share this microphone, keep one line with one name for both, such as "Anna and Ben".'
+                )
+            name = nfc(name.strip()) or t.name
             if name.endswith("?") and not guesses:
                 raise SystemExit(f"setup.txt line {n}: is {t.label} really {name} Take the question mark away if it is, or write the right name.")
             s.tracks.append(Track(t.path, t.channel, role, name, t.label, ask if name.endswith("?") or role == "skip" else ""))
@@ -198,7 +257,7 @@ def load(path, source, guesses=False):
             if not m:
                 raise SystemExit(f"setup.txt line {n}: write a song like this: 2:40-6:10 Title")
             b = re.search(r"\s*\{(\d+)\}\s*$", m[3])
-            title = m[3][: b.start()] if b else m[3]
+            title = nfc(m[3][: b.start()] if b else m[3])
             s.songs.append(Song(seconds(m[1]), seconds(m[2]), title.strip() or "Song", int(b[1]) if b else 4, ask))
             if s.songs[-1].end - s.songs[-1].start < 10:
                 raise SystemExit(f"setup.txt line {n}: this song is shorter than 10 seconds. Check the times.")

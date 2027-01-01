@@ -20,13 +20,14 @@ import re
 import secrets
 import shutil
 import subprocess
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, website_page
+from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, takes, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
@@ -73,7 +74,8 @@ class Site:
         part = None
         for n, raw in enumerate(self.conf.read_text(encoding="utf-8-sig").splitlines(), 1):
             line = raw.strip()
-            if not line or line.startswith("#"):
+            person = part == "links" and re.fullmatch(r"#.* = \d+", line)  # somebody can be called "#4", and a link that was taken back stays dead
+            if not line or line.startswith("#") and not person:
                 continue
             if re.fullmatch(r"\[\w+\]", line):
                 part = line[1:-1].lower()
@@ -96,7 +98,8 @@ class Site:
             elif part == "services":
                 self.services.append((left, Path(right).expanduser()))
             elif part == "links" and right.isdigit():
-                self.links[left] = int(right)
+                name = setup_file.nfc(left)
+                self.links[name] = max(int(right), self.links.get(name, 0))  # two lines for one person: a link that was taken back stays dead
             else:
                 raise SystemExit(f"site.txt line {n}: this line doesn't belong here: {line}")
         if len(self.password) < 12:
@@ -206,13 +209,18 @@ def read_service(site, label, report, say):
     """cuts every track into its songs; returns what the leader's page needs to know"""
     if not (report / "results.json").is_file():
         raise SystemExit(f"site.txt: the report of \"{label}\" is not there: {report}")
-    found = json.loads((report / "results.json").read_text(encoding="utf-8"))
+    found = setup_file.finished(report)
     if "places" not in found:
         raise SystemExit(f"\"{label}\" was checked with an older version. Run analyze.py on its tracks again (it takes seconds), then this.")
+    if takes.unchecked(report):
+        raise SystemExit(f"The files of \"{label}\" ({report}) were changed after the check. Run analyze.py again, then this.")
     source = Path(found["source"])
     if not source.exists():
         raise SystemExit(f"The tracks of \"{label}\" are not where they were: {source}")
-    setup = setup_file.load(report / "setup.txt", source)
+    try:
+        setup = setup_file.load(report / "setup.txt", source)
+    except SystemExit as e:
+        raise SystemExit(f"\"{label}\" ({report}): {e}") from None
     now = [(round(s.start, 1), round(s.end, 1), s.title) for s in setup.songs]
     if now != [(round(s["start"], 1), round(s["end"], 1), s["title"]) for s in found["songs"]]:
         raise SystemExit(f"setup.txt of \"{label}\" was changed after the check. Run analyze.py again, then this.")
@@ -221,8 +229,8 @@ def read_service(site, label, report, say):
     if {ALL, STREAM} & {n.lower() for n in names}:
         raise SystemExit(f"setup.txt of \"{label}\": call the track something other than \"Everyone\" or \"Stream\".")
     gone = {u["who"] for u in found["voice_notes"] + found["melody_notes"]} - set(names)
-    if gone:
-        raise SystemExit(f"The names in setup.txt of \"{label}\" were changed after the check. Run analyze.py again, then this.")
+    if gone or found.get("tracks", names) != names:  # practice pages go by the place in this list: one more person in it, and they are somebody else's
+        raise SystemExit(f"The names in setup.txt of \"{label}\" are not the ones that were checked. Run analyze.py again, then this.")
     stamp = [[*audio.identity(t.path), t.channel] for t in src.single + src.drums]
 
     stamp_of = lambda f: [f.stat().st_size, int(f.stat().st_mtime)]
@@ -453,6 +461,10 @@ def write(site, say=print):
         day = site.until(s["label"])
         s["until"] = day.isoformat() if day else None
     pages = {n: f"p/{site.person(n)}/index.html" for n in people}
+    for n in people:  # an older version kept a name as the Mac wrote it, and the address is made from the name
+        was = {site.key("person", form, k) for form in (n, unicodedata.normalize("NFD", n)) for k in range(1, site.links.get(n, 1) + 1)}
+        if any((site.up / "p" / k).is_dir() for k in was - {site.person(n)}):
+            say(f"  An old link of {n} stopped working. Send them the one that is on the leader's page now.")
     old = [s["label"] for s in data if s.pop("old")]
     if old:
         say(f"  The practice pages of {', '.join(old)} are older than the report. Run make_practice.py again to have them on the site.")

@@ -7,7 +7,8 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import setup_file, songs
+from . import recording, setup_file, songs
+from .setup_file import nfc
 
 SITE = "recordings site"
 LOOK = 1 << 20  # bytes
@@ -26,7 +27,7 @@ def places(site, keep):
 
 
 def _files(source):
-    return [source] if source.is_file() else [t.path for t in setup_file.find_tracks(source)]
+    return [source] if source.is_file() else sorted(filter(setup_file.is_track, source.iterdir()))
 
 
 def _same(a, b):
@@ -64,8 +65,10 @@ def bring(source, keep, label, say=print):
     files, to = _files(source), keep / (re.sub(r'[<>:"/\\|?*]+', " ", label).strip(" .") or source.stem)
     home = to if source.is_dir() else keep
     todo = [(f, home / (f.name if source.is_dir() else to.name + f.suffix)) for f in files]
+    there = {t.name for t in home.iterdir() if setup_file.is_track(t)} if source.is_dir() and home.is_dir() else set()
+    other = there and not there & {f.name for f in files}  # a mixer with the time in its names: the evening next to the morning
     for f, g in todo:
-        if g.exists() and not _same(f, g):
+        if other or g.exists() and not _same(f, g):
             raise SystemExit(f"Another recording is in {home} already, and nothing of it is written over. Give this one another name with --label.")
     left = [(f, g) for f, g in todo if not g.exists()]
     size = sum(f.stat().st_size for f, _ in left)
@@ -84,21 +87,38 @@ def bring(source, keep, label, say=print):
     return home if source.is_dir() else todo[0][1]
 
 
-def remembered(conf):
-    """{file name: (role, name)} of an earlier setup.txt, whose tracks may be gone by now"""
+def remembered(conf, labels=()):
+    """
+    {file name: (role, name)} of an earlier setup.txt, whose tracks may be gone by now. labels: the files of today. A line that begins with #
+    was switched off by somebody, unless one of them is called that
+    """
     out, part, was = {}, None, None
     for line in map(str.strip, Path(conf).read_text(encoding="utf-8-sig").splitlines()):
         if re.fullmatch(r"\[\w+\]", line):
             part = line[1:-1].lower()
         elif line.startswith(setup_file.ASK + setup_file.NOTHING):
             was = line.rstrip(").").rpartition("(")[2]  # this microphone was off that day, but it is still theirs
-        elif part == "tracks" and line and not line.startswith("#"):
+        elif part == "tracks" and line and (not line.startswith("#") or nfc(line.rpartition(" = ")[0].strip()) in labels):
             left, _, right = line.rpartition(" = ")
             role, _, name = right.partition(",")
             role = was if was in setup_file.ROLES and role.strip().lower() == "skip" else role.strip().lower()
             if left and role in setup_file.ROLES:
-                out[left.strip()] = (role, name.strip())
+                out[nfc(left.strip())] = (role, nfc(name.strip()))
             was = None
+    return out
+
+
+def everybody(site, labels=()):
+    """{name: role} of all who are on the site, for people who were not there last time. The newest service that has somebody says the role"""
+    from . import website
+
+    out, seen = {}, set()
+    for _, r in website.Site(site).services if (site / "site.txt").is_file() else ():
+        if (r / "results.json").is_file() and (r / "setup.txt").is_file():
+            for role, name in remembered(r / "setup.txt", labels).values():
+                if name and role != "skip" and name.casefold() not in seen:  # skip only says that they were left out that day
+                    seen.add(name.casefold())
+                    out[name] = role
     return out
 
 
@@ -113,7 +133,7 @@ def near(name, names):
 def carry(tracks, old, known=()):
     """gives every track the role and name it had last time; returns the tracks that were not there then. A mixer names its files the
     same way every time, except for a number or a date in front or behind. A name that is only nearly the same gets a question mark, because
-    Anna is not always Hanna. known: more names that are in use, without a role"""
+    Anna is not always Hanna. known: more names that are in use, or {name: role}"""
     bare = lambda label: setup_file.pretty(Path(label).stem).casefold()
     once = lambda names: {k for k in names if names.count(k) == 1}
     safe = once([bare(t.label) for t in tracks]) & once([bare(k) for k in old])
@@ -124,7 +144,8 @@ def carry(tracks, old, known=()):
             t.role, t.name = was[0], was[1] or t.name
         else:
             left.append(t)
-    names = {name.casefold(): (role, name) for role, name in [(None, n) for n in known] + list(old.values())}
+    more = known if isinstance(known, dict) else dict.fromkeys(known)
+    names = {name.casefold(): (role, name) for role, name in [(r, n) for n, r in more.items()] + list(old.values())}
     for t in [t for t in left if t.name.casefold() in names]:
         role, t.name = names[t.name.casefold()]
         t.role = role or t.role
@@ -144,12 +165,23 @@ def carry(tracks, old, known=()):
 def write_setup(conf, tracks, last, stream=None, known=()):
     """setup.txt with what was known last time; returns the tracks nobody knows yet"""
     T = setup_file.find_tracks(tracks)
-    old = remembered(last / "setup.txt") if last and (last / "setup.txt").is_file() else {}
+    old = remembered(last / "setup.txt", {t.label for t in T}) if last and (last / "setup.txt").is_file() else {}
     new = carry(T, old, known)
     conf.parent.mkdir(parents=True, exist_ok=True)
     s = setup_file.Setup(T, songs.find(T), Path(stream).expanduser().resolve() if stream else None)
     setup_file.write(conf, s, "The names and roles come from the service before." if old else "")
     return new
+
+
+def left_out(setup, source):
+    """one sentence about the files of the folder that are in no line of setup.txt, broken ones too, "" without any. Not the mix, and nothing silent"""
+    used, mix = {t.path for t in setup.tracks}, setup.stream and setup.stream.resolve()
+    some = [t for t in setup_file.known_tracks(source) if t.path not in used and t.channel is None and t.path.resolve() != mix]
+    some = [t.label for t in some if not setup_file.channels(t.path) or recording.measure(t)[0]["loud"] >= recording.NOTHING]
+    if not some:
+        return ""
+    it = "it is" if len(some) == 1 else "they are"
+    return f"In the folder but not in setup.txt, so {it} left out: {', '.join(some)}. Add a line for each, with the role skip if that is right."
 
 
 def show(conf, tracks, new=(), guesses=True):
@@ -158,7 +190,8 @@ def show(conf, tracks, new=(), guesses=True):
     w, n = max(len(t.label) for t in s.tracks), max(len(t.name) for t in s.tracks)
     why = lambda x: f"   <- {x.ask}" if x.ask and guesses else ""
     rows = [f"  {t.label:{w}}  {t.name:{n}}  {t.role}" + ("   <- new, not in the service before" if t.label in new else why(t)) for t in s.tracks]
-    return "\n".join(rows + [""] + [f"  {setup_file.clock(q.start)}-{setup_file.clock(q.end)}  {q.title}{why(q)}" for q in s.songs])
+    more = left_out(s, tracks)
+    return "\n".join(rows + [f"\n  {more}"] * bool(more) + [""] + [f"  {setup_file.clock(q.start)}-{setup_file.clock(q.end)}  {q.title}{why(q)}" for q in s.songs])
 
 
 def answer(conf, track, yes):
@@ -166,7 +199,7 @@ def answer(conf, track, yes):
     name = track.name.rstrip("?") if yes else setup_file.pretty(Path(track.label).stem)
     lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
     for i, line in enumerate(lines):
-        if line.rpartition(" = ")[0].strip() == track.label:
+        if nfc(line.rpartition(" = ")[0].strip()) == track.label:
             role = track.role if yes else setup_file.guess_role(name)
             lines[i] = f"{line.rpartition(' = ')[0]} = {role}, {name}"
             if lines[i - 1].startswith(setup_file.ASK):
@@ -181,11 +214,25 @@ def _yes(read, question):
     return said == "y"
 
 
+def section(lines, name):
+    """(first line, line after the last) of one part of setup.txt"""
+    begin = next((i for i, line in enumerate(lines) if line.strip().lower() == f"[{name}]"), len(lines)) + 1
+    return begin, next((i for i in range(begin, len(lines)) if re.match(r"\s*\[\w+\]\s*$", lines[i])), len(lines))
+
+
+def numbered(lines):
+    """Song 1, Song 2, ... in order again; a title somebody wrote stays"""
+    out, k = [], 0
+    for line in lines:
+        k += bool(re.match(r"\s*[\d:.]+\s*[-–]", line))
+        out.append(re.sub(r"^(\s*[\d:.]+\s*[-–]\s*[\d:.]+\s+)Song \d+(?=\s*(\{\d+\})?\s*$)", lambda m: f"{m[1]}Song {k}", line))
+    return out
+
+
 def part_songs(conf, read):
     """asks at every rest whether a new song starts there, and writes the songs down that way. Returns how often it asked"""
     lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
-    begin = next((i for i, line in enumerate(lines) if line.strip().lower() == "[songs]"), len(lines)) + 1
-    until = next((i for i in range(begin, len(lines)) if re.match(r"\s*\[\w+\]\s*$", lines[i])), len(lines))
+    begin, until = section(lines, "songs")
     out, doubt, asked = [], "", 0
     for line in lines[begin:until]:
         song = re.match(r"\s*([\d:.]+)\s*[-–]\s*([\d:.]+)(.*)", line)
@@ -202,24 +249,25 @@ def part_songs(conf, read):
         asked += len(rests) + bool(new)
         before = next((i for i in range(len(out) - 1, -1, -1) if re.match(r"\s*[\d:.]+\s*[-–]", out[i])), None)
         if new and before is not None and not _yes(read, f"{title.strip()} at {start}. {new[0].strip()}"):
-            out[before] = re.sub(r"([-–]\s*)[\d:.]+", lambda m: m[1] + end, out[before], count=1)
-            doubt = ""
-            continue
-        out += [setup_file.ASK + rest] if rest else []
+            # one song with the line before, and the rests inside this line are still to be asked. It isn't a short one any more
+            start, title = re.match(r"\s*([\d:.]+)\s*[-–]\s*[\d:.]+(.*)", out.pop(before)).groups()
+            if before and out[before - 1].startswith(setup_file.ASK):
+                rest = f"{out.pop(before - 1)[len(setup_file.ASK) :].replace(songs.LATER, '')} {rest}"
+            rest = re.sub(r"Only \d+ seconds long\. Is it a song\?\s*", "", rest).strip()
+        pieces = []
         for stop, go in rests:
             when = f"from {stop} to {go}" if stop else f"at {go}"
             if _yes(read, f"{title.strip()}: nobody sings, no bass and no drums {when}. Does a new song start at {go}?"):
-                out.append(f"{start}-{stop or go}{title}")
+                pieces.append(f"{start}-{stop or go}{title}")
                 start = go
-        out.append(f"{start}-{end}{title}")
+        if pieces and songs.LATER in rest:  # that is about the end of the last one
+            rest = rest.replace(songs.LATER, "").strip()
+            pieces.append(setup_file.ASK + songs.LATER)
+        out += [setup_file.ASK + rest] if rest else []
+        out += [*pieces, f"{start}-{end}{title}"]
         doubt = ""
-    k = 0
-    for i, line in enumerate(out):  # Song 1, Song 2, ... in order again; a title somebody wrote stays
-        if re.match(r"\s*[\d:.]+\s*[-–]", line):
-            k += 1
-            out[i] = re.sub(r"^(\s*[\d:.]+\s*[-–]\s*[\d:.]+\s+)Song \d+(?=\s*(\{\d+\})?\s*$)", lambda m: f"{m[1]}Song {k}", line)
     if asked:
-        Path(conf).write_text("\n".join(lines[:begin] + out + lines[until:]) + "\n", encoding="utf-8")
+        Path(conf).write_text("\n".join(lines[:begin] + numbered(out) + lines[until:]) + "\n", encoding="utf-8")
     return asked
 
 

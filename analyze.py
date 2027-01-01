@@ -49,7 +49,7 @@ def main():
     p.add_argument("--workers", type=int, default=max(1, min(4, (os.cpu_count() or 2) - 1)), help="songs read side by side")
     p.add_argument("--at", metavar="TIME", help="after a run: print what was heard around a time, such as 12:40")
     a = p.parse_args()
-    from trackcheck import check, demo, intune, one_step, report, setup_file, songs, takes
+    from trackcheck import check, demo, intune, moved, one_step, report, setup_file, songs, takes
 
     if a.demo:
         source = Path(a.out or "demo").resolve() / "tracks"
@@ -70,21 +70,31 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
     source = takes.join(source, out / "joined") or source
+    news = moved.follow(conf)
     if not conf.exists():
         tracks = setup_file.one_take(setup_file.find_tracks(source))
         print(f"{len(tracks)} tracks found. Looking for the songs.")
         many = "This file doesn't name its channels, so every channel is set to voice: fix the roles and names."
         s = setup_file.Setup(tracks, songs.find(tracks), Path(a.stream).expanduser().resolve() if a.stream else None)
-        setup_file.write(conf, s, many if source.is_file() else "")
+        setup_file.write(conf, s, many if tracks[0].channel is not None else "")
         if not a.demo:
             print(f"\nOpen this file, check who is who and where the songs are, then run the same command again:\n  {conf}\n")
             print(one_step.show(conf, source))
             return
+    elif news:
+        print("\nThe files in the folder changed since setup.txt was written.", *news, sep="\n  ")
+        print(f"\nLook at this file, then run the same command again:\n  {conf}\n")
+        moved.seen(conf)
+        print(one_step.show(conf, source))
+        return
     setup = setup_file.load(conf, source)
     if a.stream:
         setup.stream = Path(a.stream).expanduser().resolve()
         if not setup.stream.is_file():
             p.error(f"not found: {setup.stream}")
+    more = one_step.left_out(setup, source)
+    if more:
+        print(more)
     t = time.time()
     src, songs, offsets, stream = check.analyze(setup, out / "cache", a.workers, not a.no_piano_model)
     print("Judging the notes and writing the report")
@@ -93,6 +103,7 @@ def main():
     found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets} if stream else None
     intune.clips(out, songs, found, check.R24)
     pages = report.write_all(out, setup, src, songs, offsets, stream, found)
+    takes.checked(out)
     print(f"Done in {time.time() - t:.0f} seconds:")
     for f in pages:
         print(f"  {out / f}")

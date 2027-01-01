@@ -6,6 +6,7 @@ import numpy as np
 import soundfile as sf
 
 NOTHING, FAINT, HOT = -65, -45, -3  # dB under the top of the file
+SOUNDS = 4  # seconds of sound make a microphone that was on, also in a long recording. One thump of a cable is much shorter
 CUT = 0.003  # a sound this strong that stops dead on exact zeros was cut off; a gate on the console fades out instead
 ZEROS = 64
 SAME = 0.995
@@ -35,6 +36,9 @@ def measure(track, every=8):
             thin.append(x[::every])
             at += len(x)
             tail = x[-ZEROS - 1 :]
+    top, there = float(np.percentile(loud, 95)) if loud else -120.0, [v for v in loud if v >= NOTHING]
+    if top < NOTHING and len(there) >= SOUNDS * 2:  # one song in a long service: how loud it is there counts, not the time around it
+        top = float(np.percentile(there, 95))
     return dict(
         name=track.name,
         label=track.label,
@@ -42,7 +46,7 @@ def measure(track, every=8):
         rate=rate,
         length=at / rate,
         peak=20 * np.log10(peak + 1e-7),
-        loud=float(np.percentile(loud, 95)) if loud else -120.0,
+        loud=top,
         tops=_apart(tops),
         cuts=_apart(cuts),
         empty=empty / max(at, 1),

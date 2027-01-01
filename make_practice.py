@@ -25,20 +25,23 @@ def main():
     p.add_argument("--language", help="the language of the songs, such as en or ru. Better given: close languages get mixed up")
     p.add_argument("--model", default="small", help="the faster-whisper model, its name or folder (default: small)")
     a = p.parse_args()
-    from trackcheck import check, practice, practice_page, setup_file, words
+    from trackcheck import check, practice, practice_page, setup_file, takes, words
     from trackcheck.check import R24
 
     report = Path(a.report).expanduser().resolve()
     if not (report / "results.json").is_file():
         p.error(f"{report} is not a finished report. Run analyze.py first and give the folder it wrote")
-    found = check.json.loads((report / "results.json").read_text(encoding="utf-8"))
+    if takes.unchecked(report):
+        raise SystemExit("The files of this recording were changed after the check. Run analyze.py again, then this.")
+    found = setup_file.finished(report)
     if a.notes:
         found["voice_notes"] = check.json.loads(Path(a.notes).read_text(encoding="utf-8"))
     setup = setup_file.load(report / "setup.txt", Path(found["source"]))
     setup.stream = Path(found["stream"]["file"]) if found.get("stream") else None  # as it was in the check, so that its cache fits
     src, songs, _, _ = check.analyze(setup, report / "cache", 1, found.get("piano", True))
     singers = [t.name for t in src.voices]
-    for w in a.who or []:
+    a.who = [setup_file.nfc(w) for w in a.who or []]
+    for w in a.who:
         if w not in singers:
             p.error(f"nobody is called {w}. The singers are: {', '.join(singers)}")
     model = None

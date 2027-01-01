@@ -26,7 +26,7 @@ def main():
     p.add_argument("--online", action="store_true", help="put the site online at the end with the vercel program, if it is installed")
     p.add_argument("--no-piano-model", action="store_true", help="skip the optional piano model even if it is installed")
     a = p.parse_args()
-    from trackcheck import one_step, recording, setup_file, takes, website
+    from trackcheck import moved, one_step, recording, setup_file, takes, website
 
     source = Path(a.tracks).expanduser().resolve()
     if not source.exists():
@@ -40,19 +40,26 @@ def main():
     tracks = one_step.bring(source, keep, label)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     tracks = takes.join(tracks, report / "joined") or tracks
-    for line in recording.text(*recording.check(setup_file.find_tracks(tracks), [])).splitlines():
+    T = setup_file.find_tracks(tracks)
+    for line in recording.text(*recording.check(T, [])).splitlines():
         print(f"  {line}")
 
     say(2, "Who is on which track, and where the songs are")
-    conf, looked = report / "setup.txt", (report / "setup.txt").exists()
-    new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream)
+    conf = report / "setup.txt"
+    known = one_step.everybody(site, {t.label for t in T})
+    news, looked = moved.follow(conf, last, known), conf.exists()
+    new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream, known)
+    if news:
+        print("  The files in the folder changed since setup.txt was written.", *news, sep="\n  ", end="\n\n")
     print(one_step.show(conf, tracks, new if last else ()))
-    if not (a.yes and looked) and not (report / "results.json").exists():
+    if news or not looked or not a.yes and not (report / "results.json").exists():
         try:
             if not sys.stdin.isatty():
                 raise EOFError
             one_step.ask(conf, tracks)
+            moved.seen(conf)
         except EOFError:  # nobody can type here
+            moved.seen(conf)
             print(f"\nLook at this file and fix what is wrong:\n  {conf}\nThen run the same command again with --yes.")
             return 1
 

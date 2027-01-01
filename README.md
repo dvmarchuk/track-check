@@ -68,12 +68,15 @@ Then your own recording:
     7:10-11:32 Second song {3}
 
 - **Tracks:** the role comes first, then the name for the report. Roles are `voice`, `keys`, `guitar`, `bass`, `drums`, `melody`
-  (violin, flute, sax) and `skip`.
+  (violin, flute, sax) and `skip`. Every file stands on one line. Two people who shared a microphone are one line with one name for both.
 - **Songs:** start, end and title. The times it found are a first guess: look at every start and end, delete talking, and split two songs
   that came out as one. A line with `# ?` above a track or a song says what to look at. Add `{3}` for a song counted in three.
 
 Some mixers start new files every time you press record. Give the folder as it is: files named like `Anna_Ch8_Start_060130_1003.wav` are put
-together into one recording, and channels where nothing came in are left out.
+together into one recording, and channels where nothing came in are left out. If you add, take away, repair or rename files there later, run the
+same command again: the songs move with their take, new people and new takes get their lines in `setup.txt`, and it stops once and says what
+changed, so that you can look at the names and the songs. Files that were only missing for a while get their names and titles back. The file as it was
+before is kept as `setup.txt.before`, the next time as `setup.txt.before 2`, and so on.
 
 **Run the same command again** and the three pages are written. Expect about a third of the length of the
 songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.

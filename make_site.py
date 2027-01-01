@@ -43,7 +43,7 @@ def main():
     p.add_argument("--permission", action="store_true", help="write a text to ask people first, in English and Russian, and stop")
     p.add_argument("--delete-old", action="store_true", help="delete what is due without asking (only with \"delete after\" in site.txt)")
     a = p.parse_args()
-    from trackcheck import leader_notes, permission, website
+    from trackcheck import leader_notes, permission, setup_file, website
 
     if not a.report and not a.site:
         p.error("give a report folder, or --site with the folder of a site you made before")
@@ -63,6 +63,7 @@ def main():
     if a.report:
         site.add(a.report, a.label)
     if a.new_link:
+        a.new_link = setup_file.nfc(a.new_link.strip())
         site.links[a.new_link] = site.links.get(a.new_link, 1) + 1
     gone = take_off(site, a.delete_old)
     site.save()

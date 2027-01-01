@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from .leader_notes import _plain, _seconds
+from .setup_file import nfc
 
 HEARD, WRONG = {"yes": "yes", "a little": "some", "no": "no"}, "this mark is wrong"
 STATES = {"": "open", "taken away": "agree", "kept": "keep"}
@@ -29,13 +30,17 @@ def _read(folder):
     return f.read_text(encoding="utf-8-sig").splitlines() if f.is_file() else []
 
 
+def _parts(line):
+    return [re.sub(r"\s+", " ", nfc(q)).strip() for q in line.split("|")]
+
+
 def _id(part):
     return hashlib.sha256("|".join(part).encode()).hexdigest()[:16]
 
 
 def parse(line, data, ids):
     """one line: None when it is no answer at all, or a dict, or a text that says what is wrong with it. data, ids: as in website.write"""
-    part = [re.sub(r"\s+", " ", q).strip() for q in line.split("|")]
+    part = _parts(line)
     if line.lstrip().startswith("#") or len(part) < 3:
         return None
     who = {_plain(n).casefold(): i for n, i in ids.items()}.get(part[1].casefold())
@@ -88,10 +93,10 @@ def put(folder, data, ids, say=print):
 def paste(folder, data, ids, text):
     """the leader pasted a message: writes the answers in it down. Returns how many; raises ValueError with what to tell the leader"""
     good, bad = [], []
-    old = {tuple(re.sub(r"\s+", " ", q).strip() for q in line.split("|")[:5]) for line in _read(folder)}
+    old = {tuple(_parts(line)[:5]) for line in _read(folder)}
     for raw in str(text)[:20000].splitlines():
         a = parse(raw, data, ids)
-        part = [re.sub(r"\s+", " ", q).strip() for q in raw.split("|")][:5]  # a decision is never taken from a message
+        part = _parts(raw)[:5]  # a decision is never taken from a message
         if isinstance(a, str):
             bad.append(a)
         elif a and tuple(part) not in old:
@@ -112,7 +117,7 @@ def settle(folder, answer, keep):
     """the leader decides about a mark. It can be changed again"""
     lines, hit = _read(folder), False
     for k, raw in enumerate(lines):
-        part = [re.sub(r"\s+", " ", q).strip() for q in raw.split("|")]
+        part = _parts(raw)
         if len(part) in (5, 6) and not raw.lstrip().startswith("#") and _id(part[:5]) == answer:
             lines[k], hit = " | ".join([*part[:5], "kept" if keep else "taken away"]), True
     if not hit:
