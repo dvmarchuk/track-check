@@ -13,8 +13,11 @@ from .setup_file import ASK, NOTHING, clock, seconds
 SONG = re.compile(r"(\s*)([\d:.]+)(\s*[-–]\s*)([\d:.]+)(.*)")
 
 
-def follow(conf, last=None):
-    """[what changed since setup.txt was written, in plain words], until seen() says that somebody was told. last: the report of the service before"""
+def follow(conf, last=None, known=None):
+    """
+    [what changed since setup.txt was written, in plain words], until seen() says that somebody was told. last: the report of the service before.
+    known: {name: role} of everybody on the site
+    """
     conf = Path(conf)
     to = conf.parent / "joined"
     kept = takes.read(to)
@@ -25,7 +28,7 @@ def follow(conf, last=None):
     if not conf.exists():
         new["news"] = []  # it will be written for what is there now
     elif was != now:
-        new["news"] = kept.get("news", []) + _bring(conf, to, was, now, last)
+        new["news"] = kept.get("news", []) + _bring(conf, to, was, now, last, known or {})
     if new != kept:
         takes.save(to, new)
     return new.get("news", [])
@@ -37,10 +40,10 @@ def seen(conf):
         takes.save(to, dict(takes.read(to), news=[]))
 
 
-def _bring(conf, to, was, now, last):
+def _bring(conf, to, was, now, last, known):
     text = conf.read_text(encoding="utf-8-sig")
     lines, news = text.splitlines(), []
-    roles = _tracks(lines, to, was, now, last, news)
+    roles = _tracks(lines, to, was, now, last, known, news)
     _songs(lines, to, was, now, roles, news)
     if lines != text.splitlines():
         shutil.copyfile(conf, conf.with_name("setup.txt.before"))
@@ -49,7 +52,7 @@ def _bring(conf, to, was, now, last):
     return news
 
 
-def _tracks(lines, to, was, now, last, news):
+def _tracks(lines, to, was, now, last, known, news):
     """a line for everybody who is new, none for who is gone. Returns {file: (role, name)}"""
     begin, until = one_step.section(lines, "tracks")
     label = lambda who: next(iter(was["people"][who].values()))[0] if was.get("single") else f"{who}.wav"
@@ -72,7 +75,8 @@ def _tracks(lines, to, was, now, last, news):
     new = [t for t in setup_file.find_tracks(to) if t.label not in roles and (t.path.stem not in was["people"] or was.get("single"))]
     here = {name.casefold() for _, name in roles.values()}
     old = one_step.remembered(last / "setup.txt", {t.label for t in new}) if last and (last / "setup.txt").is_file() else {}
-    one_step.carry(new, {k: v for k, v in old.items() if v[1].casefold() not in here})
+    free = {n: role for n, role in known.items() if n.casefold() not in here}
+    one_step.carry(new, {k: v for k, v in old.items() if v[1].casefold() not in here}, free)
     end = next((i for i in range(len(out), 0, -1) if out[i - 1].strip()), 0)
     wide = max(map(len, [*roles, *(t.label for t in new)]), default=0)
     out[end:end] = [x for t in new for x in [*([ASK + t.ask] if t.ask else []), f"{t.label:{wide}} = {t.role}, {t.name}"]]

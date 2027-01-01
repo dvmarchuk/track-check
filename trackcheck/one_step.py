@@ -107,6 +107,20 @@ def remembered(conf, labels=()):
     return out
 
 
+def everybody(site, labels=()):
+    """{name: role} of all who are on the site, for people who were not there last time. The newest service that has somebody says the role"""
+    from . import website
+
+    out, seen = {}, set()
+    for _, r in website.Site(site).services if (site / "site.txt").is_file() else ():
+        if (r / "results.json").is_file() and (r / "setup.txt").is_file():
+            for role, name in remembered(r / "setup.txt", labels).values():
+                if name and role != "skip" and name.casefold() not in seen:  # skip only says that they were left out that day
+                    seen.add(name.casefold())
+                    out[name] = role
+    return out
+
+
 def near(name, names):
     """the one of `names` that is spelled nearly the same, such as Keyboard for Keybord. Vox 1 and Vox 2 are two people"""
     number = lambda n: re.findall(r"\d+", n)
@@ -118,7 +132,7 @@ def near(name, names):
 def carry(tracks, old, known=()):
     """gives every track the role and name it had last time; returns the tracks that were not there then. A mixer names its files the
     same way every time, except for a number or a date in front or behind. A name that is only nearly the same gets a question mark, because
-    Anna is not always Hanna. known: more names that are in use, without a role"""
+    Anna is not always Hanna. known: more names that are in use, or {name: role}"""
     bare = lambda label: setup_file.pretty(Path(label).stem).casefold()
     once = lambda names: {k for k in names if names.count(k) == 1}
     safe = once([bare(t.label) for t in tracks]) & once([bare(k) for k in old])
@@ -129,7 +143,8 @@ def carry(tracks, old, known=()):
             t.role, t.name = was[0], was[1] or t.name
         else:
             left.append(t)
-    names = {name.casefold(): (role, name) for role, name in [(None, n) for n in known] + list(old.values())}
+    more = known if isinstance(known, dict) else dict.fromkeys(known)
+    names = {name.casefold(): (role, name) for role, name in [(r, n) for n, r in more.items()] + list(old.values())}
     for t in [t for t in left if t.name.casefold() in names]:
         role, t.name = names[t.name.casefold()]
         t.role = role or t.role

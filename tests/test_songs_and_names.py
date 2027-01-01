@@ -571,3 +571,34 @@ def test_a_file_that_is_on_no_line(tmp_path, monkeypatch, capsys):
     assert want in capsys.readouterr().out
     conf.write_text(conf.read_text(encoding="utf-8").replace("\n\n[songs]", "\nBen.wav = skip, Ben\nCara.wav = voice, Cara\n\n[songs]"), encoding="utf-8")
     assert "left out" not in one_step.show(conf, usb)
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_somebody_who_was_not_there_last_time(tmp_path, monkeypatch, capsys, later):
+    """the names of every service on the site count, and the role that was set by hand. later: their files come into the folder afterwards"""
+    import new_service
+
+    from trackcheck import website
+
+    site = website.Site(tmp_path / "site")
+    for day, lines in (("older", "Cara.wav = skip, Cara\nDan.wav = voice, Dan"), ("old", "a.wav = voice, Hanna\nb.wav = voice, Cara\nc.wav = guitar, Dan"), ("last", "Ben.wav = voice, Ben")):
+        report = tmp_path / day
+        report.mkdir()
+        (report / "results.json").write_text("{}", encoding="utf-8")
+        (report / "setup.txt").write_text(f"[tracks]\n{lines}\n\n[songs]\n0:00-0:30 One\n", encoding="utf-8")
+        site.add(report)
+    site.save()
+    usb = tmp_path / "usb"
+    monkeypatch.setattr(sys, "stdin", open(os.devnull))
+    monkeypatch.setattr(sys, "argv", ["new_service", str(usb), "--site", str(site.folder), "--yes"])
+    who = dict(Ben=440, Hana=660, CARA=880, Dan=550, Eve=330)
+    for now in (dict(Ben=440), who) if later else (who,):
+        for stamp in ("1003", "1021"):
+            take(usb, stamp, 12, **now)
+        assert new_service.main() == 1
+    shown = capsys.readouterr().out.split("2 of 5")[-1]
+    T = setup_file.load(tmp_path / "usb report" / "setup.txt", tmp_path / "usb report" / "joined", guesses=True).tracks
+    assert {t.label: (t.role, t.name) for t in T} == {
+        "Ben.wav": ("voice", "Ben"), "Hana.wav": ("voice", "Hanna?"), "CARA.wav": ("voice", "Cara"), "Dan.wav": ("guitar", "Dan"), "Eve.wav": ("voice", "Eve"),
+    }  # fmt: skip
+    assert "Nearly the same as Hanna" in shown and shown.count("new, not in the service before") == (0 if later else 1)

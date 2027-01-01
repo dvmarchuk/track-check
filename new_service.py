@@ -40,13 +40,15 @@ def main():
     tracks = one_step.bring(source, keep, label)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     tracks = takes.join(tracks, report / "joined") or tracks
-    for line in recording.text(*recording.check(setup_file.find_tracks(tracks), [])).splitlines():
+    T = setup_file.find_tracks(tracks)
+    for line in recording.text(*recording.check(T, [])).splitlines():
         print(f"  {line}")
 
     say(2, "Who is on which track, and where the songs are")
     conf = report / "setup.txt"
-    news, looked = moved.follow(conf, last), conf.exists()
-    new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream)
+    known = one_step.everybody(site, {t.label for t in T})
+    news, looked = moved.follow(conf, last, known), conf.exists()
+    new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream, known)
     if news:
         print("  The files in the folder changed since setup.txt was written.", *news, sep="\n  ", end="\n\n")
     print(one_step.show(conf, tracks, new if last else ()))
