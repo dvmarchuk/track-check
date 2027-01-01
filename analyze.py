@@ -92,6 +92,9 @@ def main():
         setup.stream = Path(a.stream).expanduser().resolve()
         if not setup.stream.is_file():
             p.error(f"not found: {setup.stream}")
+    more = one_step.left_out(setup, source)
+    if more:
+        print(more)
     t = time.time()
     src, songs, offsets, stream = check.analyze(setup, out / "cache", a.workers, not a.no_piano_model)
     print("Judging the notes and writing the report")

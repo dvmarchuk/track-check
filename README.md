@@ -68,7 +68,7 @@ Then your own recording:
     7:10-11:32 Second song {3}
 
 - **Tracks:** the role comes first, then the name for the report. Roles are `voice`, `keys`, `guitar`, `bass`, `drums`, `melody`
-  (violin, flute, sax) and `skip`.
+  (violin, flute, sax) and `skip`. Every file stands on one line. Two people who shared a microphone are one line with one name for both.
 - **Songs:** start, end and title. The times it found are a first guess: look at every start and end, delete talking, and split two songs
   that came out as one. A line with `# ?` above a track or a song says what to look at. Add `{3}` for a song counted in three.
 

@@ -1,5 +1,6 @@
 """Where the songs are, the questions about them and who is on which track. Everything here is made up."""
 
+import json
 import os
 import re
 import shutil
@@ -528,3 +529,45 @@ def test_the_note_about_channels_without_names(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["analyze", str(f.parent)])
     analyze.main()
     assert "doesn't name its channels" in (tmp_path / "usb report" / "setup.txt").read_text(encoding="utf-8") and "3 tracks found" in capsys.readouterr().out
+
+
+def test_one_file_on_two_lines(tmp_path):
+    """else two people get the same voice, and each of them hears the other one"""
+    from trackcheck import website
+
+    usb, report = quiet_files(tmp_path / "usb", "Anna.wav", "Ben.wav"), tmp_path / "report"
+    report.mkdir()
+    conf, end = report / "setup.txt", "\n[songs]\n0:00-0:30 One\n"
+    conf.write_text(f"[tracks]\nAnna.wav = voice, Anna\nAnna.wav = voice, Ben\n{end}", encoding="utf-8")
+    with pytest.raises(SystemExit, match="line 3: Anna.wav is on line 2 already.*Anna and Ben"):
+        setup_file.load(conf, usb)
+    (report / "results.json").write_text(json.dumps(dict(places=[], source=str(usb))), encoding="utf-8")
+    with pytest.raises(SystemExit, match="January 6.*report.*Anna.wav is on line 2"):  # the site has many services
+        website.read_service(None, "January 6", report, None)
+    conf.write_text(f"[tracks]\nAnna.wav = voice, Anna\nAnna.wav = skip, Ben\n{end}", encoding="utf-8")
+    assert len(setup_file.load(conf, usb).tracks) == 2
+
+
+def test_a_file_that_is_on_no_line(tmp_path, monkeypatch, capsys):
+    import analyze
+
+    from trackcheck import check
+
+    usb, conf = quiet_files(tmp_path / "usb", "Anna.wav", "Ben.wav", "Cara.wav", "stream.wav"), tmp_path / "usb report" / "setup.txt"
+    quiet_files(usb, "Spare.wav", loud=0.0)
+    conf.parent.mkdir()
+    conf.write_text("[tracks]\nAnna.wav = voice, Anna\n\n[songs]\n0:00-0:30 One\n\n[stream]\nstream.wav\n", encoding="utf-8")
+    want = "not in setup.txt, so they are left out: Ben.wav, Cara.wav. "
+    shown = one_step.show(conf, usb)
+    assert want in shown and "stream" not in shown and "Spare" not in shown
+
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(check, "analyze", stop)
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    with pytest.raises(KeyboardInterrupt):
+        analyze.main()
+    assert want in capsys.readouterr().out
+    conf.write_text(conf.read_text(encoding="utf-8").replace("\n\n[songs]", "\nBen.wav = skip, Ben\nCara.wav = voice, Cara\n\n[songs]"), encoding="utf-8")
+    assert "left out" not in one_step.show(conf, usb)

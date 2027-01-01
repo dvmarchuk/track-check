@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import setup_file, songs
+from . import recording, setup_file, songs
 
 SITE = "recordings site"
 LOOK = 1 << 20  # bytes
@@ -157,13 +157,25 @@ def write_setup(conf, tracks, last, stream=None, known=()):
     return new
 
 
+def left_out(setup, source):
+    """one sentence about the files of the folder that are in no line of setup.txt, "" without any. Not the finished mix, and nothing silent"""
+    lines, mix = {t.label for t in setup.tracks}, setup.stream and setup.stream.resolve()
+    some = [t for t in setup_file.find_tracks(source) if t.label not in lines and t.channel is None and t.path.resolve() != mix]
+    some = [t.label for t in some if recording.measure(t)[0]["loud"] >= recording.NOTHING]
+    if not some:
+        return ""
+    it = "it is" if len(some) == 1 else "they are"
+    return f"In the folder but not in setup.txt, so {it} left out: {', '.join(some)}. Add a line for each, with the role skip if that is right."
+
+
 def show(conf, tracks, new=(), guesses=True):
     """what is in setup.txt, with the questions. guesses=False: somebody has looked at it, so a name that is still a guess stops"""
     s = setup_file.load(conf, tracks, guesses)
     w, n = max(len(t.label) for t in s.tracks), max(len(t.name) for t in s.tracks)
     why = lambda x: f"   <- {x.ask}" if x.ask and guesses else ""
     rows = [f"  {t.label:{w}}  {t.name:{n}}  {t.role}" + ("   <- new, not in the service before" if t.label in new else why(t)) for t in s.tracks]
-    return "\n".join(rows + [""] + [f"  {setup_file.clock(q.start)}-{setup_file.clock(q.end)}  {q.title}{why(q)}" for q in s.songs])
+    more = left_out(s, tracks)
+    return "\n".join(rows + [f"\n  {more}"] * bool(more) + [""] + [f"  {setup_file.clock(q.start)}-{setup_file.clock(q.end)}  {q.title}{why(q)}" for q in s.songs])
 
 
 def answer(conf, track, yes):

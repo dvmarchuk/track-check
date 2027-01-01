@@ -185,7 +185,7 @@ def load(path, source, guesses=False):
     """guesses: read a file that nobody has looked at yet, with names that end in a question mark"""
     source = Path(source)
     known = {t.label: t for t in find_tracks(source)}
-    s, part, ask = Setup(), None, ""
+    s, part, ask, used = Setup(), None, "", {}
     for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
         named = part == "tracks" and line.rpartition(" = ")[0].strip() in known  # a file can be called "#1 Anna.wav"
@@ -202,6 +202,11 @@ def load(path, source, guesses=False):
                 raise SystemExit(f"setup.txt line {n}: there is no track called \"{left.strip()}\".")
             if role not in ROLES:
                 raise SystemExit(f"setup.txt line {n}: \"{role}\" is not a role. Use one of: {', '.join(ROLES)}.")
+            if role != "skip" and used.setdefault(t.label, n) != n:
+                raise SystemExit(
+                    f"setup.txt line {n}: {t.label} is on line {used[t.label]} already. If one of the two lines is about another file, write the name of "
+                    'that file. If two people share this microphone, keep one line with one name for both, such as "Anna and Ben".'
+                )
             name = name.strip() or t.name
             if name.endswith("?") and not guesses:
                 raise SystemExit(f"setup.txt line {n}: is {t.label} really {name} Take the question mark away if it is, or write the right name.")

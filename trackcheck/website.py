@@ -213,7 +213,10 @@ def read_service(site, label, report, say):
     source = Path(found["source"])
     if not source.exists():
         raise SystemExit(f"The tracks of \"{label}\" are not where they were: {source}")
-    setup = setup_file.load(report / "setup.txt", source)
+    try:
+        setup = setup_file.load(report / "setup.txt", source)
+    except SystemExit as e:
+        raise SystemExit(f"\"{label}\" ({report}): {e}") from None
     now = [(round(s.start, 1), round(s.end, 1), s.title) for s in setup.songs]
     if now != [(round(s["start"], 1), round(s["end"], 1), s["title"]) for s in found["songs"]]:
         raise SystemExit(f"setup.txt of \"{label}\" was changed after the check. Run analyze.py again, then this.")
