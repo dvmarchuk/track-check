@@ -378,10 +378,10 @@ def test_who_sits_a_song_out_is_not_in_its_starts_and_ends(monkeypatch):
 
     def song(*X):
         V = [dict(pitch.readings(x, R, "voice"), share=None, curve=np.zeros(9)) for x in X]
-        return dict(start=0.0, clean=(np.stack(X) * 32767).astype(np.int16), voices=V, melody=[], keys=[], guitar=[], bass=[], drums=None, clipped={})
+        return dict(start=0.0, clean=(np.stack(X) * 32767).astype(np.int16), voices=V, melody=[], keys=[], guitar=[], bass=[], drums=None, clipped=[])
 
     def judge(*songs):
-        src = SimpleNamespace(voices=[SimpleNamespace(name=n) for n in names], melody=[], keys=[], guitar=[], bass=[])
+        src = SimpleNamespace(voices=[SimpleNamespace(name=n) for n in names], melody=[], keys=[], guitar=[], bass=[], single=[], drums=[])
         setup = SimpleNamespace(songs=[SimpleNamespace(title="Song", start=0.0, end=14.0, beats=4) for _ in songs])
         return check.judge(setup, src, songs)["together"]
 
@@ -437,11 +437,11 @@ def sung_by(monkeypatch, melody=(), **who):
     R = {n: readings(n, *q) for n, q in who.items()}
     of = lambda m: [SimpleNamespace(name=n) for n in who if (n in melody) == m]
     song = dict(start=0.0, clean=np.zeros((len(R), 9), np.int16), voices=[R[t.name] for t in of(False)], melody=[R[t.name] for t in of(True)],
-                keys=[], guitar=[], bass=[], drums=None, clipped={})
+                keys=[], guitar=[], bass=[], drums=None, clipped=[])
     monkeypatch.setattr(check, "file_id", lambda t: t.name)
     monkeypatch.setattr(second, "check", lambda notes, *_: [(1, u["off"]) for u in notes])
     monkeypatch.setattr(together, "check", lambda *_: None)
-    src = SimpleNamespace(voices=of(False), melody=of(True), keys=[], guitar=[], bass=[])
+    src = SimpleNamespace(voices=of(False), melody=of(True), keys=[], guitar=[], bass=[], single=[], drums=[])
     found = check.judge(SimpleNamespace(songs=[SimpleNamespace(title="Song", start=0.0, end=200.0, beats=4)]), src, [song])
     N = found["voice_notes"] + found["melody_notes"]
     assert all(sum(u["who"] == n for u in N) == q[1] for n, q in who.items())

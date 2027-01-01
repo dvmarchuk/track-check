@@ -764,7 +764,7 @@ def test_files_that_were_joined_again_and_not_checked_yet(tmp_path, monkeypatch)
         monkeypatch.setattr(check, "analyze", (lambda setup, *_: (check.Sources(setup), [], [], None)) if works else (lambda *_: 1 / 0))
         analyze.main()
 
-    monkeypatch.setattr(check, "judge", lambda *_: {})
+    monkeypatch.setattr(check, "judge", lambda *_: dict(tuning=0.0, tuned_by="keys"))
     monkeypatch.setattr(check, "mix_levels", lambda *_: [])
     monkeypatch.setattr(intune, "clips", lambda *_: None)
     monkeypatch.setattr(pages, "write_all", lambda *_: [])

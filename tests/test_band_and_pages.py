@@ -454,7 +454,7 @@ def test_after_a_change_of_key_the_chords_are_named_for_the_new_key(tmp_path, ca
     keys, bass = (SimpleNamespace(name=n, role=n.lower()) for n in ("Keys", "Bass"))
     src = SimpleNamespace(voices=[], melody=[], keys=[keys], guitar=[], bass=[bass], drums=[], single=[keys, bass])
     setup = SimpleNamespace(songs=[setup_file.Song(1, end, "One")])
-    read = dict(voices=[], melody=[], guitar=[], drums=None, clipped=[[], []], bass=[dict(notes=B)], keys=[dict(notes=K, over=np.zeros(len(K)), tuning=(0, 1))])
+    read = dict(voices=[], melody=[], guitar=[], drums=None, bands=[np.ones((9, 8))] * 2, clipped=[[], []], bass=[dict(notes=B)], keys=[dict(notes=K, over=np.zeros(len(K)), tuning=(0, 1))])
     found = check.judge(setup, src, [read])
     assert found["songs"][0]["keys"] == [4, 5]
     page = lambda: report.Page(setup, src, [], [0], None, found)
