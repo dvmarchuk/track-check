@@ -10,6 +10,7 @@ import json
 import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -561,11 +562,14 @@ def _timing(src, r, a, b):
 def _voice_timing(src, songs):
     if len(src.voices) < 2:
         return {}
-    got = {t.name: [] for t in src.voices}
-    for s in songs:
-        for t, r in zip(src.voices, rhythm.voices_timing([v["curve"] for v in s["voices"]])):
-            got[t.name] += r
-    return {k: dict(ms=float(np.median(v)), n=len(v)) for k, v in got.items() if len(v) >= 4}
+    pairs, n = {}, {t.name: 0 for t in src.voices}
+    for i, j in permutations(range(len(src.voices)), 2):
+        ms = sum((rhythm.lags(s["voices"][i]["curve"], s["voices"][j]["curve"]) for s in songs), [])
+        if len(ms) >= 4:
+            pairs[i, j] = float(np.median(ms))
+            n[src.voices[i].name] += len(ms)
+    times = rhythm.voices_timing(pairs, len(src.voices))
+    return {t.name: dict(ms=float(v), n=n[t.name]) for t, v in zip(src.voices, times) if not np.isnan(v)}
 
 
 def mix_levels(src, songs):

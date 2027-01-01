@@ -1,7 +1,9 @@
 """Drum hits, tempo over the song, the beat, and how far the other players sit from the drums."""
 
 import numpy as np
+from scipy.optimize import linprog
 from scipy.signal import find_peaks
+from scipy.sparse.csgraph import connected_components
 
 from .notes import flux, locate
 
@@ -160,21 +162,39 @@ def onset_curve(x, rate=24000):
     return np.convolve(out, k / k.sum(), "same") if count > 9 else out
 
 
-def voices_timing(curves):
-    """ms of each singer against all the others, + is late; None where it can't be told"""
-    n = min(map(len, curves))
-    E = np.stack([c[:n] for c in curves])
-    E = E / (E.std(1, keepdims=True) + 1e-9)
-    W, m = 10 * VOICE_RATE, int(0.3 * VOICE_RATE)
-    out = []
-    for k in range(len(E)):
-        ref, r = np.delete(E, k, 0).sum(0), []
-        for s in range(0, n - W, W // 2):
-            a, b = E[k, s : s + W], ref[s : s + W]
-            a, b = a - a.mean(), b - b.mean()
-            c = np.correlate(a, b[m:-m], "valid") / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9)
-            j = int(c.argmax())
-            if c[j] > 0.25:
-                r.append((j - m) / VOICE_RATE * 1000)
-        out.append(r)
+def lags(x, y):
+    """ms of one singer against another every 5 seconds, from their onset curves, + is late. Left out where it can't be told"""
+    n = min(len(x), len(y))
+    W, m, out = 10 * VOICE_RATE, int(0.3 * VOICE_RATE), []
+    for s in range(0, n - W, W // 2):
+        a, b = x[s : s + W], y[s : s + W]
+        a, b = a - a.mean(), b - b.mean()
+        c = np.correlate(a, b[m:-m], "valid") / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9)
+        j = int(c.argmax())
+        if c[j] > 0.25:
+            out.append((j - m) / VOICE_RATE * 1000)
+    return out
+
+
+def voices_timing(pairs, n):
+    """
+    pairs: {(singer, other): ms}, for every two of n singers who could be compared. Returns ms for each singer, + is late, NaN where it
+    can't be told: the times that fit all pairs best, with the middle singer at 0. Not each one against the sum of the others: a late
+    singer is in that sum too, and then somebody who was on time seems to be early. Only two singers: each against the other
+    """
+    out = np.full(n, np.nan)
+    if not pairs:
+        return out
+    P, ms = np.array(list(pairs)), np.array(list(pairs.values()))
+    D, I = np.eye(n)[P[:, 0]] - np.eye(n)[P[:, 1]], np.eye(len(P))
+    # the smallest sum of distances, so that one pair that was read wrong doesn't move the others
+    free = [(None, None)] * n + [(0, None)] * len(P)
+    t = linprog(np.r_[np.zeros(n), np.ones(len(P))], np.block([[D, -I], [-D, -I]]), np.r_[ms, -ms], bounds=free).x
+    met = connected_components(np.abs(D.T @ D))[1]  # singers who never sang together have no time between them
+    for g in set(met):
+        who = np.nonzero(met == g)[0]
+        if len(who) > 2:
+            out[who] = t[who] - np.median(t[who])
+        elif len(who) == 2:
+            out[who] = [pairs.get((i, j), np.nan) for i, j in (who, who[::-1])]
     return out

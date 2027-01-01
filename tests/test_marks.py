@@ -380,3 +380,31 @@ def test_who_sits_a_song_out_is_not_in_its_starts_and_ends(monkeypatch):
     assert got[:2] == alone[:2]  # 8 dB softer is still singing
     assert len(got) == 3 and count(got[2]) == [0, 0] and got[2]["starts"]["usual"] is None
     assert judge(songs[2]) == alone[2:]  # one song: nothing to compare with
+
+
+def onsets(seed, seconds=60):
+    """the onset curve of a singer who starts most notes with the others, and some alone"""
+    alone = np.random.default_rng(seed)
+    x = alone.exponential(0.05, seconds * 200)
+    for k in range(1, seconds * 2 - 1):  # every half second or so, the same for everybody
+        t = int(100 * k + 60 * np.sin(k * k))
+        x[t : t + 9] += np.hanning(9) * alone.uniform(0.3, 1)
+    for t in alone.integers(0, len(x) - 9, seconds // 2):
+        x[t : t + 9] += np.hanning(9)
+    return x
+
+
+def test_one_late_singer_does_not_make_another_one_early():
+    def told(*curves):
+        src = SimpleNamespace(voices=[SimpleNamespace(name=n) for n in ("Anna", "Ben", "Cara", "Dan")[: len(curves)]])
+        got = check._voice_timing(src, [dict(voices=[dict(curve=c) for c in curves])])
+        return [round(got[t.name]["ms"]) if t.name in got else None for t in src.voices]
+
+    late = lambda c: np.roll(c, 10)  # 50 ms
+    A, B, C = (onsets(k) for k in range(3))
+    for curves, ms in (((A, B, C), [0, 0, 0]), ((late(A), B, C), [50, 0, 0]), ((A, late(B), C), [0, 50, 0]), ((A, B, late(C)), [0, 0, 50])):
+        assert told(*curves) == pytest.approx(ms, abs=10), ms
+    assert told(late(A), B) == [50, -50]  # of two, nobody can say who is right: each against the other
+    assert told(late(A), B, C, np.zeros(len(A))) == [50, 0, 0, None]  # who sang with nobody gets no number
+    start = np.arange(len(A)) < len(A) / 2
+    assert told(A * start, B * start, late(C) * ~start, A * ~start) == [0, 0, 50, -50]  # two pairs who never sang together
