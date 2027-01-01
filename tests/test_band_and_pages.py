@@ -207,3 +207,13 @@ def test_a_last_chorus_a_whole_step_up_is_a_new_key():
     # borrowed chords at the end are no new key, and neither is a plain song
     for last in ([], [("Bb", 10), ("F", 5), ("C", 0), ("C", 0)] * 2):
         assert set(keys_of(*given(main + last, 72))[0]) == {0}
+
+
+def test_a_minor_chord_over_its_third_is_no_sixth_chord():
+    def names(*bars):
+        K, B, end = given(bars * 2)
+        return [c["name"] for c in chords.read(K, B, 1, end)]
+
+    assert names(("F", 5), ("Am", 0), ("Dm", 2), ("G", 7)) == ["F", "Am/C", "Dm", "G"] * 2
+    assert names(("F", 5), ("C6", 0), ("Dm", 2), ("G", 7)) == ["F", "C6", "Dm", "G"] * 2
+    assert names(("C", 0), ("Em", 7), ("Am", 9), ("Dm", 5)) == ["C", "Em/G", "Am", "Dm/F"] * 2

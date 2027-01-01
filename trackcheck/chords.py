@@ -345,6 +345,8 @@ def simple(O, N):
                         else "5"
                     )
                     g["k"] = "s"
+            if g["q"] == "6" and g["b"] == g["r"] and f(7) < 0.1:  # C6 without its G is Am/C
+                g["r"], g["q"], g["k"] = (g["r"] + 9) % 12, "m", "m"
         g["name"] = label(g["r"], g["q"], g["b"])
     return G
 
