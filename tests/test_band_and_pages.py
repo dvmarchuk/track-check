@@ -1,5 +1,7 @@
 """The band, the finished mix, and what the pages say about them."""
 
+import re
+
 import numpy as np
 import pytest
 import soundfile as sf
@@ -217,3 +219,39 @@ def test_a_minor_chord_over_its_third_is_no_sixth_chord():
     assert names(("F", 5), ("Am", 0), ("Dm", 2), ("G", 7)) == ["F", "Am/C", "Dm", "G"] * 2
     assert names(("F", 5), ("C6", 0), ("Dm", 2), ("G", 7)) == ["F", "C6", "Dm", "G"] * 2
     assert names(("C", 0), ("Em", 7), ("Am", 9), ("Dm", 5)) == ["C", "Em/G", "Am", "Dm/F"] * 2
+
+
+def drums(bpm, seconds, hats=2, seed=1):
+    """kick on 1 and 3, snare on 2 and 4, a hi-hat that plays eighths or sixteenths, by uneven hands. Starts at 1 second"""
+    g, x = np.random.default_rng(seed), np.zeros(int((seconds + 2) * RATE))
+    for b in range(int(seconds * bpm / 60)):
+        t = 1 + b * 60 / bpm
+        demo.add(x, demo.drum("snare" if b % 2 else "kick", g), t + g.normal(0, 0.004), g.uniform(0.8, 1.1))
+        for h in range(hats):
+            demo.add(x, demo.drum("hat", g), t + h * 60 / bpm / hats + g.normal(0, 0.004), g.uniform(0.7, 1.1) * (0.75 if h else 1))
+    hits, curve = rhythm.drum_hits(0.4 * x, RATE)
+    return rhythm.tempo(hits, curve, 0, len(curve) * rhythm.STEP)
+
+
+@pytest.mark.parametrize("bpm,hats", [(66, 2), (76, 2), (88, 2), (72, 4), (104, 2), (128, 2), (140, 2)])
+def test_a_slow_beat_is_not_read_at_double_speed(bpm, hats):
+    beat = drums(bpm, 45, hats)
+    assert beat["bpm"] == pytest.approx(bpm, rel=0.02)
+    assert np.median(np.diff(beat["beats"])) == pytest.approx(60 / bpm, rel=0.02)
+    assert beat["agree"] > 0.9 and beat["line"][:, 1] == pytest.approx(bpm, rel=0.02) and beat["jitter"] < 10
+
+
+def test_one_chord_a_bar_in_a_slow_song_is_one_chord_a_bar_on_the_chord_page(tmp_path):
+    K, B, end = given([("G", 7), ("D", 2), ("Em", 4), ("C", 0)] * 4, 72)
+    song = dict(keys=[7], tempo=check._tempo_facts(drums(72, end - 1)), beats=4)
+
+    class Page(report.Page):
+        title, lead = (lambda self, i: "One"), (lambda self: "")
+
+        def save(self, path, title, lead, todo, body):
+            self.body = body
+
+    page = Page(None, None, [], [0], None, dict(songs=[song], chords=[chords.read(K, B, 1, end)]))
+    assert report.charts(page, tmp_path / "chords.html")
+    bars = re.findall(r'<div class="one">(.*?)</div>', page.body)
+    assert [re.sub("<.*?>", "", b) for b in bars] == ["G", "D", "Em", "C"] * 4
