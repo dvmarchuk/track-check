@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from trackcheck import audio, check, demo, levels, report, setup_file
+from trackcheck import audio, check, chords, demo, levels, report, setup_file
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -135,3 +135,36 @@ def test_a_clipped_track_keeps_its_warning_when_a_name_is_corrected(tmp_path):
     assert clipped("Ben", "Anna") == {"Anna": [2], "Drums": [3, 5, 6]}
     assert clipped("Anna", "Hanna") == {"Hanna": [2], "Drums": [3, 5, 6]}
     assert len(kept[0]) == 1 and kept[0] == kept[1] == kept[2]  # nothing was read again
+
+
+TRIADS = {"C": (0, 4, 7), "Dm": (2, 5, 9), "D": (2, 6, 9), "Em": (4, 7, 11), "F": (5, 9, 0), "G": (7, 11, 2), "A": (9, 1, 4), "Am": (9, 0, 4)}
+TRIADS.update({"Bb": (10, 2, 5), "Bm": (11, 2, 6), "C6": (0, 4, 7, 9)})
+
+
+def given(bars, bpm=76):
+    """exact notes instead of sound: (chord of the keys, note of the bass) for every bar of 4. Returns keys notes, bass notes, end"""
+    K, B, t, beat = [], [], 1.0, 60 / bpm
+    for name, low in bars:
+        K += [(t, t + 4 * beat - 0.03, m, 0.8, 3) for m in demo.near(TRIADS[name], 62)]
+        B += [(t + h * beat, t + (h + 1) * beat - 0.05, 28 + (low - 4) % 12, 0.03, -10) for h in range(4)]
+        t += 4 * beat
+    return np.array(K, float), np.array(B, float), t
+
+
+def keys_of(K, B, end):
+    """the key for every step, and a function that says it for a time"""
+    path, step = check.find_keys([(*u[:3], 0.8) for u in K] + [(*u[:3], 1.0) for u in B], 1, end)
+    return path, lambda t: int(path[min(len(path) - 1, int((t - 1) / step))])
+
+
+def test_a_major_seventh_chord_that_leaves_its_root_to_the_bass():
+    song = [("G", 7), ("D", 2), ("Em", 4), ("C", 0)] * 3
+
+    def listed(*bars):
+        K, B, end = given(song + [x for bar in bars for x in (bar, ("D", 2))] + song)
+        return {(q["note"] % 12, q["out"], q["clash"]) for q in check._bass_check(B, K, chords.read(K, B, 1, end), keys_of(K, B, end)[1], 0)["suspects"]}
+
+    assert listed(("Em", 0), ("Em", 0)) == set()  # Cmaj7
+    assert listed(("C", 1)) == {(1, True, True)}
+    assert listed(("Em", 5)) == {(5, True, True)}
+    assert listed(("Em", 3)) == {(3, True, True)}

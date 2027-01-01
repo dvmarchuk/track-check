@@ -463,7 +463,9 @@ def _bass_check(BN, KN, CH, key_at, song):
             P[int(q[2]) % 12] = max(P[int(q[2]) % 12], min(1, q[3]) * min(1, (min(e, q[1]) - max(s, q[0])) / d * 1.5))
         out_key = not IN_KEY[key_at(s)][p]
         rub = max(P[(p + 1) % 12], P[(p - 1) % 12])
-        clash = P[p] < 0.15 and rub > 0.45
+        # the keys leave the root of a maj7 chord to the bass (Em over C): what they hold a half step below is its seventh
+        seventh = P[(p + 1) % 12] <= 0.45 and min(P[(p + 4) % 12], P[(p + 7) % 12]) > 0.3
+        clash = P[p] < 0.15 and rub > 0.45 and not seventh
         if P[p] >= 0.3 or not (out_key or clash) or (out_key and (p, around(s, d)) in usual and not clash):
             continue
         near = [round(BN[k, 2]) - round(m) for k in (n - 1, n + 1) if 0 <= k < len(BN) and abs(BN[k, 0] - s) < 1.5]
