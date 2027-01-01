@@ -12,7 +12,7 @@ import pytest
 import soundfile as sf
 
 import make_practice
-from trackcheck import audio, check, chords, demo, levels, practice_page, report, rhythm, setup_file, website_page, words
+from trackcheck import audio, check, chords, demo, levels, practice_page, recording, report, rhythm, setup_file, website_page, words
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -362,3 +362,21 @@ def test_a_line_sung_three_times_in_a_row_is_three_lines():
         said += [[w, 3 * k + 0.5 * i, 3 * k + 0.5 * i + 0.45, 0.9] for i, w in enumerate(line.split())]
     got = words.lines(words.fit(sheet, {"Anna": said, "Ben": said}))
     assert [(round(a), t) for a, _, t in got] == [(0, "Shine on us now"), (3, "Shine on us now"), (6, "Shine on us now"), (9, "And morning comes again")]
+
+
+def test_left_and_right_of_one_instrument_may_be_the_same(tmp_path):
+    """in the one minute check. Two singers or two players on one sound are still on the wrong channel"""
+    def told(*files):
+        for p in tmp_path.iterdir():
+            p.unlink()
+        for k, n in enumerate(files):
+            g = np.random.default_rng(k)
+            sf.write(tmp_path / f"{n}.wav", 0.3 * np.sin(np.arange(16000) * 0.17) + g.normal(0, 1e-3, 16000), 8000, subtype="PCM_24")
+        return [(n["name"], n["bad"]) for n in recording.check(setup_file.find_tracks(tmp_path))[1]]
+
+    for one, two in (("Drums L", "Drums R"), ("Keys_left", "Keys_right"), ("Piano (L)", "Piano (R)"), ("Барабаны левый", "Барабаны правый")):
+        (_, bad), = told(one, two)
+        assert not bad, one
+    for one, two in (("Guitar 1", "Guitar 2"), ("Ann L", "Ann R"), ("Drums L", "Keys R"), ("Drums L", "Drums")):
+        (_, bad), = told(one, two)
+        assert bad, one
