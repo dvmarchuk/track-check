@@ -111,10 +111,11 @@ class Page:
     # ---- sound
 
     def clean(self, song, name, a, b):
-        """a singer or melody instrument with the neighbors taken out"""
+        """a singer or melody instrument with the neighbors taken out. Silence before the first sound, so that it fits what else is played"""
         s, j = self.songs[song], self.src.names.index(name)
         i = int((a - s["start"]) * R24)
-        return s["clean"][j][max(0, i) : int((b - s["start"]) * R24)].astype(np.float32) / 32767
+        x = s["clean"][j][max(0, i) : int((b - s["start"]) * R24)].astype(np.float32) / 32767
+        return np.r_[np.zeros(max(0, -i), np.float32), x]
 
     def band(self, tracks, a, b):
         return sum(audio.level(self.src.one(t, a, b, R24), 0.1) for t in tracks)

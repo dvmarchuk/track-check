@@ -380,3 +380,14 @@ def test_left_and_right_of_one_instrument_may_be_the_same(tmp_path):
     for one, two in (("Guitar 1", "Guitar 2"), ("Ann L", "Ann R"), ("Drums L", "Keys R"), ("Drums L", "Drums")):
         (_, bad), = told(one, two)
         assert bad, one
+
+
+def test_the_keys_play_in_time_with_a_note_at_the_start_of_a_song():
+    """the sound of a song is kept from 10 seconds on, and the clip of its first note starts earlier"""
+    x = np.zeros((2, 5 * check.R24), np.int16)
+    x[1, 12000] = 32767  # at 10.5 seconds
+    page = report.Page(None, SimpleNamespace(names=["Anna", "Ben"]), [dict(start=10.0, clean=x)], [0], None, None)
+    for a, b in ((9.5, 12), (8, 11), (10, 12), (10.25, 11)):
+        y = page.clean(0, "Ben", a, b)
+        assert len(y) == (b - a) * check.R24 and y.dtype == np.float32
+        assert np.flatnonzero(y).tolist() == [(10.5 - a) * check.R24]
