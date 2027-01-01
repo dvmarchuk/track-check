@@ -553,3 +553,68 @@ def test_a_new_name_is_kept_when_the_site_stops(two):
         assert tool("make_site.py", "--site", home).returncode == 1
     (two / "away").rename(two / "next")
     assert tool("make_site.py", "--site", home).returncode == 0 and by_service(home) == {"week": was["next"], "next": was["week"]}
+
+
+SONGS = [("Talk", 0, 20), ("Grace", 30, 60), ("Hosanna", 70, 100), ("Grace", 110, 140)]
+
+
+def with_songs(rows):
+    """what the pages know about Ben in these songs: 12.6 s into every song of SONGS that was sung there is a mark"""
+    songs = []
+    for k, (title, a, b) in enumerate(rows, 1):
+        dots = [[round(t + 12.6 - a, 1), -50, "C", 1.0, 1, 60] for _, t, _ in SONGS if a <= t + 12.6 < b]
+        songs.append(dict(id=f"s/{k}", title=title, span=[a, b], tracks=[dict(id=f"s/{k}-p1", who="p1", sec=b - a, dots=dots, held=1, marks=[d[:4] for d in dots])]))
+    return dict(people=["Ben"], data=[dict(id="", label="Sunday", songs=songs, fair=dict(people={}))])
+
+
+def test_notes_and_decisions_stay_with_their_moment(tmp_path):
+    """songs in setup.txt were moved, deleted, renamed or swapped: a line belongs to a moment in the recording, not to the number of a song"""
+    for n, (new, lost) in enumerate((
+        ([SONGS[0], ("Grace", 27, 60), *SONGS[2:]], 0),
+        ([SONGS[0], ("Grace", 30.4, 60), *SONGS[2:]], 0),
+        (SONGS[1:], 1),
+        ([SONGS[0], ("Amazing", 30, 60), *SONGS[2:]], 0),
+        ([SONGS[0], ("Hosanna", 30, 60), ("Grace", 70, 100), SONGS[3]], 0),
+        ([("3", 0, 20), ("305", 30, 60), ("305", 70, 100), ("4", 110, 140)], 0),  # hymns by their numbers
+        ([("All", 0, 60), ("Rest", 60, 82.6), ("End", 82.6, 140)], 0),
+    )):
+        s = website.Site(tmp_path / str(n))
+        s.add(empty_report(tmp_path / f"{n} report"), "Sunday")
+        (s.folder / "cache").mkdir()
+        said, old, ids = [], with_songs(SONGS), {"Ben": "p1"}
+        leader_notes.add(s.folder, old, "s/4-p1", 30.9, "at 140.9 | and more")  # a second after the end is allowed
+        for k, g in enumerate(old["data"][0]["songs"]):
+            leader_notes.add(s.folder, old, f"s/{k + 1}-p1", 12.6, f"at {g['span'][0] + 12.6:.1f} | and more")
+        mark = "Sunday | Ben | {} {} | 0:12.6 | this mark is wrong | taken away\n"
+        (s.folder / "answers.txt").write_text("".join(mark.format(k, a) for k, (a, _, _) in enumerate(SONGS, 1)), encoding="utf-8")
+        old["data"][0]["id"] = s.id(s.services[0][1])
+        assert website.follow(s, old, said.append) and not (s.folder / "notes.txt.before").exists()
+        for _ in range(2):  # the second time there is nothing to move
+            state = with_songs(new)
+            state["data"][0]["id"] = old["data"][0]["id"]
+            website.follow(s, state, said.append)
+        assert len(said) == 2 * lost and all("line" in q and "not in any song" in q for q in said), said
+        said.clear()
+        leader_notes.put(s.folder, state["data"], ids, said.append)
+        answers.put(s.folder, state["data"], ids, said.append)
+        songs = state["data"][0]["songs"]
+        notes = [(round(g["span"][0] + q["t"], 1), q["text"]) for g in songs for q in g["tracks"][0].get("notes", [])]
+        assert not said and len(notes) == 5 - lost and all(text == f"at {t} | and more" for t, text in notes), (notes, said)
+        assert not any(g["tracks"][0]["marks"] for g in songs) and sum(len(g["tracks"][0].get("wrong", [])) for g in songs) == 4 - lost
+        assert "0:12.6 | at 12.6" in (s.folder / "notes.txt.before").read_text(encoding="utf-8")
+
+
+def test_a_song_that_starts_later_after_all(week):
+    """the same with the real programs"""
+    home, conf = week / "recordings site", week / "week report" / "setup.txt"
+    assert tool("make_site.py", "--site", home).returncode == 0
+    marks = [m[0] for m in pages(home)["Ben"][1]["data"][0]["songs"][0]["tracks"][0]["marks"]]
+    (home / "notes.txt").write_text("week | One | Ben | 0:09.5 | Breathe\n", encoding="utf-8")
+    (home / "answers.txt").write_text(f"week | Ben | 1 One | 0:{marks[-1]:04.1f} | this mark is wrong | taken away\n", encoding="utf-8")
+    conf.write_text(conf.read_text(encoding="utf-8").replace("0:00-0:16 One", "0:02-0:16 First"), encoding="utf-8")
+    for call in (["analyze.py", week / "week", "--no-piano-model"], ["make_site.py", "--site", home]):
+        r = tool(*call)
+        assert r.returncode == 0 and ".txt line" not in r.stdout, r.stdout + r.stderr
+    song = pages(home)["Ben"][1]["data"][0]["songs"][0]
+    assert song["title"] == "First" and "span" not in song and [n["t"] for n in song["tracks"][0]["notes"]] == [7.5]
+    assert marks[-1] >= 2 and [w["state"] for w in song["tracks"][0]["wrong"]] == ["agree"] and round(marks[-1] - 2, 1) not in [m[0] for m in song["tracks"][0]["marks"]]

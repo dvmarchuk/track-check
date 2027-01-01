@@ -51,9 +51,32 @@ def numbers(people):
 
 
 def _song_name(songs, k):
-    """a title, or the number of the song when two have the same title"""
+    """a title, with the number of the song in front when two have the same title. Not the number alone: a title can be a number too"""
     same = [g["title"] for g in songs].count(songs[k]["title"]) > 1
-    return str(k + 1) if same else _plain(songs[k]["title"])
+    return f"{k + 1} " * same + _plain(songs[k]["title"])
+
+
+def _find(songs, name):
+    """the place of a song by its name, or by its number alone. None when there is no such song"""
+    names = [_song_name(songs, k) for k in range(len(songs))]
+    return next((k for k, n in enumerate(names) if n == name), next((k for k in range(len(songs)) if name == str(k + 1)), None))
+
+
+def now_at(old, k, sec, new):
+    """(song, time in it) of a moment, now that songs in setup.txt were moved, renamed or deleted. None when no song holds it any more"""
+    here = [[round(old[k]["span"][0] + sec - t, 1) for t in g["span"]] for g in new]
+    late = lambda by: ((j, abs(a)) for j, (a, b) in reversed([*enumerate(here)]) if a >= 0 and b <= by)
+    return next(late(0), None) or next(late(1), None)  # put() allows a second after the end too
+
+
+def move(line, old, new):
+    """the same line for the songs as they are now, and None when its moment is in no song"""
+    part = [q.strip() for q in line.split("|", 4)]
+    k, sec = (_find(old, part[1]), _seconds(part[3])) if len(part) == 5 else (None, None)
+    if k is None or sec is None:
+        return line
+    at = now_at(old, k, sec, new)
+    return at and " | ".join([part[0], _song_name(new, at[0]), part[2], clock(at[1]), part[4]])
 
 
 def put(folder, data, ids, say=print):
@@ -72,9 +95,8 @@ def put(folder, data, ids, say=print):
         if songs is None:
             wrong(f"no service on the site is called {label}")
             continue
-        g = next((g for k, g in enumerate(songs) if _song_name(songs, k) == title), None) or next(
-            (g for k, g in enumerate(songs, 1) if title == str(k)), None
-        )
+        k = _find(songs, title)
+        g = None if k is None else songs[k]
         t = next((t for t in g["tracks"] if t["who"] == who.get(name)), None) if g else None
         sec = _seconds(at)
         if not t:

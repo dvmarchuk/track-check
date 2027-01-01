@@ -314,7 +314,7 @@ def read_service(site, label, report, say):
             o = st["offsets"][i]
             tracks.insert(0, track(STREAM, lambda: even(audio.read(st["file"], s.start + o, s.end + o, R48)), [*audio.identity(st["file"]), round(o, 2)]))
         sung = [u for u in found["voice_notes"] if u["song"] == i]
-        g = dict(title=s.title, clock=setup_file.clock(s.start), dur=round(s.end - s.start, 1), tracks=tracks)
+        g = dict(title=s.title, span=[s.start, s.end], clock=setup_file.clock(s.start), dur=round(s.end - s.start, 1), tracks=tracks)
         if len({u["who"] for u in sung}) > 1 and len(sung) >= MANY:  # for the leader: who sings which part, and two notes at once
             note = lambda k: NOTE_NAMES[k % 12]
             who = parts.groups(sung)
@@ -459,7 +459,7 @@ def build(site, say=print):
         s["ids"] = ids
     then(data, sung, site.folder / "cache")
     state = dict(people=people, low=low, data=data, at={n: site.person(n) for n in people})
-    follow(site, state)
+    follow(site, state, say)
     for name, i in ids.items():
         home = site.up / "p" / site.person(name)
         home.mkdir(exist_ok=True)
@@ -472,14 +472,17 @@ def build(site, say=print):
     return people
 
 
-def rewrite(site, change):
-    """change(line, key) for every line of notes.txt and answers.txt; key() makes the name of a service as that file compares it. They are the
-    leader's own words, so the file as it was before stays next to it, as notes.txt.before"""
+def rewrite(site, change, say=print):
+    """change(line, key, move) for every line of notes.txt and answers.txt. key() makes the name of a service as that file compares it, move()
+    takes a line to where its moment is now. They are the leader's own words: the file as it was before stays next to it, as notes.txt.before"""
     loose = lambda s: re.sub(r"\s+", " ", s).strip().casefold()
-    for name, key in (("notes.txt", str.strip), ("answers.txt", loose)):
+    for name, key, move in (("notes.txt", str.strip, leader_notes.move), ("answers.txt", loose, answers.move)):
         file = site.folder / name
         old = file.read_text(encoding="utf-8-sig").splitlines() if file.is_file() else []
-        new = [line if line.lstrip().startswith("#") or "|" not in line else change(line, key) for line in old]
+        new = [line if line.lstrip().startswith("#") or "|" not in line else change(line, key, move) for line in old]
+        for n in (n for n, line in enumerate(new) if line is None):
+            say(f"  {name} line {n + 1}: this moment is not in any song now, so the line has a # in front and is not shown.")
+            new[n] = f"# {old[n]}"  # left as it is, it would stand in the song that has this number or this start now
         if new != old:
             if name not in site.copied:
                 shutil.copyfile(file, file.with_name(name + ".before"))
@@ -487,11 +490,11 @@ def rewrite(site, change):
             replace(file, "\n".join(new) + "\n")
 
 
-def follow(site, new=None):
-    """Writes cache/state, and takes along what people wrote: a service that has another name now, from --label or by hand in site.txt, keeps
-    its day, its notes and its answers. All names at once, because two services may trade theirs, and only here, where the state is written:
-    what was done is not done again. new: what build() found; without it only the names change, and the caller has to save site.txt when
-    the answer is True"""
+def follow(site, new=None, say=print):
+    """Writes cache/state, and takes along what people wrote. A service that has another name now, from --label or by hand in site.txt, keeps
+    its day, its notes and its answers. When songs were moved, renamed or deleted in setup.txt, a line stays with its moment in the recording.
+    All in one go, because two services may trade their names, and only here, where the state is written: what was done is not done again.
+    new: what build() found; without it only the names change, and the caller has to save site.txt when the answer is True"""
     f = site.folder / "cache" / "state"
     old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else dict(data=[])
     now = {site.id(r): a for a, r in site.services}
@@ -503,14 +506,19 @@ def follow(site, new=None):
     days = {b: site.added.pop(a) for a, b in other.items() if a in site.added}
     site.added.update(days)
 
-    def change(line, key):
+    found, same = {s["id"]: s["songs"] for s in (new or old)["data"]}, lambda songs: [(g["title"], g.get("span")) for g in songs]
+    songs = {s["label"]: (s["songs"], found[s["id"]]) for s in old["data"] if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
+    songs = {a: q for a, q in songs.items() if all("span" in g for g in q[0])}  # sites from before don't know where a song was
+
+    def change(line, key, move):
         label, _, rest = line.partition("|")
         was = next((a for a in [*names, *taken] if key(leader_notes._service(a)) == key(label)), None)
-        if was in other:
-            return f"{leader_notes._service(other[was])} |{rest}"
-        return f"# {line}" if was in taken and was not in names else line
+        if was in taken and was not in names:
+            return f"# {line}"
+        line = f"{leader_notes._service(other[was])} |{rest}" if was in other else line
+        return move(line, *songs[was]) if was in songs else line
 
-    rewrite(site, change)
+    rewrite(site, change, say)
     for s in old["data"]:
         s["label"] = now.get(s["id"], s["label"])
     replace(f, json.dumps(new or old, ensure_ascii=False))

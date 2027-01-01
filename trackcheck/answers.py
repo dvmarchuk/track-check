@@ -13,7 +13,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from .leader_notes import _plain, _seconds, _service
+from .leader_notes import _plain, _seconds, _service, clock, now_at
 
 HEARD, WRONG = {"yes": "yes", "a little": "some", "no": "no"}, "this mark is wrong"
 STATES = {"": "open", "taken away": "agree", "kept": "keep"}
@@ -33,6 +33,22 @@ def _id(part):
     return hashlib.sha256("|".join(part).encode()).hexdigest()[:16]
 
 
+def _find(songs, name):
+    """the place of a song by the number in front of its title"""
+    n = re.match(r"\d+", name)
+    return int(n[0]) - 1 if n and 0 < int(n[0]) <= len(songs) else None
+
+
+def move(line, old, new):
+    """the same line for the songs as they are now, and None when its moment is in no song"""
+    part = [q.strip() for q in line.split("|")]
+    k, sec = (_find(old, part[2]), _seconds(part[3])) if len(part) in (5, 6) else (None, None)
+    if k is None or sec is None:
+        return line
+    at = now_at(old, k, sec, new)
+    return at and " | ".join([*part[:2], f"{at[0] + 1} {_plain(new[at[0]]['title'])}", clock(at[1]), *part[4:]])
+
+
 def parse(line, data, ids):
     """one line: None when it is no answer at all, or a dict, or a text that says what is wrong with it. data, ids: as in website.write"""
     part = [re.sub(r"\s+", " ", q).strip() for q in line.split("|")]
@@ -50,8 +66,8 @@ def parse(line, data, ids):
     state = STATES.get(part[5].casefold()) if len(part) == 6 else "open"
     if len(part) not in (5, 6) or part[4].casefold() != WRONG or state is None:
         return "it is not an answer this site knows"
-    n, sec = re.match(r"\d+", part[2]), _seconds(part[3])
-    g = s["songs"][int(n[0]) - 1] if n and 0 < int(n[0]) <= len(s["songs"]) else None
+    k, sec = _find(s["songs"], part[2]), _seconds(part[3])
+    g = None if k is None else s["songs"][k]
     t = next((t for t in g["tracks"] if t["who"] == who), None) if g else None
     d = next((d for d in (t or {}).get("dots", []) if sec is not None and abs(d[0] - sec) < 0.06 and d[4] == 1), None)
     if not d:
