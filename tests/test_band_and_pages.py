@@ -229,7 +229,7 @@ def test_a_minor_chord_over_its_third_is_no_sixth_chord():
 
 
 def drums(bpm, seconds, hats=2, seed=1):
-    """kick on 1 and 3, snare on 2 and 4, a hi-hat that plays eighths or sixteenths, by uneven hands. Starts at 1 second"""
+    """kick on 1 and 3, snare on 2 and 4, a hi-hat that plays eighths, sixteenths or nothing (0), by uneven hands. Starts at 1 second"""
     g, x = np.random.default_rng(seed), np.zeros(int((seconds + 2) * RATE))
     for b in range(int(seconds * bpm / 60)):
         t = 1 + b * 60 / bpm
@@ -240,7 +240,7 @@ def drums(bpm, seconds, hats=2, seed=1):
     return rhythm.tempo(hits, curve, 0, len(curve) * rhythm.STEP)
 
 
-@pytest.mark.parametrize("bpm,hats", [(66, 2), (76, 2), (88, 2), (72, 4), (104, 2), (128, 2), (140, 2)])
+@pytest.mark.parametrize("bpm,hats", [(66, 2), (76, 2), (88, 2), (72, 4), (104, 2), (128, 2), (140, 2), (124, 0), (140, 0)])
 def test_a_slow_beat_is_not_read_at_double_speed(bpm, hats):
     beat = drums(bpm, 45, hats)
     assert beat["bpm"] == pytest.approx(bpm, rel=0.02)
