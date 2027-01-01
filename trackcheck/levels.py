@@ -37,7 +37,7 @@ def levels(mix, tracks, voices, loud):
     """
     T = min(len(mix), tracks.shape[1])
     there = mix[:T].sum(1) > np.percentile(mix[:T].sum(1), 95) * 1e-5
-    if not there.all() and there.sum() < ENOUGH:
+    if there.sum() < min(ENOUGH, 0.7 * T):  # a short song can be there as a whole: only the 2 s before and after it are missing then
         return np.full(len(tracks), np.nan)
     M, X = mix[:T][there], tracks[:, :T][:, there]
     gain = np.zeros((len(X), M.shape[1]))

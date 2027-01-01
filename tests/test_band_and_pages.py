@@ -122,6 +122,11 @@ def test_a_song_that_is_only_partly_in_the_stream():
         assert np.isnan(heard(*part)).all(), part
     short = 12 * levels.RATE // levels.HOP  # a whole song can be short
     assert levels.levels(levels.bands(mix)[:short], B[:, :short], 3, loud) == pytest.approx(whole, abs=2)
+    long = short + 4 * levels.RATE // levels.HOP  # with the 2 seconds before and after it, which the stream may not have
+    for a, b, enough in ((2, 14, True), (2, 16, True), (0, 14, True), (8, 16, False)):
+        t = np.arange(len(mix)) / levels.RATE
+        got = levels.levels(levels.bands(np.where((t >= a) & (t < b), mix, 0))[:long], B[:, :long], 3, loud)
+        assert got == pytest.approx(whole, abs=2) if enough else np.isnan(got).all(), (a, b)
 
 
 def test_a_clipped_track_keeps_its_warning_when_a_name_is_corrected(tmp_path):
