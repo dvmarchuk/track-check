@@ -13,6 +13,8 @@ from .notes import has_piano_model
 from .setup_file import clock
 from .together import LOOSE
 
+HALF = 85  # cents from which an off note sits on the next key, not between two
+
 CSS = """
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0f0f0e);--ink:light-dark(#111,#f3f2ee);--soft:light-dark(#5b5a56,#aeaca4);
 --line:light-dark(#d9d8d3,#34332f);--zone:light-dark(#f3f2ee,#1b1b19);--up:light-dark(#257de0,#338ced);--down:light-dark(#ec4647,#eb6263)}
@@ -251,6 +253,16 @@ def spots(notes, most=4):
     return sorted(out[:most], key=lambda u: u["a"])
 
 
+def how_far(u):
+    """a dot in words, for its tip"""
+    if u["state"] == 2:
+        return "too unclear to call"
+    what = f"{abs(u['off']):.0f} cents {'sharp' if u['off'] > 0 else 'flat'}"
+    if u["state"] and abs(u["off"]) >= HALF:
+        return what + ", a half step from what the others held"
+    return what + ", landed between two notes" if u["state"] and abs(u["off"]) >= meant.FAR else what
+
+
 def note_chart(page, notes, name):
     """every held note as a dash: time across, cents up and down"""
     songs, gap = page.setup.songs, 14
@@ -269,12 +281,7 @@ def note_chart(page, notes, name):
                 continue
             a, b = x0 + (u["a"] - s.start) * k, x0 + (u["b"] - s.start) * k
             kind = "open" if u["state"] == 2 else "ok" if not u["state"] else "sharp" if u["off"] > 0 else "flat"
-            what = f"{abs(u['off']):.0f} cents {'sharp' if u['off'] > 0 else 'flat'}"
-            if u["state"] == 2:
-                what = "too unclear to call"
-            elif u["state"] and abs(u["off"]) >= meant.FAR:
-                what += ", landed between two notes"
-            tip = f"{page.at(i, u['a'])}: {note_name(u['target'], u['key'])}, {what}, {u['len']:.1f} seconds"
+            tip = f"{page.at(i, u['a'])}: {note_name(u['target'], u['key'])}, {how_far(u)}, {u['len']:.1f} seconds"
             at = f'd="M{(a + b) / 2:.1f} {y(u["off"]):.1f}h.01"'
             if kind == "open":
                 out.append(f'<path {at} class="open"/>')
@@ -564,7 +571,8 @@ through, its dot is hollow and it isn't counted.</li>
 <li>In the demo recording with planted mistakes, 27 of 28 were found, the other one was called unclear, and none of 245 good notes was marked.
 Real voices are harder, and nobody checked these notes by ear: play a note before you bring it up with anyone.</li>
 <li>Slides and expressive singing can count as off.</li>
-<li>A steady note that belongs to another chord is not counted as wrong. Only being between two keys counts.</li>
+<li>A steady note that belongs to another chord is usually not counted as wrong. But one a half step from what the others held can be marked
+when nobody else had it. If it was meant, leave it.</li>
 <li>Two singers on one microphone can't be told apart.</li>
 <li>Compare a singer with their own last recording rather than with the singer next to them: parts are not equally hard.</li>
 </ul></section>"""

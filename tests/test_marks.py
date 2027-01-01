@@ -9,7 +9,7 @@ import pytest
 import soundfile as sf
 
 from helpers import run
-from trackcheck import check, meant, pitch, second, setup_file
+from trackcheck import check, meant, pitch, report, second, setup_file
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -213,6 +213,16 @@ def test_two_voices_far_off_are_no_proof_for_each_other():
     # both a little low on F, which is in the key, while the others hold E: another part, not a miss
     assert judged([held("Anna", 0.5, 3.5, 64.72), held("Ben", 0.5, 3.5, 64.7), held("Cara", 0, 4, 64.02), held("Dan", 0, 4, 52)], *chord)[:2] == [
         (65, -28, 0), (65, -30, 0)]
+
+
+def test_a_half_step_from_the_others_is_not_called_between_two_notes(with_guitar):
+    chord = [(0, 4, m) for m in (48, 60, 64, 67)]
+    V = [held("Anna", 0.5, 2.5, 59.05), held("Cara", 0, 4, 60), held("Dan", 0, 4, 72)]  # a clean B over two who hold C
+    assert judged(V, *chord)[0] == (60, -95, 1)
+    assert report.how_far(V[0]) == "95 cents flat, a half step from what the others held"
+    assert report.how_far(dict(off=72.0, state=1)) == "72 cents sharp, landed between two notes"
+    assert report.how_far(dict(off=-50.0, state=1)) == "50 cents flat" and report.how_far(dict(off=-95.0, state=2)) == "too unclear to call"
+    assert "a half step from what the others held can be marked" in with_guitar[2] and "Only being between two keys" not in with_guitar[2]
 
 
 def test_a_note_that_only_passes_by_is_no_proof():
