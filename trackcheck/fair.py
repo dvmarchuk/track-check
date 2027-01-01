@@ -88,14 +88,16 @@ def stand_apart(notes, rounds=4000):
         P = []
         for i, w in enumerate(names):
             rest = np.concatenate([left[v] for v in names if v != w])
-            P.append((_shuffle_p(left[w], rest, rounds, 7 + i) * len(names), w, rest))
-        p, w, rest = min(P, key=lambda q: q[0])
-        if p >= 0.05:
+            P.append((_shuffle_p(left[w], rest, rounds, 7 + i) * len(names), _share_of(left[w]) - _share_of(rest), w))
+        sure = [(gap, w) for p, gap, w in P if p < SURE]
+        if not sure:
             break
-        a = left.pop(w)
-        out[w] = "more" if a[:, 1].sum() / a[:, 0].sum() > rest[:, 1].sum() / rest[:, 0].sum() else "less"
-        if len(left) < 2:
-            break
+        if len(left) > 2:  # the biggest gap, not the smallest chance: one who is off a lot makes everybody differ from the rest
+            gap, w = max(sure, key=lambda q: (round(abs(q[0]), 9), q[0]))
+        else:  # both differ by the same: the one who was off more is named, or the other one when somebody is named for that already
+            gap, w = (min if "more" in out.values() else max)((gap, w) for _, gap, w in P)
+        left.pop(w)
+        out[w] = "more" if gap > 0 else "less"
     return out
 
 

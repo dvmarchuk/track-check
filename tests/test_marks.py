@@ -1,5 +1,6 @@
 """Which notes get a mark: short made-up singing through the whole check, where every note is known."""
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -10,7 +11,8 @@ import pytest
 import soundfile as sf
 
 from helpers import run
-from trackcheck import check, meant, pitch, report, second, setup_file
+from test_more import singer
+from trackcheck import check, fair, meant, pitch, report, second, setup_file
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -304,3 +306,25 @@ def test_the_name_of_a_melody_track_says_whether_it_plays_low():
         assert kind(f"{n}.wav") == kind("channel 3", n) == "melody", n
     low, other = (check.file_id(setup_file.Track(Path(__file__), None, "melody", n, "channel 3")) for n in ("Cello", "Anna"))
     assert low != other  # what was read with the other settings isn't used again
+
+
+def test_the_one_who_was_off_most_is_named_and_the_alphabet_does_not_matter():
+    def apart(shares, seed):
+        rng = np.random.default_rng(seed)
+        return fair.stand_apart([u for w, miss in shares.items() for u in singer(w, 200, miss, rng)], 1000)
+
+    for seed in range(5):
+        for off, *good in (("Zoe", "Anna", "Ben"), ("Anna", "Ben", "Zoe"), ("Zoe", "Anna"), ("Anna", "Zoe")):
+            assert apart({off: 0.5, **dict.fromkeys(good, 0.05)}, seed) == {off: "more"}, (off, good)
+    for seed in range(10):  # a smaller difference: if anybody is named, then the one who was off
+        for off, good in (("Zoe", "Anna"), ("Anna", "Zoe")):
+            assert apart({good: 0.02, off: 0.25}, seed) in ({}, {off: "more"})
+    three = {"x": 0.02, "y": 0.06, "z": 0.3}
+    rng = np.random.default_rng(4)
+    notes = [u for w, miss in three.items() for u in singer(w, 200, miss, rng)]
+    got = []
+    for names in itertools.permutations(("Anna", "Ben", "Cara")):
+        new = dict(zip("xyz", names))
+        said = fair.stand_apart([dict(u, who=new[u["who"]]) for u in notes], 1000)
+        got.append({k: said.get(n) for k, n in new.items()})
+    assert got[0]["z"] == "more" and all(g == got[0] for g in got), got
