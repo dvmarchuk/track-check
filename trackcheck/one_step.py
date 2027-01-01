@@ -202,9 +202,11 @@ def part_songs(conf, read):
         asked += len(rests) + bool(new)
         before = next((i for i in range(len(out) - 1, -1, -1) if re.match(r"\s*[\d:.]+\s*[-–]", out[i])), None)
         if new and before is not None and not _yes(read, f"{title.strip()} at {start}. {new[0].strip()}"):
-            out[before] = re.sub(r"([-–]\s*)[\d:.]+", lambda m: m[1] + end, out[before], count=1)
-            doubt = ""
-            continue
+            # one song with the line before, and the rests inside this line are still to be asked. It isn't a short one any more
+            start, title = re.match(r"\s*([\d:.]+)\s*[-–]\s*[\d:.]+(.*)", out.pop(before)).groups()
+            if before and out[before - 1].startswith(setup_file.ASK):
+                rest = f"{out.pop(before - 1)[len(setup_file.ASK) :]} {rest}"
+            rest = re.sub(r"Only \d+ seconds long\. Is it a song\?\s*", "", rest).strip()
         out += [setup_file.ASK + rest] if rest else []
         for stop, go in rests:
             when = f"from {stop} to {go}" if stop else f"at {go}"

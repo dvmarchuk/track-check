@@ -73,3 +73,23 @@ def test_a_long_rest_without_bass_and_drums(tmp_path, rest):
     got = find(tmp_path, 160 + rest, (0, 80, 0, who), (80, 80 + rest, 0, ["Piano"]), (80 + rest, 160 + rest, 0, who), who=who)
     assert len(got) == 1 and near(asked(got[0]), [(80, 110)] if rest == 30 else [], 4), got
     assert ("The singing stops from" in got[0].ask) == (rest == 30)
+
+
+@pytest.mark.parametrize("second", ["y", "n"])
+def test_no_new_song_and_the_next_question(tmp_path, second):
+    """a line can carry two questions. After a no to the first one the second is still asked"""
+    conf, stop = tmp_path / "setup.txt", "Bass, drums and singing stop from"
+    short = lambda s: f"{setup_file.ASK}Only {s} seconds long. Is it a song?"
+    conf.write_text(
+        f"[songs]\n{short(40)}\n2:20-3:00 First {{3}}\n{setup_file.ASK}{stop} 3:00 to 3:10 and the key changes. Is this a new song? "
+        f"{stop} 7:00 to 7:12. Are these two songs? 12:00 long. Are these two songs?\n3:10-15:10 Song 2\n"
+        f"{setup_file.ASK}{stop} 15:10 to 15:20 and the key changes. Is this a new song? Only 18 seconds long. Is it a song?\n15:20-15:38 Song 3\n",
+        encoding="utf-8",
+    )
+    said, answers = [], iter(["n", second, "n"])
+    assert one_step.part_songs(conf, lambda q: said.append(q) or next(answers)) == 3
+    text = conf.read_text(encoding="utf-8")
+    want = ["2:20-7:00 First {3}", "7:12-15:38 First {3}"] if second == "y" else ["2:20-15:38 First {3}"]
+    assert [line for line in text.splitlines() if re.match(r"\d", line)] == want, text
+    assert "3:00 to 3:10" in said[0] and "7:00 to 7:12" in said[1] and "15:10 to 15:20" in said[2]
+    assert "Only" not in text and text.count("12:00 long") == 1, text
