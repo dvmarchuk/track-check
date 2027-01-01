@@ -39,7 +39,7 @@ for the whole team"). Ask who leads, and check the names first: each name is one
 in every service. Show them `Open on this computer.html` before anything goes online. Put it online only when they say so, only the `upload`
 folder, and on their own account. Vercel Drop needs no tools; with the Vercel CLI, run `vercel deploy --prod` inside `upload`, in the same
 project every time. Notes to people: `make_site.py --site "SITE FOLDER" --notes` opens the site on their computer with a button to write them, or add lines to `notes.txt`. Write only
-what the leader says, in their words. Practice pages: `make_practice.py "REPORT FOLDER"`, then `make_site.py` again. Add `--words` only with lyrics they give you, and `--with` only
+what the leader says, in their words. Russian pages: `languages = English, Russian` in `site.txt`. Practice pages: `make_practice.py "REPORT FOLDER"`, then `make_site.py` again. Add `--words` only with lyrics they give you, and `--with` only
 when the leader asks for it: it puts other people's voices on a singer's page. Never show or send the password or a personal link to anyone but the person you work for.
 
 ## Rules
@@ -57,5 +57,5 @@ early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.
 `meant.py` whether a far note was another note that was meant. `second.py` the second look at every note
 that seems off. `fair.py` what the numbers may say: who stands apart, the range of a percentage, what misses have in common, when it isn't luck. `spots.py`
 the same spot off every time a part comes back. `together.py` starts and ends that singers share. `report.py` the pages. `make_site.py` and
-`website.py` the private site, `website_page.py`, `site.css` and `site.js` what it looks like. `leader_notes.py` notes pinned to a moment. `intune.py` an off note again in tune. `practice_page.py`, `practice.py` and `words.py` the practice page, its mixes and the words on the notes (`make_practice.py`). `recording.py` the one minute check (`check_recording.py`). `demo.py` the made-up recording. Times inside are seconds in the
+`website.py` the private site, `website_page.py`, `site.css` and `site.js` what it looks like. `russian.js` puts the pages into Russian with the sentences of `russian.txt`: after changing a text on a page, add its line there. `leader_notes.py` notes pinned to a moment. `intune.py` an off note again in tune. `practice_page.py`, `practice.py` and `words.py` the practice page, its mixes and the words on the notes (`make_practice.py`). `recording.py` the one minute check (`check_recording.py`). `demo.py` the made-up recording. Times inside are seconds in the
 recording; pages show stream time when there is one.

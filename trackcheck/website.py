@@ -35,6 +35,7 @@ HEAD = """\
 # Change what you like here, then run make_site.py again.
 #
 # [site]      title, and the leader's password (12 characters or more: anyone who finds the address can try passwords on it)
+#             languages = English, Russian   lets everyone read the pages in either one
 # [services]  what the service is called on the site = its report folder. The first one is shown first. Delete a line to take it off.
 # [links]     a person = a number. Raise the number to make that person's old link stop working.
 """
@@ -47,7 +48,7 @@ class Site:
     def __init__(self, folder):
         self.folder, self.up = Path(folder), Path(folder) / "upload"
         self.title, self.password = "Our recordings", "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(3))
-        self.services, self.links = [], {}
+        self.services, self.links, self.languages = [], {}, "English"
         self.conf = self.folder / "site.txt"
         if self.conf.exists():
             self.load()
@@ -70,7 +71,7 @@ class Site:
             left, eq, right = (q.strip() for q in (line.rpartition(" = ") if part != "site" else line.partition("=")))
             if not eq or not left or not right:
                 raise SystemExit(f"site.txt line {n}: write it as: something = something")
-            if part == "site" and left in ("title", "password"):
+            if part == "site" and left in ("title", "password", "languages"):
                 setattr(self, left, right)
             elif part == "services":
                 self.services.append((left, Path(right).expanduser()))
@@ -80,15 +81,21 @@ class Site:
                 raise SystemExit(f"site.txt line {n}: this line doesn't belong here: {line}")
         if len(self.password) < 12:
             raise SystemExit("site.txt: the password needs 12 characters or more. Anyone who finds the address can try passwords on it.")
+        if self.languages not in ("English", "English, Russian"):
+            raise SystemExit("site.txt: languages is either English or English, Russian")
         labels = [a for a, _ in self.services]
         if len(set(labels)) < len(labels):
             raise SystemExit("site.txt: two services have the same name. Give each its own.")
 
     def save(self):
-        rows = [HEAD, "[site]", f"title = {self.title}", f"password = {self.password}", "", "[services]"]
+        rows = [HEAD, "[site]", f"title = {self.title}", f"password = {self.password}", f"languages = {self.languages}", "", "[services]"]
         rows += [f"{a} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{a} = {b}" for a, b in self.links.items()]
         self.conf.write_text("\n".join(rows) + "\n", encoding="utf-8")
         os.chmod(self.conf, 0o600)
+
+    @property
+    def more(self):
+        return website_page.russian() if "Russian" in self.languages else ""
 
     def key(self, *what):
         h = hmac.new(self.secret, json.dumps(what, ensure_ascii=False).encode(), hashlib.sha256).digest()
@@ -346,11 +353,11 @@ def write(site, say=print):
             p.unlink()
         for t in (t for s in data for g in s["songs"] for t in g["tracks"] if t["who"] == ids[name] and "practice" in t):
             made, t["practice"] = t["practice"]
-            page = Path(made).read_text(encoding="utf-8").replace("<head>", "<head>" + website_page.PRIVATE, 1)
+            page = Path(made).read_text(encoding="utf-8").replace("<head>", "<head>" + website_page.PRIVATE, 1).replace("</head>", site.more + "</head>", 1)
             page = page.replace("<!--BACK-->", '<a class="back" href="index.html">\u2039 My recordings</a>', 1)
             (home / t["practice"]).write_text(page, encoding="utf-8")
         d = dict(lead=False, title=site.title, me=ids[name], names={ids[name]: name}, base="../../", data=only(data, ids[name]))
-        (site.up / f).write_text(website_page.open_page(d), encoding="utf-8")
+        (site.up / f).write_text(website_page.open_page(d, site.more), encoding="utf-8")
     keep = {t["file"] for s in data for g in s["songs"] for t in g["tracks"]}
     clips = {f for s in data for g in s["songs"] for t in g["tracks"] for q in t.get("tune", {}).values() for f in q}
     for t in (t for s in data for g in s["songs"] for t in g["tracks"]):  # these two are only for the person who sang
@@ -359,9 +366,9 @@ def write(site, say=print):
     shown = sorted(people, key=str.casefold)
     lead = dict(lead=True, title=site.title, names={ids[n]: n for n in shown}, pages={ids[n]: pages[n] for n in shown}, data=data, base="")
     lead["low"] = low["times"][0] if low and low["real"] else None
-    (site.up / "index.html").write_text(website_page.locked(site.title, lock(site, json.dumps(lead, ensure_ascii=False))), encoding="utf-8")
+    (site.up / "index.html").write_text(website_page.locked(site.title, lock(site, json.dumps(lead, ensure_ascii=False)), site.more), encoding="utf-8")
     here = site.folder / "Open on this computer.html"
-    here.write_text(website_page.open_page(dict(lead, base="upload/", here=True)), encoding="utf-8")
+    here.write_text(website_page.open_page(dict(lead, base="upload/", here=True), site.more), encoding="utf-8")
     (site.up / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="ascii")
     # nothing stays online that no page points to any more: old links, songs that were taken off
     for p in [*(site.up / "a").iterdir(), *(site.up / "c").iterdir()]:

@@ -1,6 +1,7 @@
 """The smaller checks on made-up notes, voices and words. Takes about half a minute."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import soxr
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from trackcheck import fair, intune, meant, practice, practice_page, recording, second, setup_file, spots, together, words  # noqa: E402
+from trackcheck import fair, intune, meant, practice, practice_page, recording, second, setup_file, spots, together, website_page, words  # noqa: E402
 from trackcheck.demo import RATE, VOWELS, sing  # noqa: E402
 from trackcheck.pitch import nsdf  # noqa: E402
 
@@ -334,6 +335,20 @@ def test_the_page_hears_like_track_check(tmp_path):
     for k in ("same", "late"):
         assert all(abs(a - b) < 15 for a, b in zip(got[k]["off"], (0, 45, -60, 10)))
     assert got["low"].get("wrongKey") == -2 and got["silence"]["heard"] is False
+
+
+def test_russian():
+    here = Path(practice_page.__file__).parent
+    seen = set()
+    for line in (here / "russian.txt").read_text(encoding="utf-8").strip().split("\n"):
+        english, _, russian = line.partition(" = ")
+        assert english not in seen and re.search("[А-Яа-я$]", russian), line
+        seen.add(english)
+        places = len(re.findall(r"#|\*|@[tcdwn]", english))
+        assert all(0 < int(k) <= places for k in re.findall(r"\$(\d)", russian)), line
+        assert sorted(re.findall(r"\{\d\}", english)) == sorted(re.findall(r"\{\d\}", russian)), line
+    script = website_page.russian()
+    assert script.count("</script>") == 1 and "LIST" not in script
 
 
 def test_one_minute_before_the_service(tmp_path):

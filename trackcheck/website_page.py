@@ -27,6 +27,13 @@ $('form').onsubmit=async e=>{e.preventDefault();const b=$('form button');b.disab
  b.disabled=false;b.textContent='Open'}}
 """
 
+def russian():
+    """the script for the head of a page that lets people read it in Russian"""
+    here = Path(__file__).parent
+    js = (here / "russian.js").read_text(encoding="utf-8")
+    return "<script>" + js.replace("LIST.trim()", json.dumps((here / "russian.txt").read_text(encoding="utf-8").strip(), ensure_ascii=False).replace("<", "\\u003c"), 1) + "</script>"
+
+
 SHOW = "show(JSON.parse($('#d').textContent));"
 
 
@@ -34,10 +41,10 @@ def _json(d):
     return json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
 
 
-def _page(title, body, data, run):
+def _page(title, body, data, run, more):
     return (
         f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{PRIVATE}<title>{escape(title)}</title>'
-        f'<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>{CSS}</style></head>{body}'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>{CSS}</style>{more}</head>{body}'
         f"{data}<script>{JS}{run}</script></body></html>"
     )
 
@@ -50,10 +57,10 @@ def _inside(title, lead):
     )
 
 
-def open_page(d):
-    """one person's page, or the leader's page on their own computer"""
+def open_page(d, more=""):
+    """one person's page, or the leader's page on their own computer. more: what else goes into the head, such as russian()"""
     data = f'<script type="application/json" id="d">{_json(d)}</script>'
-    return _page(d["title"], f'<body class="{"lead" if d["lead"] else ""}">{_inside(d["title"], d["lead"])}', data, SHOW)
+    return _page(d["title"], f'<body class="{"lead" if d["lead"] else ""}">{_inside(d["title"], d["lead"])}', data, SHOW, more)
 
 
 def _wave():
@@ -62,9 +69,9 @@ def _wave():
     return f'<svg viewBox="0 0 460 90" preserveAspectRatio="none" aria-hidden="true"><path d="{bars}"/></svg>'
 
 
-def locked(title, box):
+def locked(title, box, more=""):
     body = f"""<body class="lead"><main class="gate" id="door">{_wave()}<h1>{escape(title)}</h1><form><label for="pw">Leader's password</label>
 <input id="pw" type="password" autocomplete="current-password" required><p class="err" id="err" role="alert"></p><button>Open</button></form>
 <p class="soft">Singing or playing? Open the link you were sent. It shows your own recordings.</p></main>
 <div id="in" hidden>{_inside(title, True)}</div>"""
-    return _page(title, body, f'<script type="application/json" id="l">{_json(box)}</script>', UNLOCK)
+    return _page(title, body, f'<script type="application/json" id="l">{_json(box)}</script>', UNLOCK, more)

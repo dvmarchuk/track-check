@@ -357,3 +357,17 @@ def test_a_short_password_is_refused(tmp_path):
     s.save()
     with pytest.raises(SystemExit, match="12 characters"):
         website.Site(tmp_path)
+
+
+def test_russian_pages_are_a_choice(tmp_path):
+    from trackcheck import website
+
+    s = website.Site(tmp_path)
+    assert s.more == ""
+    s.languages = "English, Russian"
+    s.save()
+    assert "Служения" in website.Site(tmp_path).more
+    s.languages = "Klingon"
+    s.save()
+    with pytest.raises(SystemExit, match="languages"):
+        website.Site(tmp_path)

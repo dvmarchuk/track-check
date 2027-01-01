@@ -145,6 +145,9 @@ This opens the site on your own computer. Tap a dot, or open one person's song a
 site online again afterwards. The person sees it on their own page and can play that moment. Nobody else sees it but the leader. The notes are
 plain lines in `notes.txt`, so you can also write them there.
 
+**In Russian too.** Write `languages = English, Russian` into `site.txt` and run `make_site.py --site "recordings site"`. Every page then follows the
+language of the phone and has a button to switch. The reports of the leader stay in English.
+
 **Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):
 
 1. Sign in or make a free account at [vercel.com](https://vercel.com), then go to [vercel.com/drop](https://vercel.com/drop).

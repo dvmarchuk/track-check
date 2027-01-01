@@ -143,7 +143,7 @@ def server(site, write, port=0):
             if path == "/":
                 with lock:
                     d = write(site, quiet)
-                return self.send(200, website_page.open_page(dict(d, base="upload/", here=True, write=key)).encode(), "text/html; charset=utf-8")
+                return self.send(200, website_page.open_page(dict(d, base="upload/", here=True, write=key), site.more).encode(), "text/html; charset=utf-8")
             file = Path(self.translate_path(path)).resolve()
             if not file.is_file() or folder / "upload" not in file.parents:  # never site.txt or secret.txt
                 return self.send_error(404)

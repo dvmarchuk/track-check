@@ -202,7 +202,7 @@ function say(line,r){
   if(r.lost)return'I could not follow that one. Listen once more, then sing it at the same speed.';
   const got=r.off.map((c,i)=>[c,i]).filter(q=>q[0]!=null),good=got.filter(q=>Math.abs(q[0])<OK).length,bad=got.filter(q=>Math.abs(q[0])>=OK).sort((a,b)=>Math.abs(b[0])-Math.abs(a[0]));
   const miss=r.off.length-got.length,mid=median(got.map(q=>q[0]));
-  if(got.length>2&&Math.abs(mid)>=OK&&got.every(q=>q[0]*mid>0))return'The tune was right, but all of it sat '+far(mid)+(mid>0?' high.':' low.')+' Listen to the first note again and start there.';
+  if(got.length>2&&Math.abs(mid)>=OK&&got.every(q=>q[0]*mid>0))return'The tune was right, but all of it was '+far(mid)+(mid>0?' high.':' low.')+' Listen to the first note again and start there.';
   let t=good+' of '+got.length+' notes landed.';
   if(!bad.length)t+=' Right on.';else{const[c,i]=bad[0],w=line.notes[i][5];t+=(w?' On “'+w+'”':' On the '+nth(i)+' note')+' you were '+far(c)+(c>0?' high.':' low.')}
   if(miss)t+=' '+(miss===1?'One note':miss+' notes')+' I could not hear well enough.';return t}
