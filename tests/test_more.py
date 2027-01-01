@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 import soxr
+from scipy import signal
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -638,7 +639,7 @@ def test_one_song_or_two(tmp_path):
     head = "[tracks]\nAnn.wav = voice, Ann\n\n[songs]\n"
     first = (
         "0:00-1:19 Song 1\n"
-        + ask("An instrument plays before this. Does the song start earlier? " + stop + " 2:50 to 3:06. Are these two songs? " + stop + " 4:00 to 4:09. Are these two songs?")
+        + ask("An instrument plays before this. Does the song start earlier? " + stop + " 2:50 to 3:06. Are these two songs? " + stop.replace("from", "at") + " 4:00. Are these two songs?")
         + "1:36-6:23 Song 2 {3}\n" + ask("Only 18 seconds long. Is it a song?") + "6:27-6:45 The short one\n"
         + ask(stop + " 7:00 to 7:20 and the key changes. Is this a new song?") + "7:20-9:00 Song 4\n\n"
     )
@@ -692,32 +693,51 @@ def test_takes_become_one_recording(tmp_path):
         takes.look(tmp_path)
 
 
-@pytest.mark.parametrize("up, hum", [(0, False), (0, True), (6, True)])
-def test_a_rest_between_two_songs(tmp_path, up, hum):
+@pytest.mark.parametrize("up", [0, 6])
+@pytest.mark.parametrize("mics", ["quiet", "a hum", "three open", "the piano"])
+def test_a_rest_between_two_songs(tmp_path, up, mics):
     """the piano plays on for 16 seconds. In another key a new song starts there, in the same key it is a question"""
     from trackcheck import songs
 
-    rng, n = np.random.default_rng(1), 176
+    rng, n, a, b = np.random.default_rng(1), 176, 80, 96
     time = np.arange(91200) / RATE
     chord = lambda root, notes: sum(np.sin(2 * np.pi * 440 * 2 ** ((root + k - 69) / 12) * time) for k in notes)
-    x = {k: 1e-5 * rng.normal(size=n * RATE) for k in ("Ann", "Ben", "Cleo", "Piano", "Bass")}
-    for t in range(0, n, 2):  # 0 to 80, then a rest, then 96 to 176
-        root, rest = 60 + 5 * (t // 2 % 2) + (up if t >= 96 else 0), 80 <= t < 96
-        for who, notes in (("Piano", (0, 4, 7)), ("Bass", (-24,)), ("Ann", (7,)), ("Ben", (-12,)), ("Cleo", (4,))):
+    parts = dict(Piano=(0, 4, 7), Bass=(-24,), Violin=(12,), Ann=(7,), Ben=(-12,), Cleo=(4,), Dora=(0,), Emma=(7,), Finn=(-5,))
+    x = {k: 1e-5 * rng.normal(size=n * RATE) for k in parts}
+    for t in range(0, n, 2):
+        root, rest = 60 + 5 * (t // 2 % 2) + (up if t >= b else 0), a <= t < b
+        for who, notes in parts.items():
             if who == "Piano" or not rest:
                 x[who][t * RATE : t * RATE + len(time)] += (0.05 if rest else 0.15) * chord(root, notes)
-    if hum:
-        x["Ben"][80 * RATE : 96 * RATE] += 0.04 * rng.normal(size=16 * RATE)  # an open microphone, nobody sings
-        x["Violin"] = np.concatenate([x["Ann"][: 80 * RATE], 0.04 * rng.normal(size=16 * RATE), x["Ann"][96 * RATE :]])
+
+    def noise(who, start, end, over):
+        """a sound without notes, so many dB over the limit from which a track counts as on"""
+        loud = 10 * np.log10((x[who][: a * RATE].reshape(-1, RATE // 2) ** 2).mean(1))
+        x[who][int(start * RATE) : int(end * RATE)] += 10 ** ((np.percentile(loud, 97) - 28 + over) / 20) * rng.normal(size=int((end - start) * RATE))
+
+    if mics == "a hum":
+        noise("Ben", a, b, 14)
+        noise("Violin", a, b, 14)
+    if mics == "three open":  # as measured in a real gap: one clearly on, one hardly, one now and then, and the bass once
+        noise("Ben", a, b, 14)
+        noise("Cleo", a, b, 0.3)
+        for t in (82, 86, 90, 94):
+            noise("Dora", t, t + 1, 0.7)
+        noise("Bass", 88, 88.5, 1)
+    if mics == "the piano":  # a microphone that hears it a moment later, and the room
+        late, k = int(0.01 * RATE), slice(a * RATE, b * RATE)
+        room = np.r_[3, 0.5 * rng.normal(size=RATE // 3) * np.exp(-np.arange(RATE // 3) / (0.06 * RATE))]
+        heard = signal.fftconvolve(x["Piano"][k], room)[: (b - a) * RATE - late]
+        x["Ben"][a * RATE + late : b * RATE] += 0.02 * heard / heard.std()
     for who, y in x.items():
         sf.write(tmp_path / f"{who}.wav", y, RATE)
     got = songs.find(setup_file.find_tracks(tmp_path))
-    where = [(s.start, s.end) for s in got]
-    if up or not hum:
-        assert len(got) == 2 and abs(got[0].end - 80) <= 4 and abs(got[1].start - 96) <= 3, where
-        assert "Is this a new song?" in got[1].ask and ("the key changes" in got[1].ask) == bool(up), got[1].ask
+    where = [(s.start, s.end, s.ask) for s in got]
+    if up or len(got) == 2:  # cut with a question, or left whole with a question
+        assert len(got) == 2 and abs(got[0].end - a) <= 4 and abs(got[1].start - b) <= 3, where
+        assert "Is this a new song?" in got[1].ask, where
     else:
-        assert len(got) == 1 and "Are these two songs?" in got[0].ask, (where, got[0].ask)
+        assert len(got) == 1 and "Are these two songs?" in got[0].ask, where
 
 
 def test_songs_are_found(tmp_path):

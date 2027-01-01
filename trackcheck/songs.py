@@ -10,6 +10,7 @@ SILENT = -65  # dB, the loudest half second
 DEAD = -110  # dB in every track at once: nobody was recording, so no song goes on here
 SHORT, LEAST, LONG = 60, 12, 480  # seconds
 REST = 6  # bass, drums and singers are all quiet for this long, and 2 seconds more on both sides
+HUM = 15  # nobody holds a note this long: that is a cable
 BREATH = 12  # a singer may pause this long inside a song
 SUNG = 0.2  # held notes are at least this share of the time a voice is on: singing has a third and more, talking has next to none
 
@@ -38,8 +39,30 @@ def _held(track, L, on, a, b):
             k = np.minimum((np.arange(len(r["e"])) * pitch.KINDS["voice"]["hop"] / STEP).astype(int) + s, e - 1)
             if len(k):
                 ref = np.percentile(L, 90) + np.median(r["e"] - L[k])
-                notes += [(s * STEP + n["a"], s * STEP + n["b"]) for n in pitch.held_notes(r, ref)]
+                notes += [(s * STEP + n["a"], s * STEP + n["b"]) for n in pitch.held_notes(r, ref) if n["b"] - n["a"] < HUM]
     return notes
+
+
+def _only_hears(track, others, a, b):
+    """
+    does this microphone only pick up an instrument from a to b (seconds)? Then the two move together in every frequency. Measured on a real
+    recording: an instrument heard through a room shares 0.55 to 0.95 with its own track, a singer 0.1 and hardly ever more than 0.3
+    """
+    from scipy.signal import stft
+
+    def heard(t):
+        x = audio.read(t.path, max(0, a - 2), b + 2, 8000, t.channel)
+        return stft(x, 8000, nperseg=2048, noverlap=1536)[2][20:640] if len(x) >= 2048 else None  # 80 to 2500 Hz
+
+    X = heard(track)
+    for t in others if X is not None else ():
+        Y = heard(t)
+        if Y is not None:
+            k, power = min(X.shape[1], Y.shape[1]), (abs(X) ** 2).sum(1)
+            both = abs((X[:, :k] * Y[:, :k].conj()).sum(1)) ** 2 / (power * (abs(Y) ** 2).sum(1) + 1e-20)
+            if (both * power).sum() > 0.5 * power.sum():
+                return True
+    return False
 
 
 def _sung(track, L, on, a, b):
@@ -83,8 +106,8 @@ def _new_key(chroma, a, b, i):
 def _around(level, p, q):
     """the steps where the song before a rest ends and the next one starts: the middle of the way down and up again"""
     low = p + int(np.argmin(level[p:q]))
-    half = lambda x: (level[low] + np.median(x)) / 2 if len(x) and np.median(x) - level[low] > 6 else None
-    down, up = half(level[max(0, p - 30) : p]), half(level[q : q + 30])
+    half = lambda x, part: (level[low] + np.percentile(x, part)) / 2 if len(x) and np.percentile(x, part) - level[low] > 6 else None
+    down, up = half(level[max(0, p - 30) : p], 50), half(level[low : q + 30], 80)  # the next one may start with the piano, inside the rest
     end = next((k for k in range(p, low) if level[k] < down), low) if down is not None else low
     start = next((k for k in range(low, q) if level[k : k + 4].min() > up), q) if up is not None else low
     return end, start
@@ -137,14 +160,17 @@ def find(tracks):
 
     # where bass, drums and singing all stop, a new song may start. Another key afterwards makes it sure, otherwise it is a question
     rhythm, chords = np.array([t.role in ("bass", "drums") for t in use]), [t for t in use if t.role in ("keys", "guitar", "bass")]
+    played_along = [t for t in use if t.role in ("keys", "guitar", "melody")]
     runs, maybe, apart, chroma = [], [], {}, None
+    played = np.array([np.convolve(r, np.ones(int(4 / STEP)), "same") >= 2 for r in raw[rhythm]]).any(0) if rhythm.any() else np.zeros(n, bool)
     level = 10 * np.log10(np.convolve((10 ** (L[tuned] / 10)).sum(0), np.ones(4) / 4, "same") + 1e-12)
     for a, b in joined(music):
-        busy = on[rhythm].any(0) | (on[voice].sum(0) > 1)
-        for i in np.flatnonzero(voice):  # one microphone that is on: is somebody singing?
+        busy = played.copy()
+        for i in sorted(np.flatnonzero(voice), key=lambda i: -on[i, a:b].sum()):  # a microphone that is on: is somebody singing?
             for p, q in _runs(on[i, a:b] & ~busy[a:b]):
                 for s, e in _held(use[i], L[i], on[i], a + p, a + q):
-                    busy[max(a + p, int(s / STEP) - 4) : int(e / STEP) + 5] = True
+                    if not busy[int(s / STEP) : int(e / STEP) + 1].all() and not _only_hears(use[i], played_along, s, e):
+                        busy[max(a + p, int(s / STEP) - 4) : int(e / STEP) + 5] = True
         for p, q in _runs(~busy[a:b]):
             p, q = a + p, a + q
             if (q - p) * STEP < 3 or (p - a) * STEP < 45 or (b - q) * STEP < 45 or not chords:
@@ -165,7 +191,8 @@ def find(tracks):
         first, last = good[k - 1][1] if k else 0, good[k + 1][0] if k + 1 < len(good) else n
         alone = [r for r in _runs(plays[first:last], 3) if r[0] + first < a < r[1] + first + 6]
         ask, what = [], "Bass, drums and singing stop" if rhythm.any() else "The singing stops"
-        stop = lambda p, q: f"{what} from {clock(p * STEP)} to {clock(q * STEP)}"
+        times = lambda p, q: (clock(p * STEP), clock(q * STEP))
+        stop = lambda p, q: f"{what} at {times(p, q)[0]}" if len(set(times(p, q))) == 1 else "{} from {} to {}".format(what, *times(p, q))
         if a in apart:
             ask.append(f"{stop(apart[a], a)} and the key changes. Is this a new song?")
         elif k and alone and alone[0][0] < 4 and (a - first) * STEP < 30:  # an instrument carried on all the time

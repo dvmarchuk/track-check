@@ -196,9 +196,9 @@ def part_songs(conf, read):
             out.append(line)
             continue
         start, end, title = song.groups()
-        rests = re.findall(r"stops? from ([\d:]+) to ([\d:]+)\. Are these two songs\?", doubt)
-        new = re.search(r"[^.?]* stops? from [^.]*\. Is this a new song\?", doubt)
-        rest = re.sub(r"\s*[^.?]* stops? from [^.]*\. (Are these two songs|Is this a new song)\?", "", doubt).strip()
+        rests = re.findall(r"stops? (?:from ([\d:]+) to|at) ([\d:]+)\. Are these two songs\?", doubt)
+        new = re.search(r"[^.?]* stops? (?:from|at) [^.]*\. Is this a new song\?", doubt)
+        rest = re.sub(r"\s*[^.?]* stops? (?:from|at) [^.]*\. (Are these two songs|Is this a new song)\?", "", doubt).strip()
         asked += len(rests) + bool(new)
         before = next((i for i in range(len(out) - 1, -1, -1) if re.match(r"\s*[\d:.]+\s*[-–]", out[i])), None)
         if new and before is not None and not _yes(read, f"{title.strip()} at {start}. {new[0].strip()}"):
@@ -207,8 +207,9 @@ def part_songs(conf, read):
             continue
         out += [setup_file.ASK + rest] if rest else []
         for stop, go in rests:
-            if _yes(read, f"{title.strip()}: nobody sings, no bass and no drums from {stop} to {go}. Does a new song start at {go}?"):
-                out.append(f"{start}-{stop}{title}")
+            when = f"from {stop} to {go}" if stop else f"at {go}"
+            if _yes(read, f"{title.strip()}: nobody sings, no bass and no drums {when}. Does a new song start at {go}?"):
+                out.append(f"{start}-{stop or go}{title}")
                 start = go
         out.append(f"{start}-{end}{title}")
         doubt = ""
