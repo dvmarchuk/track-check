@@ -9,6 +9,7 @@ STEP = 0.5
 SILENT = -65  # dB, the loudest half second
 DEAD = -110  # dB in every track at once: nobody was recording, so no song goes on here
 SHORT, LEAST, LONG = 60, 12, 480  # seconds
+STOP = 3  # every track is silent at once for this long. Singers alone do that between two lines
 REST = 6  # bass, drums and singers are all quiet for this long, and 2 seconds more on both sides
 HUM = 15  # nobody holds a note this long: that is a cable
 BREATH = 12  # a singer may pause this long inside a song
@@ -161,7 +162,7 @@ def find(tracks):
     # where bass, drums and singing all stop, a new song may start. Another key afterwards makes it sure, otherwise it is a question
     rhythm, chords = np.array([t.role in ("bass", "drums") for t in use]), [t for t in use if t.role in ("keys", "guitar", "bass")]
     played_along = [t for t in use if t.role in ("keys", "guitar", "melody")]
-    runs, maybe, apart, chroma = [], [], {}, None
+    runs, maybe, apart, chroma, known = [], [], {}, None, np.zeros(n, bool)
     played = np.array([np.convolve(r, np.ones(int(4 / STEP)), "same") >= 2 for r in raw[rhythm]]).any(0) if rhythm.any() else np.zeros(n, bool)
     level = 10 * np.log10(np.convolve((10 ** (L[tuned] / 10)).sum(0), np.ones(4) / 4, "same") + 1e-12)
     for a, b in joined(music):
@@ -178,10 +179,17 @@ def find(tracks):
             end, start = _around(level, p, q)
             if max(_new_key(chroma, int(a * STEP), int(b * STEP), int(i * STEP)) for i in (end, start)) > 0.6:
                 runs.append([a, end])
-                a, apart[start] = start, end
+                a, apart[start], known[p:q] = start, end, True
             elif (q - p) * STEP >= REST and rhythm.any():
                 maybe.append((end, start))
+                known[p:q] = True
         runs.append([a, b])
+    # a stop of everything inside a song is often the end of one, but a song can have a full stop too: only ask
+    for a, b in runs if not voice.all() else ():
+        for p, q in [(a + p, a + q) for p, q in _runs(~raw[:, a:b].any(0))]:
+            if (q - p) * STEP >= STOP and min(p - a, b - q) * STEP >= LEAST and not known[p:q].any():
+                maybe.append((p, q))
+    maybe.sort()
     long = lambda r: (r[1] - r[0]) * STEP
     good = [r for r in runs if long(r) >= SHORT or long(r) >= LEAST and singing(*r)] or [r for r in runs if long(r) >= LEAST]
 

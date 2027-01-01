@@ -51,3 +51,16 @@ def test_three_songs_while_the_piano_plays_on(tmp_path, last):
         assert near(where, [(0, 80), (96, 216), (232, 352)], 4), where
     else:
         assert near(where, [(0, 80), (96, 352)], 4) and near(asked(got[1]), [(216, 232)], 4), (where, got[1].ask)
+
+
+def test_a_short_silence_between_two_songs(tmp_path):
+    """when every track is silent for some seconds it may be the next song, also a short one. It is asked, never cut"""
+    got = find(tmp_path, 252, (0, 120, 0, ALL), (126, 226, 0, ALL), (232, 252, 6, ALL))
+    assert len(got) == 1 and near(asked(got[0]), [(120, 126), (226, 232)], 2), got
+    got = find(tmp_path, 124, (0, 90, 0, ALL), (94, 124, 0, BETWEEN))  # a full stop, and the instruments end the song
+    assert near([(s.start, s.end) for s in got], [(0, 124)], 2) and near(asked(got[0]), [(90, 94)], 2), got
+
+
+def test_singers_alone_breathe_between_lines(tmp_path):
+    got = find(tmp_path, 120, *((t, t + 16, 0, ["Ann", "Ben"]) for t in range(0, 120, 20)), who=["Ann", "Ben"])
+    assert near([(s.start, s.end) for s in got], [(0, 120)], 5) and not got[0].ask, got
