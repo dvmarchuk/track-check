@@ -20,8 +20,10 @@ import re
 import secrets
 import shutil
 import subprocess
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -471,7 +473,9 @@ def build(site, say=print):
     for s in (s for songs in sung for s in songs):
         s["ids"] = ids
     then(data, sung, site.folder / "cache")
-    state = dict(people=people, ids=ids, low=low, data=data, at={n: site.person(n) for n in people})
+    row = lambda u: [u["who"], u["song"], u["a"], u["b"], u["state"], u["part"] == "voices"]
+    held = {s["id"]: [row(u) for u in q] for s, q in zip(data, notes)}  # for recount(). Never a part of data, because that goes into the pages
+    state = dict(people=people, ids=ids, held=held, low=low, data=data, at={n: site.person(n) for n in people})
     put_away(site)
     follow(site, state, say)
     for name, i in ids.items():
@@ -573,6 +577,8 @@ def catch_up(site):
     if len(data) < len(was):
         left = {t["who"] for t in tracks}
         ids = {n: i for n, i in leader_notes.ids_of(state).items() if i in left}
+        if "held" in state:
+            state["held"] = {s["id"]: state["held"][s["id"]] for s in data}
         state.update(data=data, low=None, people=[*ids], ids=ids)  # what was counted over all services waits for build()
         for s, before in zip(was, was[1:]):
             if before not in data:
@@ -621,12 +627,61 @@ def empty(site):
         f.unlink(missing_ok=True)
 
 
+_notes = lambda rows: [dict(zip(("who", "song", "a", "b", "state", "sings"), r)) for r in rows]
+
+
+@lru_cache(500)
+def _apart(rows):
+    return fair.stand_apart([u for u in _notes(rows) if u["sings"]])
+
+
+@lru_cache(500)
+def _changes(before, now):
+    return fair.changes(_notes(before), _notes(now))
+
+
+def recount(state, data, ids, took):
+    """What was said because of marks that the leader took away: notes that were off at both services, how far luck can move a percentage, who
+    stands apart, and the change since the service before. Only where a mark is gone. This takes seconds, and the page with the notes
+    asks at every save, so the answers are kept as long as the program runs"""
+    away = defaultdict(list)
+    for a in took:
+        away[a["track"]["id"]].append(a["dot"][0])
+    gone = lambda track, t: any(abs(t - q) < 0.06 for q in away.get(track, ()))
+    for t in (t for s in data for g in s["songs"] for t in g["tracks"]) if took else ():
+        for x in (x for x in t.get("then", []) if "again" in x):
+            x["again"] = [r for r in x["again"] if not gone(t["id"], r[0]) and not gone(x["id"], r[2])]
+    if not took or "held" not in state:  # sites from before don't have it
+        return away
+    unclear = {(a["service"]["id"], a["who"], a["song"], a["track"]["dots"].index(a["dot"])) for a in took}
+    now, who = {}, lambda n: ids.get(n, n)
+    for s in data:
+        seen, rows = Counter(), []
+        for n, song, a, b, off, sings in state["held"][s["id"]]:
+            rows.append((n, song, a, b, 2 if (s["id"], who(n), song, seen[n, song]) in unclear else off, sings))  # in the order of the dots
+            seen[n, song] += 1
+        now[s["id"]] = tuple(rows)
+    new, mine = {a["service"]["id"] for a in took}, {(a["service"]["id"], a["who"]) for a in took}
+    for s in (s for s in data if s["id"] in new):
+        for n in (n for n in ids if (s["id"], ids[n]) in mine):
+            q = fair.share([u for u in _notes(now[s["id"]]) if u["who"] == n])
+            s["fair"]["people"][ids[n]].update(lo=q["low"], hi=q["high"])
+        s["fair"]["apart"] = {who(n): way for n, way in _apart(now[s["id"]]).items()}
+    for s, before in zip(data, data[1:]):
+        if new & {s["id"], before["id"]}:
+            than = {who(n): way for n, way in _changes(now[before["id"]], now[s["id"]]).items()}
+            for i, q in s["fair"]["people"].items():
+                q.pop("than", None)
+                q.update({"than": than[i]} if i in than else {})
+    return away
+
+
 def write(site, say=print):
     """writes the pages from what build() found, with the leader's notes as they are now. Quick. Returns what the leader's page shows"""
     state = json.loads((site.folder / "cache" / "state").read_text(encoding="utf-8"))
     low, data, ids = state["low"], state["data"], leader_notes.ids_of(state)
     leader_notes.put(site.folder, data, ids, say)
-    answers.put(site.folder, data, ids, say)
+    away = recount(state, data, ids, answers.put(site.folder, data, ids, say))
     for s in data:
         day = site.until(s["label"])
         s["until"] = day.isoformat() if day else None
@@ -637,10 +692,12 @@ def write(site, say=print):
     for name, f in pages.items():
         home = (site.up / f).parent
         home.mkdir(exist_ok=True)
-        for t in (t for s in data for g in s["songs"] for t in g["tracks"] if t["who"] == ids[name] and "practice" in t):
+        for g, t in ((g, t) for s in data for g in s["songs"] for t in g["tracks"] if t["who"] == ids[name] and "practice" in t):
             _, file = t.pop("practice")
             if (home / file).is_file():  # build() puts it there
                 t["practice"] = file
+                if "wrong" in t and "span" in g:  # also when a mark was put back
+                    practice_page.take_away(home / file, [g["span"][0] + q for q in away.get(t["id"], [])])
         d = dict(lead=False, title=site.title, me=ids[name], names={ids[name]: name}, base="../../", data=only(data, ids[name]))
         (site.up / f).write_text(website_page.open_page(d, site.more), encoding="utf-8")
     for t in (t for s in data for g in s["songs"] for t in g["tracks"]):  # these two are only for the person who sang

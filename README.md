@@ -179,7 +179,9 @@ text that they send you the way they always write to you:
 - **This mark is wrong**, under a note of theirs that was marked.
 
 Copy the text, open the site with `--notes` as above, and paste it under **What people sent you**. You then see who couldn't hear themselves, and you
-decide about each mark: take it away or keep it. Put the site online again and the person sees what you decided. It is all kept in `answers.txt`.
+decide about each mark: take it away or keep it. A mark you take away is not counted any more, in the percentages, the
+comparisons and on the practice page. It stays in the reports that only you see, and on practice pages made before version 1.2 until you run
+`make_practice.py` again. Put the site online again and the person sees what you decided. It is all kept in `answers.txt`.
 
 **The same song at two services.** When a song comes back, it is found by its title or by the notes themselves, also in another key or a little slower.
 The singer can then play the same line from both days, one after the other, and sees which notes were off both times.

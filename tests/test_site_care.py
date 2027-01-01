@@ -17,7 +17,7 @@ import pytest
 import soundfile as sf
 
 from helpers import ROOT, unlock
-from trackcheck import answers, leader_notes, unchanged, website
+from trackcheck import answers, leader_notes, practice_page, unchanged, website
 
 CHANGED = "names, roles or order in setup.txt"
 
@@ -821,3 +821,106 @@ def test_lines_that_were_not_understood_are_shown(desk):
     assert by_service(home)["week"][2] == ["no"]
     js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
     assert "if(!b.left.length)return location.reload()" in js and "'Not understood: '+x[1]" in js
+
+
+start = lambda k: 100.004321 + k * 1.25 + 1.5 * (k // 4) + 30 * (k // 32)  # four notes in a breath
+
+
+def sung(bad):
+    """64 notes of each of four singers in two songs, off where bad says so: {name: numbers of notes}"""
+    return [dict(who=w, part="voices", song=k // 32, a=start(k), b=start(k) + 1, len=1.0, key=0,
+                 target=57 + 3 * i + (0, 2, 4, 5, 7, 4, 2, 9)[(k * k // 3 + 5 * k * (k // 32)) % 8], off=-60.0 if k in bad.get(w, ()) else 3.0, state=int(k in bad.get(w, ())))
+            for i, w in enumerate(("Anna", "Ben", "Cara", "Dan")) for k in range(64)]  # fmt: skip
+
+
+def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
+    """as if the note had been unclear from the start: the ranges, who stands apart, both services and the practice page"""
+    off = {k for k in range(64) if k % 4 == 1}
+    days = {"late": sung(dict(Ben=off, Anna={2, 20}, Cara={10, 60}, Dan={40})), "early": sung(dict(Ben={1, 5}, Cara={9})), "first": sung(dict(Dan={3}))}
+    songs, looks = [("One", 99, 152), ("Two", 181, 234)], []
+    s = website.Site(tmp_path / "site")
+    for day in reversed(days):
+        s.add(empty_report(tmp_path / day), day)
+    x = np.random.default_rng(1).normal(0, 0.1, 24000 * 54).astype(np.float32)
+    made = tmp_path / "made.html"
+    made.write_text(practice_page.page(practice_page.song("One", "Ben", x, 99, [u for u in days["late"] if u["song"] == 0])), encoding="utf-8")
+
+    def read(site, label, report, say):
+        N, names = days[label], ["Anna", "Ben", "Cara", "Dan"]
+        found = dict(voice_notes=N, melody_notes=[], places=[], songs=[dict(start=a) for _, a, _ in songs])
+        tracks = lambda i: [dict(who=w, file=f"a/{label}{i}{w}.m4a", wave="0", sec=53.0, **website.dots(found, w, i)) for w in names]
+        data = [dict(title=t, span=[a, b], clock="1:39", dur=53.0, tracks=tracks(i)) for i, (t, a, b) in enumerate(songs)]
+        if label == "late":
+            data[0]["tracks"][1]["practice"] = [str(made), "page.html"]
+        share = {w: website.fair.share([u for u in N if u["who"] == w]) for w in names}
+        people = {w: dict(n=q["n"], k=q["k"], lo=q["low"], hi=q["high"], sings=True) for w, q in share.items()}
+        service = dict(old=False, id=site.id(report), label=label, songs=data, reports=[], fair=dict(apart=website.fair.stand_apart(N), people=people))
+        return service, names, N, [dict(title=t, span=(a, b), notes=[u for u in N if u["song"] == i]) for i, (t, a, b) in enumerate(songs)]
+
+    monkeypatch.setattr(website, "read_service", read)
+    real = website.fair.stand_apart
+    monkeypatch.setattr(website.fair, "stand_apart", lambda *a: looks.append(1) or real(*a))
+
+    def shown():
+        """everything on the pages apart from the answers themselves"""
+        lead = json.loads(json.dumps(website.write(s)))
+        all_ = [lead, *(v for _, v in sorted(pages(s.folder).values()))]
+        assert not any("held" in d or "4321" in json.dumps(d) for v in all_ for d in (v, *v["data"]))  # what is kept to count again is only in cache/state
+        for t in (t for v in all_ for d in v["data"] for g in d["songs"] for t in g["tracks"]):
+            t.pop("wrong", None)
+            assert not t.pop("again", None)  # the places that go wrong every time: none here
+        return [v["data"] for v in all_]
+
+    def lines():
+        html = next((s.up / "p").glob("*/page.html")).read_text(encoding="utf-8")
+        return [n[4] for q in json.loads(re.search(r'id="data" type="application/json">(.*?)</script>', html, re.S)[1])["lines"] for n in q["notes"]]
+
+    website.build(s, lambda *a: None)
+    before, late = shown(), lambda v: v[0][0]
+    ben = s.short("Ben")
+    both = lambda v: [len(x["again"]) for d in v[0] for g in d["songs"] for t in g["tracks"] if t["who"] == ben for x in t["then"]]
+    assert late(before)["fair"]["apart"] == {ben: "more"} and late(before)["fair"]["people"][ben]["than"] == "more" and sum(both(before)) == 4
+    assert lines() == [int(k in off) for k in range(32)]
+
+    for gone in ({5}, off - {1, 33}):
+        row = lambda k: f"late | Ben | {k // 32 + 1} {songs[k // 32][0]} | 0:{start(k) - songs[k // 32][1]:04.1f} | this mark is wrong | taken away"
+        (s.folder / "answers.txt").write_text("\n".join(map(row, sorted(gone))) + "\n", encoding="utf-8")
+        now = shown()
+        count = len(looks)
+        assert shown() == now and len(looks) == count  # counted once, not at every save
+        assert lines() == [2 if k in gone else int(k in off) for k in range(32)]
+        q, page = late(now)["fair"]["people"][ben], made.read_text(encoding="utf-8")
+        assert (q["n"], q["k"]) == (64 - len(gone), 16 - len(gone)) and q["lo"] <= 100 * q["k"] / q["n"] <= q["hi"] and '"away"' not in page
+        assert sum(both(now)) == 2
+        if len(gone) > 1:
+            assert late(now)["fair"]["apart"] == {} and "than" not in q
+        kept, days["late"] = days["late"], [dict(u, state=2) if u["who"] == "Ben" and k - 64 in gone else u for k, u in enumerate(days["late"])]
+        (s.folder / "answers.txt").rename(s.folder / "sent")
+        website.build(s, lambda *a: None)
+        assert shown() == now
+        days["late"] = kept
+        website.build(s, lambda *a: None)
+        assert shown() == before
+
+    (s.folder / "answers.txt").write_text((s.folder / "sent").read_text(encoding="utf-8"), encoding="utf-8")
+    assert shown() == now and 2 in lines()
+    (s.folder / "answers.txt").write_text((s.folder / "sent").read_text(encoding="utf-8").replace("taken away", "kept"), encoding="utf-8")
+    assert shown() == before and lines() == [int(k in off) for k in range(32)]  # the leader put them back
+
+    old = tmp_path / "old.html"
+    old.write_text(re.sub(r'"at": [\d.]+, ', "", made.read_text(encoding="utf-8")), encoding="utf-8")
+    was = old.read_bytes()
+    practice_page.take_away(old, [100.0 + k for k in range(54)])
+    assert old.read_bytes() == was and b'"at"' not in was
+
+    # services that leave before the site is made again, also on a site from before, which has nothing to count with
+    (s.folder / "sent").rename(s.folder / "answers.txt")
+    f = s.folder / "cache" / "state"
+    for day, kept in (("first", 2), ("early", 0)):
+        state = json.loads(f.read_text(encoding="utf-8"))
+        if not kept:
+            del state["held"]
+            f.write_text(json.dumps(state), encoding="utf-8")
+        s.take_off([day])
+        assert website.catch_up(s) == [] and len(json.loads(f.read_text(encoding="utf-8")).get("held", {})) == kept
+        assert late(shown())["fair"]["people"][ben]["k"] == 2

@@ -72,12 +72,13 @@ def parse(line, data, ids):
     d = next((d for d in (t or {}).get("dots", []) if sec is not None and abs(d[0] - sec) < 0.06 and d[4] == 1), None)
     if not d:
         return f"{part[1]} has no mark there"
-    return dict(what="wrong", service=s, who=who, track=t, dot=d, state=state, id=_id(part[:5]), key=part[:5])
+    return dict(what="wrong", service=s, who=who, song=k, track=t, dot=d, state=state, id=_id(part[:5]), key=part[:5])
 
 
 def put(folder, data, ids, say=print):
-    """puts every answer where the pages read it. A mark the leader took away becomes an unclear note: shown, not counted"""
-    found = []
+    """puts every answer where the pages read it. A mark the leader took away becomes an unclear note: shown, not counted.
+    Returns the answers that took one away: website.recount() needs them"""
+    found, took = [], []
     for n, raw in enumerate(_read(folder), 1):  # all lines first, because a mark that is gone can't be found again
         a = parse(raw, data, ids)
         if isinstance(a, str):
@@ -99,6 +100,8 @@ def put(folder, data, ids, say=print):
             person = a["service"]["fair"]["people"].get(a["who"])
             if person:
                 person.update(n=person["n"] - 1, k=person["k"] - 1)
+            took.append(a)
+    return took
 
 
 def _bare(line, data):
