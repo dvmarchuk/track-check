@@ -249,6 +249,7 @@ def judge(setup, src, songs, cache=None):
                 for u in pitch.held_notes(q, ref, q["share"]):
                     if a <= u["a"] < b:
                         u.update(who=t.name, part=part, song=i, cents=u["cents"] - tune)
+                        _two_fine(u, tune)
                         V.append(u)
         KN = inside(np.concatenate([k["notes"] for k in r["keys"]])) if r["keys"] else np.zeros((0, 5))
         over = np.concatenate([k["over"] for k in r["keys"]]) if r["keys"] else np.zeros(0)
@@ -298,6 +299,13 @@ def _band_tuning(songs):
     return float(np.average([c for c, _ in T], weights=[w for _, w in T])) if T else 0.0
 
 
+def _two_fine(u, tune):
+    """fine notes on different keys, sung without a break, are read as one note between them: the longest of them stands for it"""
+    steps = [c - tune for c in u.pop("steps", [])]
+    if len({round(c / 100) for c in steps}) > 1 and all(abs(pitch.off_grid(c)) < OFF for c in steps):
+        u.update(cents=steps[0], fine=True)
+
+
 def _targets(V, KN, BN, key_at):
     """which note a singer meant: the nearest key, or the one next to it if the band and the others say so"""
     for u in V:
@@ -321,7 +329,7 @@ def _targets(V, KN, BN, key_at):
             return min(v, 1.5) + 0.8 * P[s % 12] + (0.8 if IN_KEY[key_at(u["a"])][s % 12] else 0)
 
         c = [(support(lo) - d / 50, lo, d), (support(lo + 1) - (100 - d) / 50, lo + 1, d - 100)]
-        _, s, off = max(c)
+        _, s, off = min(c, key=lambda q: abs(q[2])) if u.pop("fine", False) else max(c)
         u.update(target=int(s), off=float(off), key=key_at(u["a"]), len=u["b"] - u["a"])
 
 

@@ -547,7 +547,7 @@ def singers(page, path):
     body += """<section><h2>How far to trust this</h2><ul>
 <li>Every note that seemed off was read three more times in other ways. Where those didn't agree, or the note wasn't off all the way
 through, its dot is hollow and it isn't counted.</li>
-<li>In the demo recording with planted mistakes, 24 of 28 were found, 2 more were called unclear, and none of 245 good notes was marked.
+<li>In the demo recording with planted mistakes, 27 of 28 were found, the other one was called unclear, and none of 245 good notes was marked.
 Real voices are harder, and nobody checked these notes by ear: play a note before you bring it up with anyone.</li>
 <li>Slides and expressive singing can count as off.</li>
 <li>A steady note that belongs to another chord is not counted as wrong. Only being between two keys counts.</li>

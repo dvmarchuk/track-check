@@ -219,7 +219,7 @@ voices online, even behind a link (**Ask people first**, above).
 | Step | How |
 |---|---|
 | Neighbors out of each mic | Every mic also hears the others. How much is measured per frequency band and filtered out (after Prätzlich and others, 2015) |
-| Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off |
+| Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off. Two fine notes a half step apart, sung without a break, can count as one fine note |
 | Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it. A note 65 cents or more off is a miss only when nobody else has the note that was really sung. A violin or a horn 80 cents or more off played the next note, and is not called out of tune |
 | Second look | Every held note that seems off is read three more times: CREPE, a small neural network made for pitch, on the microphone and on the cleaned voice, and YIN on the microphone. It is marked only when they agree, every third of it was off, and it isn't right at the limit. Otherwise its dot is hollow, and it isn't counted. The small CREPE is used: on real voices moved by known amounts it was as exact as the large one, which takes 20 times as long |
 | In tune, in your own voice | The single waves of the cleaned voice are moved closer together or further apart (PSOLA), only inside the off note and by one fixed amount, so vibrato and sound stay. Each clip is read again and left out if it isn't in tune then. Notes more than about a half step off and unclear notes get none |
@@ -239,8 +239,8 @@ The limits are at the top of `trackcheck/check.py`.
 
 ## How far it is tested
 
-- **This tool, on the demo recording** (computer-made sound, 3 singers, a violin, 2 songs): 24 of 28 off notes found, 2 more shown as too
-  unclear, and none of 245 good notes marked. All 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass
+- **This tool, on the demo recording** (computer-made sound, 3 singers, a violin, 2 songs): 27 of 28 off notes found, the other one shown as
+  too unclear, and none of 245 good notes marked. All 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass
   player who was 30 ms late (read as 28).
 - **Nobody has checked its marks on a real recording by ear.** Made-up mistakes are cleaner than real ones. A computer picked the notes:
   play one before you believe it.
