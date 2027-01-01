@@ -66,6 +66,11 @@ def test_off_notes(demo, who):
     assert false <= 0.03 * clean
 
 
+def test_the_page_says_that_short_notes_were_not_checked(demo):
+    page = (demo[0] / "report" / "instruments.html").read_text(encoding="utf-8")
+    assert "Only notes held for half a second or longer were checked" in page.split("<h2>Violin</h2>")[1].split("</article>")[0]
+
+
 @pytest.mark.parametrize("part,planted", [("bass", "bass"), ("keys", "piano")])
 def test_wrong_notes(demo, part, planted):
     _, truth, found = demo
