@@ -119,6 +119,10 @@ def one_take(tracks):
     return tracks
 
 
+def is_track(p):
+    return p.suffix.lower() in audio.READABLE and not p.name.startswith(".")
+
+
 def find_tracks(source):
     """a folder of one file per track, or one file with many channels"""
     source = Path(source)
@@ -130,7 +134,7 @@ def find_tracks(source):
                 "microphone or instrument. A finished mix can't show who was off."
             )
         return [Track(source, c, "voice", f"Channel {c + 1}", f"channel {c + 1}") for c in range(n)]
-    files = sorted(p for p in source.iterdir() if p.suffix.lower() in audio.READABLE and not p.name.startswith("."))
+    files = sorted(filter(is_track, source.iterdir()))
     if not files:
         raise SystemExit(f"No audio tracks in {source}. Export one file per microphone or instrument (wav, aif or flac).")
     out = []

@@ -33,9 +33,9 @@ def plan(source, on=None, one=False):
     {person: {moment: file}}, or None when the names of the files don't carry the time of a take. on: the day it has to be. one: a single
     take is joined too, so two tracks with one name have to stop there as well
     """
-    from . import audio
+    from . import setup_file
 
-    files = [p for p in sorted(Path(source).iterdir()) if p.suffix.lower() in audio.READABLE and not p.name.startswith(".")]
+    files = sorted(filter(setup_file.is_track, Path(source).iterdir()))
     found = [(f, NAME.fullmatch(f.stem)) for f in files]
     if not files or not all(m for _, m in found) or len({len(m[2]) for _, m in found}) > 1:
         return None

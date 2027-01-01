@@ -64,8 +64,10 @@ def bring(source, keep, label, say=print):
     files, to = _files(source), keep / (re.sub(r'[<>:"/\\|?*]+', " ", label).strip(" .") or source.stem)
     home = to if source.is_dir() else keep
     todo = [(f, home / (f.name if source.is_dir() else to.name + f.suffix)) for f in files]
+    there = {t.name for t in home.iterdir() if setup_file.is_track(t)} if source.is_dir() and home.is_dir() else set()
+    other = there and not there & {f.name for f in files}  # a mixer with the time in its names: the evening next to the morning
     for f, g in todo:
-        if g.exists() and not _same(f, g):
+        if other or g.exists() and not _same(f, g):
             raise SystemExit(f"Another recording is in {home} already, and nothing of it is written over. Give this one another name with --label.")
     left = [(f, g) for f, g in todo if not g.exists()]
     size = sum(f.stat().st_size for f, _ in left)

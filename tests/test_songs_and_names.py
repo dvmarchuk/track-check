@@ -155,3 +155,28 @@ def test_two_tracks_with_one_name(tmp_path):
     assert takes.join(one, tmp_path / "joined") is None and len(setup_file.find_tracks(one)) == 2
     fine = put("fine", "Vox 0001 [2030-01-06 1003", "Bass 0002 [2030-01-06 1003", "Vox 0004 [2030-01-06 1021", "Bass 0003 [2030-01-06 1021")
     assert sorted(p.stem for p in takes.join(fine, tmp_path / "joined", lambda _: None).glob("*.wav")) == ["Bass", "Vox"]
+
+
+def test_the_evening_is_not_copied_into_the_morning(tmp_path, monkeypatch):
+    """two services on one day get the same name for their folder, and a mixer with the time in its names never has the same file twice"""
+    monkeypatch.setattr(one_step, "_same_drive", lambda a, b: False)
+
+    def usb(*names):
+        folder = tmp_path / f"usb {names[0]}"
+        folder.mkdir()
+        for name in names:
+            sf.write(folder / f"{name}.wav", np.zeros((800, 4 if "multi" in name else 1)), 8000)
+        return folder
+
+    bring = lambda source: one_step.bring(source, tmp_path / "keep", "January 6", lambda _: None)
+    names = lambda folder: sorted(p.name for p in folder.iterdir())
+    morning, evening = usb(*(f"{w}_Ch1_Start_060130_1003" for w in ("Ann", "Ben"))), usb("Ann_Ch1_Start_060130_1800")
+    home = bring(morning)
+    with pytest.raises(SystemExit, match="Another recording is in .* --label"):
+        bring(evening)
+    assert names(home) == names(morning)
+    (home / "Ben_Ch1_Start_060130_1003.wav").unlink()  # a copy that broke off goes on
+    assert names(bring(morning)) == names(morning)
+    for week in (usb("multi 1") / "multi 1.wav", usb("multi 2") / "multi 2.wav"):  # the folder that keeps every recording
+        one_step.bring(week, tmp_path / "keep", week.stem, lambda _: None)
+    assert {"multi 1.wav", "multi 2.wav"} <= set(names(tmp_path / "keep"))
