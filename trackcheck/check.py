@@ -58,7 +58,7 @@ class Sources:
 
 
 def file_id(t):
-    return [*audio.identity(t.path), t.channel, t.role]
+    return [*audio.identity(t.path), t.channel, t.kind]
 
 
 def _key(*what):
@@ -112,7 +112,7 @@ def analyze_song(src, song, L, cache, stream, offset, piano):
         sung = len(src.voices) + len(src.melody)
         C = bleed.clean(X, L, range(sung)) if len(X) > 1 else X[:sung].copy()
         for j in range(sung):
-            kind = src.roles[j]
+            kind = src.single[j].kind
             r = pitch.readings(C[j], R24, kind)
             r["share"] = _power(C[j], r) - _power(X[j], r)
             r["first"] += a
@@ -386,7 +386,7 @@ def _second_look(src, songs, every, played, tune, cache):
         s, a, b = songs[u["song"]], max(0, u["a"] - 0.1), u["b"] + 0.1
         i, n = int((a - s["start"]) * R24), int((u["len"] + 0.2) * R24)
         miss = np.zeros(int((0.1 - (u["a"] - a)) * R24), np.float32)  # a note right at the start of the recording
-        return np.r_[miss, src.one(t, a, b, R24)], np.r_[miss, s["clean"][j][i : i + n].astype(np.float32) / 32767], R24
+        return np.r_[miss, src.one(t, a, b, R24)], np.r_[miss, s["clean"][j][i : i + n].astype(np.float32) / 32767], R24, t.kind
 
     new = [u for u in todo if name(u) not in known]
     if new:

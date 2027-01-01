@@ -329,10 +329,12 @@ def held_article(page, name, notes, looks=None, people=1):
     h += f'<p class="big"><b>{s["off"]} of {s["n"]}</b> held notes off'
     h += f' <span class="soft">({s["sharp"]} sharp, {s["flat"]} flat)</span>' if s["off"] else ""
     h += f' <span class="soft">{s["unclear"]} more were too unclear to call.</span></p>' if s["unclear"] else "</p>"
-    if any(u["part"] == "melody" for u in notes):  # an instrument plays many short notes, and "0 off" must not read as "never off"
+    kind = next((t.kind for t in page.src.melody if t.name == name), None)
+    if kind:  # an instrument plays many short notes, and "0 off" must not read as "never off"
         short = sum(u["len"] < HELD for u in notes)
         h += "<p>Only notes held for half a second or longer were checked."
-        h += f" {plural(short, 'shorter note')} {'was' if short == 1 else 'were'} not, and some of those can be off.</p>" if short else "</p>"
+        h += f" {plural(short, 'shorter note')} {'was' if short == 1 else 'were'} not, and some of those can be off." if short else ""
+        h += f" Notes under {'about B1, two octaves' if kind == 'low' else 'F#3, the F sharp'} below middle C, were not read.</p>"
     h += f"<p>{sentences(s, page.title, people)}</p>" + range_line(s) + place_block(page, name) + (note_chart(page, s["every"], name) if s["every"] else "")
     keys = page.src.keys or page.src.guitar
     for u in spots(s["held"]):

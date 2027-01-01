@@ -20,6 +20,9 @@ GUESS = [
     ("keys", r"piano|\w*pno\b|\bkeys?\b|\bkeyb\w*|\bep\b|rhodes|\bnord\b|synth|\borgan|\bpads?\b|пиан|клавиш|синтез|\bорган"),
     ("guitar", r"guitar|gtr|\be?ac(oustic)?\b|\belec|гитар"),
 ]
+# melody instruments that play far under F#3 are read with other settings (pitch.KINDS). The track has to say what it is
+LOW = (r"cello|виолончел|\bviola|^(?!.*сакс).*\bальт\b|\btenor|\bbari(tone|sax|\b)|\bтенор|\bбаритон|trombone|тромбон|bassoon|фагот|"
+       r"\bfr(ench)? ?horn|валторн|\bbass ?clarinet|\bбас кларнет")
 NOTHING = "Nothing came in here"
 ASK = "# ? "  # a line above a track or a song: what to look at
 HEAD = """\
@@ -31,7 +34,9 @@ HEAD = """\
 #   guitar   guitar: timing and level only, and for tuning when there are no keys
 #   bass     bass guitar or synth bass
 #   drums    any drum track; several are added together
-#   melody   an instrument that plays one note at a time, such as violin, flute or sax
+#   melody   an instrument that plays one note at a time, such as violin, flute or sax. Notes under F#3, the F sharp below
+#            middle C, are not read. Low instruments are read from about B1 up if the file or the name here says cello, viola, tenor sax,
+#            baritone sax, trombone, bassoon, French horn or bass clarinet.
 #   skip     leave it out: click, talkback, room mics, a preacher, spare tracks
 #   A name with a question mark, such as "Anna?", is a guess. Take the question mark away if it is right, or write the right name.
 #
@@ -50,6 +55,11 @@ class Track:
     name: str
     label: str
     ask: str = ""
+
+    @property
+    def kind(self):
+        """how its pitch is read: the role, or "low" for a melody instrument that plays low. The file or the name in setup.txt says so"""
+        return "low" if self.role == "melody" and any(re.search(LOW, _words(n)) for n in (self.label, self.name)) else self.role
 
 
 @dataclass
@@ -84,8 +94,12 @@ def seconds(s):
     return v
 
 
+def _words(name):
+    return re.sub(r"[_\-.]+", " ", name.lower())
+
+
 def guess_role(name):
-    n = re.sub(r"[_\-.]+", " ", name.lower())
+    n = _words(name)
     return next((r for r, p in GUESS if re.search(p, n)), "voice")
 
 

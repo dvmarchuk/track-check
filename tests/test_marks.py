@@ -2,6 +2,7 @@
 
 import json
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -236,3 +237,70 @@ def test_a_note_that_only_passes_by_is_no_proof():
     for why, played in {"held": [[11.0, 12.5, 65]], "struck again and again": [[10.2 + 0.7 * k, 10.5 + 0.7 * k, 65] for k in range(4)]}.items():
         assert meant.check(off, ben, played) == "meant", why
     assert meant.check(off, [], [[11.0, 11.3, 64]]) == "missed"  # for the note that should have been sung, a moment is enough
+
+
+CELLO = (-12, 0, -6, -5, -10, -12, -14, -16)
+# C2 to A3, every third one 50 cents flat. B flat 2, C sharp 3 and F sharp 3 are in tune, but not in the key of C
+LINE = (36, 43, 46, 48, 52, 55, 57, 53, 50, 45, 40, 49, 43, 47, 50, 52, 55, 57, 54, 48, 45, 41, 43, 52)
+
+
+@pytest.fixture(scope="module")
+def cello(tmp_path_factory):
+    """a cello, a flute that plays D5 flat and then D3, and a sax that only plays under F sharp 3, over a piano that holds C"""
+    d, rng = tmp_path_factory.mktemp("cello"), np.random.default_rng(1)
+    X = {w: 0.0003 * rng.normal(size=34 * RATE) for w in ("Cello", "Flute", "Sax", "Piano")}
+
+    def add(who, at, x):
+        X[who][int(at * RATE) : int(at * RATE) + len(x)] += x
+
+    for i, m in enumerate(LINE):
+        add("Cello", 2 + 1.25 * i, sing([(m, -50 if i % 3 == 1 else 0, 1)], CELLO))
+    add("Flute", 5, sing([(74, -50, 1)]))
+    add("Flute", 8, sing([(50, 0, 1)]))
+    add("Sax", 8, sing([(50, 0, 1)]))
+    for at in range(2, 32, 2):
+        t = np.arange(int(1.9 * RATE)) / RATE
+        for m in (48, 52, 55, 60, 64, 67):
+            f = 2 * np.pi * 440 * 2 ** ((m - 69) / 12)
+            add("Piano", at, 0.03 * np.exp(-t) * np.minimum(1, (1.9 - t) / 0.05) * sum(np.sin(h * f * t) / h**2 for h in (1, 2, 3, 4)))
+    (d / "rec").mkdir()
+    (d / "rec report").mkdir()
+    for w, x in X.items():
+        sf.write(d / "rec" / f"{w}.wav", x.astype(np.float32), RATE, subtype="PCM_24")
+    tracks = "Cello.wav = melody, Hanna\nFlute.wav = melody, Flute\nSax.wav = melody, Sax\nPiano.wav = keys, Piano\n"
+    (d / "rec report" / "setup.txt").write_text(f"[tracks]\n{tracks}\n[songs]\n0:01-0:33 Song\n\n[stream]\n", encoding="utf-8")
+    r = run(d / "rec", "--workers", 1, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+    page = (d / "rec report" / "instruments.html").read_text(encoding="utf-8")
+    N = [u for u in json.loads((d / "rec report" / "results.json").read_text(encoding="utf-8"))["melody_notes"] if u["len"] >= 0.5]
+    return N, lambda who: page.split(f"<h2>{who}</h2>")[1].split("</article>")[0]
+
+
+def test_every_note_of_a_cello_is_read_and_the_flat_ones_are_marked(cello):
+    notes, page = cello
+    N = [u for u in notes if u["who"] == "Hanna"]
+    assert len(N) == len(LINE) and all(abs(u["a"] - 2 - 1.25 * i) < 0.3 for i, u in enumerate(N))
+    assert [u["state"] for u in N] == [int(i % 3 == 1) for i in range(len(LINE))]  # also nothing for the three outside the key
+    assert all(abs(u["cents"] / 100 + 69 - m + 0.5 * (i % 3 == 1)) < 0.1 for i, (u, m) in enumerate(zip(N, LINE)))
+    assert "<b>8 of 24</b> held notes off" in page("Hanna") and len(re.findall('class="(?:flat|sharp)" data-x', page("Hanna"))) == 8
+
+
+def test_the_page_says_from_which_note_on_an_instrument_is_read(cello):
+    notes, page = cello
+    assert [(u["who"], u["state"], round(abs(u["off"]), -1)) for u in notes if u["who"] in ("Flute", "Sax")] == [("Flute", 1, 50)]
+    assert "Notes under about B1, two octaves below middle C, were not read." in page("Hanna")
+    for who in ("Flute", "Sax"):  # also when nothing at all could be read
+        assert "Notes under F#3, the F sharp below middle C, were not read." in page(who)
+    assert "Notes under F#3" in setup_file.HEAD and "about B1" in setup_file.HEAD
+
+
+def test_the_name_of_a_melody_track_says_whether_it_plays_low():
+    kind = lambda label, name="Anna", role="melody": setup_file.Track(Path(label), None, role, name, label).kind
+    for n in ("02 Cello", "Viola_1", "Tenor Sax", "TenorSax", "Sax-Bari", "Baritone Sax", "Trombone", "Bassoon", "French Horn", "Bass Clarinet",
+              "Виолончель", "Альт", "Саксофон тенор", "Саксофон-баритон", "Тромбон", "Фагот", "Валторна", "Бас-кларнет"):
+        assert kind(f"{n}.wav") == kind("channel 3", n) == "low", n
+        assert kind(f"{n}.wav", role="voice") == "voice"
+    for n in ("Violin", "Flute", "Trumpet", "Alto Sax", "Sax", "Clarinet", "Oboe", "Скрипка", "Флейта", "Труба", "Альт-саксофон", "Кларнет"):
+        assert kind(f"{n}.wav") == kind("channel 3", n) == "melody", n
+    low, other = (check.file_id(setup_file.Track(Path(__file__), None, "melody", n, "channel 3")) for n in ("Cello", "Anna"))
+    assert low != other  # what was read with the other settings isn't used again

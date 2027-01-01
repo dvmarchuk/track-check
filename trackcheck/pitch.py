@@ -83,6 +83,9 @@ KINDS = {
     # least clearness (comb, second), how far under the loud level a note may be, how many cents the readings may differ
     "voice": dict(rate=44100, size=8192, fmin=80, fmax=1000, hop=0.02, win=0.06, s=0.3, q=0.0, gate=22, apart=25),
     "melody": dict(rate=24000, size=4096, fmin=180, fmax=2600, hop=0.01, win=0.04, s=0.0, q=0.75, gate=24, apart=30),
+    # a melody instrument that plays low (setup_file.LOW). Its waves are longer, so the second reading needs a longer window. With a higher
+    # fmax the soft low tones of a horn are lost; what it plays above is read an octave lower, which changes nothing about how far off it is
+    "low": dict(rate=24000, size=4096, fmin=60, fmax=1000, hop=0.01, win=0.06, s=0.0, q=0.75, gate=24, apart=30),
 }
 
 
