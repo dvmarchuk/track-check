@@ -19,6 +19,7 @@ truth.json
 * site/
 site.txt
 secret.txt
+notes.txt
 venv/
 .venv/
 __pycache__/

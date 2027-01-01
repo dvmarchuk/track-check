@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, audio, fair, practice_page, setup_file, website_page
+from . import NOTE_NAMES, audio, fair, leader_notes, practice_page, setup_file, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
@@ -304,7 +304,7 @@ def lock(site, text):
 
 
 def build(site, say=print):
-    """writes the whole upload folder; returns the people on it"""
+    """reads every report, cuts the sound and writes the whole upload folder; returns the people on it"""
     if not site.services:
         raise SystemExit("There is nothing on the site yet. Give it a finished report folder.")
     for d in ("a", "c", "p", "r"):
@@ -323,7 +323,18 @@ def build(site, say=print):
     on = {t["who"] for s in data for g in s["songs"] for t in g["tracks"]}
     people = [n for n in people if n in on]
     ids = {n: f"p{k}" for k, n in enumerate(people, 1)}
-    data = [with_ids(s, ids) for s in data]
+    state = dict(people=people, low=low, data=[with_ids(s, ids) for s in data])
+    (site.folder / "cache" / "state").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    write(site, say)
+    return people
+
+
+def write(site, say=print):
+    """writes the pages from what build() found, with the leader's notes as they are now. Quick. Returns what the leader's page shows"""
+    state = json.loads((site.folder / "cache" / "state").read_text(encoding="utf-8"))
+    people, low, data = state["people"], state["low"], state["data"]
+    ids = {n: f"p{k}" for k, n in enumerate(people, 1)}
+    leader_notes.put(site.folder, data, ids, say)
     pages = {n: f"p/{site.person(n)}/index.html" for n in people}
     old = [s["label"] for s in data if s.pop("old")]
     if old:
@@ -346,11 +357,11 @@ def build(site, say=print):
         t.pop("tune", None)
         t.pop("practice", None)
     shown = sorted(people, key=str.casefold)
-    d = dict(lead=True, title=site.title, names={ids[n]: n for n in shown}, pages={ids[n]: pages[n] for n in shown}, data=data, base="")
-    d["low"] = low["times"][0] if low and low["real"] else None
-    (site.up / "index.html").write_text(website_page.locked(site.title, lock(site, json.dumps(d, ensure_ascii=False))), encoding="utf-8")
+    lead = dict(lead=True, title=site.title, names={ids[n]: n for n in shown}, pages={ids[n]: pages[n] for n in shown}, data=data, base="")
+    lead["low"] = low["times"][0] if low and low["real"] else None
+    (site.up / "index.html").write_text(website_page.locked(site.title, lock(site, json.dumps(lead, ensure_ascii=False))), encoding="utf-8")
     here = site.folder / "Open on this computer.html"
-    here.write_text(website_page.open_page(dict(d, base="upload/", here=True)), encoding="utf-8")
+    here.write_text(website_page.open_page(dict(lead, base="upload/", here=True)), encoding="utf-8")
     (site.up / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="ascii")
     # nothing stays online that no page points to any more: old links, songs that were taken off
     for p in [*(site.up / "a").iterdir(), *(site.up / "c").iterdir()]:
@@ -363,4 +374,4 @@ def build(site, say=print):
         for p in (site.up / d).iterdir():
             if p.name not in used:
                 shutil.rmtree(p)
-    return people
+    return lead

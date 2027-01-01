@@ -12,8 +12,9 @@ def main():
     p.add_argument("--label", help='what to call this service on the site, such as "Sunday, January 6"')
     p.add_argument("--site", help='the folder of the site (default: "recordings site" next to the report)')
     p.add_argument("--new-link", metavar="NAME", help="make this person's old link stop working and give them a new one")
+    p.add_argument("--notes", action="store_true", help="open the site on this computer to write notes to people, pinned to a moment in a song")
     a = p.parse_args()
-    from trackcheck import website
+    from trackcheck import leader_notes, website
 
     if not a.report and not a.site:
         p.error("give a report folder, or --site with the folder of a site you made before")
@@ -37,6 +38,9 @@ def main():
     print(f"  Put this online:       {site.up}")
     print(f"  The leader's password: {site.password}   (change it in site.txt)")
     print("  Never put the folder around it online: it holds the password and the secret of the links.")
+    if a.notes:
+        print()
+        leader_notes.serve(site, website.write)
 
 
 if __name__ == "__main__":

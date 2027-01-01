@@ -284,6 +284,61 @@ class WhisperModel:
     assert not any("practice" in t for _, v in pages.values() for s in v["data"] for g in s["songs"] for t in g["tracks"])
 
 
+def test_notes_from_the_leader(demo):
+    import http.client
+    import threading
+
+    from trackcheck import leader_notes, website
+
+    d, _, _ = demo
+    up, pages = site(d, d / "report", "--label", "Sunday, January 6")
+    s = website.Site(up.parent)
+    h = leader_notes.server(s, website.write)
+    threading.Thread(target=h.serve_forever, daemon=True).start()
+
+    def ask(how, path, body=None, **head):
+        c = http.client.HTTPConnection("127.0.0.1", h.server_port)
+        c.request(how, path, body and json.dumps(body), head)
+        r = c.getresponse()
+        return r.status, r.read().decode(errors="replace")
+
+    def read():
+        """the notes on every person's page, as they would go online"""
+        out = {}
+        for f in (up / "p").glob("*/index.html"):
+            v = json.loads(re.search(r'id="d">(.*?)</script>', f.read_text(encoding="utf-8"), re.S)[1])
+            assert "write" not in v
+            out[v["names"][v["me"]]] = [(n["t"], n["text"]) for q in v["data"] for g in q["songs"] for t in g["tracks"] for n in t.get("notes", [])]
+        return out
+
+    page = json.loads(re.search(r'id="d">(.*?)</script>', ask("GET", "/")[1], re.S)[1])
+    ids = {n: i for i, n in page["names"].items()}
+    tracks = {t["who"]: t["id"] for t in page["data"][0]["songs"][0]["tracks"]}
+    note = dict(do="add", track=tracks[ids["Ben"]], t=14.25, text="Breathe  before\nthis | line </script>")
+    key = {"X-Key": page["write"]}
+    assert ask("POST", "/notes", note)[0] == ask("POST", "/notes", note, **{"X-Key": "x"})[0] == ask("GET", "/", Host="elsewhere.example")[0] == 403
+    for path in ("/site.txt", "/secret.txt", "/notes.txt", "/cache/state", "/upload/../secret.txt", "/upload/%2e%2e/secret.txt"):
+        assert ask("GET", path)[0] == 404
+    assert ask("POST", "/notes", note, **key)[0] == 200
+    for bad in (dict(t=900), dict(t=None), dict(text=" "), dict(text="x" * 501), dict(track=tracks["everyone"]), dict(track="none")):
+        assert ask("POST", "/notes", {**note, **bad}, **key)[0] == 400
+    assert read() == {n: [(14.2, "Breathe before this | line </script>")] if n == "Ben" else [] for n in pages}
+
+    # by hand: a good line, and lines that fit nothing are named
+    f = up.parent / "notes.txt"
+    f.write_text(f.read_text(encoding="utf-8") + "Sunday, January 6 | Song 2 | Anna | 0:30 | Lovely\nnonsense\nSunday, January 6 | Song 7 | Anna | 0:30 | x\n", encoding="utf-8")
+    said = []
+    lead = website.write(s, said.append)
+    said = [q for q in said if "notes.txt" in q]
+    assert len(said) == 2 and "left out" in said[0] and "Song 7" in said[1] and read()["Anna"] == [(30, "Lovely")]
+    mine = next(n for g in lead["data"][0]["songs"] for t in g["tracks"] if t["who"] == ids["Ben"] for n in t.get("notes", []))
+    assert ask("POST", "/notes", dict(do="delete", id=mine["id"]), **key)[0] == 200
+    assert ask("POST", "/notes", dict(do="delete", id=mine["id"]), **key)[0] == 400
+    assert read()["Ben"] == [] and read()["Anna"]
+    h.shutdown()
+    f.unlink()
+
+
 def unlock(box, password):
     """what the browser does with the password"""
     import hashlib

@@ -1,0 +1,207 @@
+"""
+Notes from the leader, pinned to a moment in a song: "Breathe before this line". They are lines in notes.txt, next to site.txt. The
+person a note is for sees it on their own page, the leader sees all of them, nobody else gets any.
+
+serve() opens the leader's page on this computer with a button to write notes. It answers only this computer and only its own page.
+"""
+
+import hashlib
+import http.server
+import json
+import re
+import secrets
+import threading
+from pathlib import Path
+
+from . import website_page
+
+LONGEST = 500
+HEAD = """\
+# Notes from the leader, one per line:
+# service | song | person | time in the song | the note
+#
+"""
+
+
+def clock(t):
+    return f"{int(t // 60)}:{t % 60:04.1f}"
+
+
+def _seconds(s):
+    m = re.fullmatch(r"(?:(\d+):)?(\d+):(\d{1,2}(?:\.\d+)?)", s)
+    return int(m[1] or 0) * 3600 + int(m[2]) * 60 + float(m[3]) if m else None
+
+
+def _id(line):
+    return hashlib.sha256(line.strip().encode()).hexdigest()[:16]
+
+
+def _lines(folder):
+    f = Path(folder) / "notes.txt"
+    return f.read_text(encoding="utf-8-sig").splitlines() if f.is_file() else []
+
+
+_plain = lambda s: s.replace("|", "/").strip()  # the bar stands between the parts of a line
+
+
+def _song_name(songs, k):
+    """a title, or the number of the song when two have the same title"""
+    same = [g["title"] for g in songs].count(songs[k]["title"]) > 1
+    return str(k + 1) if same else _plain(songs[k]["title"])
+
+
+def put(folder, data, ids, say=print):
+    """puts every note of notes.txt on its track, as t["notes"] = [{id, t, text}]. A line that fits nothing is named and left out"""
+    who = {_plain(n): i for n, i in ids.items()}
+    for n, raw in enumerate(_lines(folder), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        part = [q.strip() for q in raw.split("|", 4)]
+        wrong = lambda why: say(f"  notes.txt line {n} is left out: {why}")
+        if len(part) < 5 or not part[4]:
+            wrong("write it as: service | song | person | 1:02 | the note")
+            continue
+        label, title, name, at, text = part
+        songs = next((s["songs"] for s in data if _plain(s["label"]) == label), None)
+        if songs is None:
+            wrong(f"no service on the site is called {label}")
+            continue
+        g = next((g for k, g in enumerate(songs) if _song_name(songs, k) == title), None) or next(
+            (g for k, g in enumerate(songs, 1) if title == str(k)), None
+        )
+        t = next((t for t in g["tracks"] if t["who"] == who.get(name)), None) if g else None
+        sec = _seconds(at)
+        if not t:
+            wrong(f"{name} has no recording of {title}" if g else f"{label} has no song called {title}")
+        elif sec is None or sec > t["sec"] + 1:
+            wrong(f"{at} is not a time in this song, such as 1:02")
+        else:
+            t.setdefault("notes", []).append(dict(id=_id(raw), t=sec, text=text))
+
+
+def add(folder, state, track, at, text):
+    """writes one more line. Raises ValueError with what to tell the leader"""
+    names = {f"p{k}": n for k, n in enumerate(state["people"], 1)}
+    here = [(s, k, t) for s in state["data"] for k, g in enumerate(s["songs"]) for t in g["tracks"] if t["id"] == track and t["who"] in names]
+    if not here:
+        raise ValueError("There is no such recording.")
+    s, k, t = here[0]
+    text = re.sub(r"\s+", " ", re.sub(r"[\x00-\x08\x0b-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]", " ", str(text))).strip()
+    if not text:
+        raise ValueError("The note is empty.")
+    if len(text) > LONGEST:
+        raise ValueError(f"Keep it under {LONGEST} letters.")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at <= t["sec"] + 1:
+        raise ValueError("That moment is not in the recording.")
+    old = _lines(folder)
+    line = " | ".join([_plain(s["label"]), _song_name(s["songs"], k), _plain(names[t["who"]]), clock(at), text])
+    (Path(folder) / "notes.txt").write_text((("\n".join(old) + "\n") if old else HEAD) + line + "\n", encoding="utf-8")
+
+
+def remove(folder, note):
+    old = _lines(folder)
+    k = next((i for i, q in enumerate(old) if not q.lstrip().startswith("#") and _id(q) == note), None)
+    if k is None:
+        raise ValueError("This note is gone already. Load the page again.")
+    (Path(folder) / "notes.txt").write_text("\n".join(old[:k] + old[k + 1 :]) + "\n", encoding="utf-8")
+
+
+# ---- the page on this computer --------------------------------------------------------------------------------------------
+
+
+def server(site, write, port=0):
+    """site: website.Site. write: website.write, called after every change, so that the upload folder is always up to date"""
+    key, lock, folder = secrets.token_hex(16), threading.Lock(), site.folder.resolve()
+    quiet = lambda *a: None
+
+    class Desk(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(folder), **k)
+
+        def log_message(self, *a):
+            pass
+
+        def ours(self):
+            # a page elsewhere that points its own name at this computer is turned away here
+            return self.headers.get("Host") in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
+
+        def say(self, code, d):
+            self.send(code, json.dumps(d, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+        def send(self, code, b, kind):
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if not self.ours():
+                return self.send_error(403)
+            if path == "/":
+                with lock:
+                    d = write(site, quiet)
+                return self.send(200, website_page.open_page(dict(d, base="upload/", here=True, write=key)).encode(), "text/html; charset=utf-8")
+            file = Path(self.translate_path(path)).resolve()
+            if not file.is_file() or folder / "upload" not in file.parents:  # never site.txt or secret.txt
+                return self.send_error(404)
+            part = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+            size = file.stat().st_size
+            if not part or int(part[1]) >= size:
+                return super().do_GET()
+            a, b = int(part[1]), min(int(part[2] or size - 1), size - 1)
+            self.send_response(206)
+            self.send_header("Content-Type", self.guess_type(str(file)))
+            self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            self.send_header("Content-Length", str(b - a + 1))
+            self.end_headers()
+            with file.open("rb") as f:
+                f.seek(a)
+                self.wfile.write(f.read(b - a + 1))
+
+        def do_HEAD(self):
+            self.send_error(405)
+
+        def do_POST(self):
+            size = self.headers.get("Content-Length", "")
+            if not self.ours() or self.path != "/notes" or not secrets.compare_digest(self.headers.get("X-Key", "").encode(), key.encode()):
+                return self.send_error(403)
+            if not size.isdigit() or int(size) > 8000:
+                return self.send_error(413)
+            try:
+                q = json.loads(self.rfile.read(int(size)))
+                with lock:
+                    if q.get("do") == "add":
+                        state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
+                        add(folder, state, q.get("track"), q.get("t"), q.get("text", ""))
+                    elif q.get("do") == "delete":
+                        remove(folder, q.get("id"))
+                    else:
+                        raise ValueError("Not understood.")
+                    d = write(site, quiet)
+                every = [dict(n, track=t["id"]) for s in d["data"] for g in s["songs"] for t in g["tracks"] for n in t.get("notes", [])]
+                self.say(200, every)
+            except (ValueError, AttributeError) as e:
+                self.say(400, dict(error=str(e) if type(e) is ValueError else "Not understood."))
+
+    return http.server.ThreadingHTTPServer(("127.0.0.1", port), Desk)
+
+
+def serve(site, write):
+    import webbrowser
+
+    try:
+        h = server(site, write, 8377)
+    except OSError:
+        h = server(site, write)
+    address = f"http://127.0.0.1:{h.server_port}/"
+    print(f"The site is open on this computer: {address}")
+    print("Tap a dot, or open a song of one person, and choose Write a note. Close this with Ctrl+C when you are done.")
+    webbrowser.open(address)
+    try:
+        h.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    print(f"\nYour notes are in {site.folder / 'notes.txt'}. Put the upload folder online again, so that people see them: {site.up}")

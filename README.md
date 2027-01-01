@@ -136,6 +136,15 @@ computer), because browsers ask for a secure address. Two choices are yours to m
 - **Everyone but me.** `--with band` adds the instruments to sing along to, `--with everyone` the other singers too. Then a singer's page
   holds the voices of others, so ask them first.
 
+**Notes from the leader.** A computer can say that a note was low. It can't say "breathe before this line" or "do that again". So the leader can
+pin a few words to a moment:
+
+    venv/bin/python make_site.py --site "recordings site" --notes
+
+This opens the site on your own computer. Tap a dot, or open one person's song and stop where you want, and choose **Write a note**. Put the
+site online again afterwards. The person sees it on their own page and can play that moment. Nobody else sees it but the leader. The notes are
+plain lines in `notes.txt`, so you can also write them there.
+
 **Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):
 
 1. Sign in or make a free account at [vercel.com](https://vercel.com), then go to [vercel.com/drop](https://vercel.com/drop).
