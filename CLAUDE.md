@@ -23,6 +23,14 @@ write code. Explain in plain words, not in cents and decibels alone.
    - Many misses of two singers at the same moments can mean one mic hears the other.
 7. Give them the paths of the pages and a short summary: the one or two things to work on per page, and what you are not sure of.
 
+## If they want a site for the team
+
+`venv/bin/python make_site.py "REPORT FOLDER" --label "Sunday, January 6"` adds a finished report to `recordings site` (README: "A private site
+for the whole team"). Ask who leads, and check the names first: each name is one person with one link, and the same person needs the same name
+in every service. Show them `Open on this computer.html` before anything goes online. Put it online only when they say so, only the `upload`
+folder, and on their own account. Vercel Drop needs no tools; with the Vercel CLI, run `vercel deploy --prod` inside `upload`, in the same
+project every time. Never show or send the password or a personal link to anyone but the person you work for.
+
 ## Rules
 
 - Recordings, reports, names and results stay on their computer. Don't commit, upload or publish them unless they ask. The singers' page
@@ -35,4 +43,5 @@ write code. Explain in plain words, not in cents and decibels alone.
 `analyze.py` command line. `trackcheck/setup_file.py` tracks, roles, songs. `audio.py` reading, clips, lining up the stream. `bleed.py` other
 sources out of each mic. `pitch.py` held notes of one voice. `notes.py` notes of instruments and their exact start. `rhythm.py` tempo, beat,
 early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.py` runs all of it per song with a cache, then judges.
-`report.py` the pages. `demo.py` the made-up recording. Times inside are seconds in the recording; pages show stream time when there is one.
+`report.py` the pages. `make_site.py` and
+`website.py` the private site, `website_page.py` what it looks like. `demo.py` the made-up recording. Times inside are seconds in the recording; pages show stream time when there is one.

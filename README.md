@@ -9,7 +9,8 @@ singer and every player on their own and writes three pages you open in a browse
 | `instruments.html` | Drums: does the tempo hold. Bass and keys: moments that don't fit the song, early or late against the drums, tuning. Violin and other melody instruments: tuning, note by note. How loud each one was in the mix |
 | `chords.html` | Every chord the keys and bass played, bar by bar, passing chords included |
 
-Everything runs on your own computer. Nothing is uploaded.
+Everything runs on your own computer. Nothing is uploaded. If you want, it also makes
+a [private site](#a-private-site-for-the-whole-team) where the leader hears everyone and each person hears only themselves.
 
 Each page is one file with its sounds inside. With many singers and songs `singers.html` gets big: about 16 MB for six singers and
 17 minutes of music.
@@ -90,6 +91,38 @@ songs, longer on an older computer. Fixing a name or a title and running again t
 
 prints every note and chord that was read around that time in the recording.
 
+## A private site for the whole team
+
+From finished reports it can make a small website:
+
+- **The leader** signs in with a password and sees every service and every person: each voice and instrument on its own or all together,
+  how often each person was off, the spots to hear first, and the reports.
+- **Everyone else** gets a personal link. It opens only their own recordings, with their own off notes marked.
+
+Make it from a report, and run it again for every new service:
+
+    venv/bin/python make_site.py "folder report" --label "Sunday, January 6"
+
+It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
+Title, password and the order of the services are in `site.txt`.
+
+**Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):
+
+1. Sign in or make a free account at [vercel.com](https://vercel.com), then go to [vercel.com/drop](https://vercel.com/drop).
+2. Drag in the `upload` folder, **only that one**. The folder around it holds the password and the secret of the links.
+3. Open the address you get, type the password, and copy each person's link under **Links to share**.
+
+After a new service, drop the new `upload` folder onto the same project, so the address and everyone's links stay the same.
+
+**How private is it?** The recordings are on your own account, and search engines are asked to stay away. A personal link works like a
+key: nobody can guess it, but anyone it is passed on to can open it. To change one person's key, run this, drop the folder again, and
+delete the older deployments of the project:
+
+    venv/bin/python make_site.py --site "recordings site" --new-link "Maria"
+
+The password is the only lock on the leader's page, and there is no limit on tries, so keep it long. Ask people before you put their
+voices online, even behind a link.
+
 ## Before you show it to the team
 
 - **Play the clip first.** Slides and expressive singing can count as off, and an odd note may be on purpose. The pages point to
@@ -126,6 +159,8 @@ The limits are at the top of `trackcheck/check.py`.
 - **Wrong notes on bass and piano are the weak side.** Half steps put into two of its songs on purpose, five per song at a time:
   19 of 30 found on bass, 16 of 30 on piano (without the optional piano model). With nothing put in, it listed 1 place on bass and 8 on piano in the whole
   recording. A wrong note that comes back three times is taken as meant, so a mistake someone makes every time can slip past.
+- **The private site:** tested with the demo band in Chrome at phone size. Every recording played, and no person's page held anything of
+  someone else. Not tried: a real host, a real iPhone.
 - Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
   be told apart.
 - Windows, Mac and Linux: installing, the demo and the tests all ran through on each. The real recording was read on Linux.

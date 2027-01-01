@@ -176,3 +176,75 @@ def test_mistakes_in_setup_are_explained(tmp_path, bad, say):
     (tmp_path / "setup.txt").write_text(f"[tracks]\n{bad}\n[songs]\n0:00-1:00 A\n")
     with pytest.raises(SystemExit, match=say):
         setup_file.load(tmp_path / "setup.txt", tmp_path)
+
+
+def site(d, *args):
+    r = subprocess.run([sys.executable, str(ROOT / "make_site.py"), *map(str, args)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    up = d / "recordings site" / "upload"
+    pages = {}
+    for f in (up / "p").glob("*/index.html"):
+        v = json.loads(re.search(r'id="d">(.*?)</script>', f.read_text(encoding="utf-8"), re.S)[1])
+        pages[v["me"]] = (f.parent.name, v)
+    return up, pages
+
+
+def test_the_site_shows_each_person_only_their_own(demo):
+    from cryptography.exceptions import InvalidTag
+
+    from trackcheck import website
+
+    d, _, found = demo
+    up, pages = site(d, d / "report", "--label", "Sunday, January 6")
+    assert set(pages) == {"Anna", "Ben", "Cara", "Violin", "Piano", "Bass", "Drums"}
+    files = {n: {t["file"] for s in v["data"] for g in s["songs"] for t in g["tracks"]} for n, (_, v) in pages.items()}
+    for name, (_, v) in pages.items():
+        assert {t["who"] for s in v["data"] for g in s["songs"] for t in g["tracks"]} == {name}
+        assert set(v) == {"lead", "me", "base", "data"} and not v["lead"] and len(files[name]) == 2
+        text = json.dumps(v, ensure_ascii=False)
+        assert not any(f'"{n}"' in text or any(f in text for f in files[n]) for n in pages if n != name)
+        assert all((up / f).stat().st_size > 50000 for f in files[name])
+    marked = sum(len(t["marks"]) for s in pages["Ben"][1]["data"] for g in s["songs"] for t in g["tracks"])
+    assert marked == sum(u["who"] == "Ben" and u["len"] >= 0.5 and abs(u["off"]) >= 35 for u in found["voice_notes"])
+
+    # the front page names nobody; the password opens it, another one doesn't
+    front = (up / "index.html").read_text(encoding="utf-8")
+    everything = [*pages, "Song 1", "Sunday", *(k for k, _ in pages.values()), *set().union(*files.values())]
+    box = json.loads(re.search(r'id="l">(.*?)</script>', front, re.S)[1])
+    assert not any(w in front.replace(box["text"], "") for w in everything)
+    s = website.Site(up.parent)
+    lead = json.loads(unlock(box, s.password))
+    assert lead["lead"] and lead["people"] == found["tracks"] and lead["pages"]["Ben"].split("/")[1] == pages["Ben"][0]
+    assert {t["who"] for t in lead["data"][0]["songs"][0]["tracks"]} == {*pages, "everyone", "stream"}
+    with pytest.raises(InvalidTag):
+        unlock(box, "something-else")
+    # the secrets stay out of the folder that goes online
+    assert {p.name for p in up.iterdir()} == {"index.html", "robots.txt", "a", "p", "r"}
+    assert not any(s.password in p.read_text(encoding="utf-8") for p in up.rglob("*.html"))
+
+    # a new link for Ben: page and sounds move, the old ones are gone, nobody else's change
+    _, after = site(d, "--site", up.parent, "--new-link", "Ben")
+    moved = {t["file"] for s in after["Ben"][1]["data"] for g in s["songs"] for t in g["tracks"]}
+    assert after["Ben"][0] != pages["Ben"][0] and not moved & files["Ben"]
+    assert not (up / "p" / pages["Ben"][0]).exists() and not any((up / f).exists() for f in files["Ben"])
+    assert {n: k for n, (k, _) in after.items() if n != "Ben"} == {n: k for n, (k, _) in pages.items() if n != "Ben"}
+
+
+def unlock(box, password):
+    """what the browser does with the password"""
+    import hashlib
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    salt, iv, text = (base64.b64decode(box[k]) for k in ("salt", "iv", "text"))
+    return AESGCM(hashlib.pbkdf2_hmac("sha256", password.encode(), salt, box["rounds"], 32)).decrypt(iv, text, None).decode()
+
+
+def test_a_short_password_is_refused(tmp_path):
+    from trackcheck import website
+
+    s = website.Site(tmp_path)
+    s.password = "sunday"
+    s.save()
+    with pytest.raises(SystemExit, match="12 characters"):
+        website.Site(tmp_path)

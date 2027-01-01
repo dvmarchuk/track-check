@@ -16,6 +16,9 @@ setup.txt
 truth.json
 /demo/
 * report/
+* site/
+site.txt
+secret.txt
 venv/
 .venv/
 __pycache__/
