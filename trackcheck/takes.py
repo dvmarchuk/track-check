@@ -28,18 +28,28 @@ def _times(stamps, on=None):
     raise SystemExit(f"The names of these files say {days}. " + (f"That is not {on}." if on else "Give the files of one service at a time."))
 
 
-def plan(source, on=None):
-    """{person: {moment: file}}, or None when the names of the files don't carry the time of a take. on: the day it has to be"""
+def plan(source, on=None, one=False):
+    """
+    {person: {moment: file}}, or None when the names of the files don't carry the time of a take. on: the day it has to be. one: a single
+    take is joined too, so two tracks with one name have to stop there as well
+    """
     from . import audio
 
     files = [p for p in sorted(Path(source).iterdir()) if p.suffix.lower() in audio.READABLE and not p.name.startswith(".")]
     found = [(f, NAME.fullmatch(f.stem)) for f in files]
     if not files or not all(m for _, m in found) or len({len(m[2]) for _, m in found}) > 1:
         return None
-    at, by = _times({(m[2], m[3]) for _, m in found}, on), {}
+    at, by, twice = _times({(m[2], m[3]) for _, m in found}, on), {}, []
     for f, m in found:
         who = re.sub(r"\s\d{4}$", "", m[1]) if "-" in m[2] else m[1]  # Ableton numbers the takes too
-        by.setdefault(who, {})[at[m[2], m[3]]] = f
+        other = by.setdefault(who, {}).setdefault(at[m[2], m[3]], f)
+        twice += [(who, other.name, f.name)] if other != f else []
+    if twice and (one or max(map(len, by.values())) > 1):  # which of the two goes on in the next take? Only a person knows
+        who, a, b = twice[0]
+        raise SystemExit(
+            f"Two tracks are called {who}: {a} and {b}. They can't be told apart when the takes are put together. "
+            "Give the files of one of them another name, in every take, and run this again."
+        )
     short = lambda who: re.sub(r"[\s_\-]+ch\d+$", "", who, flags=re.I)
     names = [short(w) for w in by]
     return {short(w) if names.count(short(w)) == 1 else w: takes for w, takes in by.items()}
@@ -64,7 +74,7 @@ def join(source, to, say=print, on=None, one=False):
 
     from . import recording, setup_file
 
-    by = plan(source, on) if Path(source).is_dir() else None
+    by = plan(source, on, one) if Path(source).is_dir() else None
     times = sorted({t for takes in by.values() for t in takes}) if by else []
     if not times or (max(map(len, by.values())) < 2 if len(times) > 1 else not one):
         return None

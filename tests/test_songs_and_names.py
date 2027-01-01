@@ -134,3 +134,24 @@ def test_one_song_in_a_long_take_is_somebody(tmp_path):
     assert sorted(p.stem for p in to.glob("*.wav")) == ["Ann", "Zoe"] and "Nothing came in from: Spare." in said[1]
     long = [t for t in setup_file.find_tracks(tmp_path) if "1003" in t.label]
     assert [(n["name"], "nothing" in n["text"]) for n in recording.check(long)[1] if n["name"] != "Ann"] == [("Spare", True)]
+
+
+def test_two_tracks_with_one_name(tmp_path):
+    """Ableton numbers its files, so two tracks may have the same name. In several takes nobody could tell which one goes on"""
+
+    def put(folder, *names):
+        (tmp_path / folder).mkdir()
+        for k, name in enumerate(names):
+            sf.write(tmp_path / folder / f"{name}00].wav", 0.1 * np.sin(np.arange(16000) / (4 + k)), 8000)
+        return tmp_path / folder
+
+    first, second = ["Vox 0001 [2030-01-06 1003", "Vox 0002 [2030-01-06 1003"], ["Vox 0003 [2030-01-06 1021", "Vox 0004 [2030-01-06 1021"]
+    two, one = put("two", *first, *second), put("one", *first)
+    for stops in (lambda: takes.look(two), lambda: takes.join(two, tmp_path / "joined"), lambda: takes.join(one, tmp_path / "joined", one=True)):
+        with pytest.raises(SystemExit, match=r"Vox 0001 \[.* and Vox 0002 \["):
+            stops()
+    assert not (tmp_path / "joined").exists()
+    takes.look(one)  # in a single take each gets its own name in setup.txt
+    assert takes.join(one, tmp_path / "joined") is None and len(setup_file.find_tracks(one)) == 2
+    fine = put("fine", "Vox 0001 [2030-01-06 1003", "Bass 0002 [2030-01-06 1003", "Vox 0004 [2030-01-06 1021", "Bass 0003 [2030-01-06 1021")
+    assert sorted(p.stem for p in takes.join(fine, tmp_path / "joined", lambda _: None).glob("*.wav")) == ["Bass", "Vox"]
