@@ -41,10 +41,11 @@ when a recording turned out to have such a fault, and say which track it was.
 
 `venv/bin/python make_site.py "REPORT FOLDER" --label "Sunday, January 6"` adds a finished report to `recordings site` (README: "A private site
 for the whole team"). Ask who leads, and check the names first: each name is one person with one link, and the same person needs the same name
-in every service. Show them `Open on this computer.html` before anything goes online. Put it online only when they say so, only the `upload`
+in every service. A new service goes on top and counts as the latest: when it is an older one, move its line down in `site.txt`. Show them `Open on this computer.html` before anything goes online. Put it online only when they say so, only the `upload`
 folder, and on their own account. Vercel Drop needs no tools; with the Vercel CLI, run `vercel deploy --prod` inside `upload`, in the same
 project every time. Notes to people: `make_site.py --site "SITE FOLDER" --notes` opens the site on their computer with a button to write them, or add lines to `notes.txt`. Write only
-what the leader says, in their words. Russian pages: `languages = English, Russian` in `site.txt`. Practice pages: `make_practice.py "REPORT FOLDER"`, then `make_site.py` again. Add `--words` only with lyrics they give you, and `--with` only
+what the leader says, in their words. Russian pages: `languages = English, Russian` in `site.txt`. Practice pages: `make_practice.py "REPORT FOLDER"`, then `make_site.py` again. Both stop when `setup.txt` or a track was changed after the check: run
+`analyze.py` first. Add `--words` only with lyrics they give you, and `--with` only
 when the leader asks for it: it puts other people's voices on a singer's page. What a person sends back (could they hear themselves, a wrong mark) is pasted in on the `--notes` page or added to `answers.txt`; whether
 a mark goes is the leader's call, not yours. `--permission` writes a text to ask people first: offer it before the first upload, in any case. Turn on `delete after`
 only when they ask, and never add `--delete-old` by yourself. Who sings which part is read from the recording: ask, don't tell. Never show or send the password or a personal link to anyone but the person you work for.
@@ -58,8 +59,9 @@ only when they ask, and never add `--delete-old` by yourself. Who sings which pa
 
 ## Code map
 
-`analyze.py` command line. `trackcheck/setup_file.py` setup.txt. `songs.py` where the songs are. `takes.py` the files of a mixer that starts new ones at every
-press of record. `moved.py` brings setup.txt along when those files change later. `audio.py` reading, clips, lining up the stream. `bleed.py` other
+`analyze.py` command line. `trackcheck/setup_file.py` setup.txt. `unchanged.py` whether it and the tracks are still what was checked. `songs.py`
+where the songs are. `takes.py` the files of a mixer that starts new ones at every press of record. `moved.py` brings setup.txt along when those
+files change later. `audio.py` reading, clips, lining up the stream. `bleed.py` other
 sources out of each mic. `pitch.py` held notes of one voice. `notes.py` notes of instruments and their exact start. `rhythm.py` tempo, beat,
 early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.py` runs all of it per song with a cache, then judges.
 `meant.py` whether a far note was another note that was meant. `second.py` the second look at every note

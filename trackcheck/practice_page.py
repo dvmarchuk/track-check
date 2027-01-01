@@ -7,6 +7,7 @@ tune (Pfordresher and Brown 2007). No grades and no comparing with others, only 
 """
 
 import json
+import re
 from html import escape
 
 import numpy as np
@@ -51,7 +52,7 @@ def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None):
         if len(x) < R24 or len(N) < 2:
             continue
         off = [u for u in N if _wrong(u) and abs(u["off"]) <= intune.MOST]
-        line = dict(text=text, len=round(b - a, 2), mine=audio.clip(x, R24),
+        line = dict(text=text, at=round(a, 2), len=round(b - a, 2), mine=audio.clip(x, R24),
                     notes=[[round(u["a"] - a, 2), round(u["b"] - a, 2), int(u["target"]), round(u["off"]), 2 if u.get("state") == 2 else int(_wrong(u)), u.get("word", "")] for u in N])
         if off:
             line["good"] = audio.clip(intune.phrase(x, R24, a, off, tuning), R24)
@@ -68,8 +69,29 @@ def name(song, who):
 
 def page(s):
     """the finished page, one file with its sounds inside. BACK: where website.py puts the way back to the singer's own page"""
-    data = json.dumps(s, ensure_ascii=False).replace("</", "<\\/").replace("\u2028", " ").replace("\u2029", " ")
-    return HTML.replace("__TITLE__", escape(s["title"])).replace("__WHO__", escape(s["who"])).replace("__DATA__", data)
+    return HTML.replace("__TITLE__", escape(s["title"])).replace("__WHO__", escape(s["who"])).replace("__DATA__", _json(s))
+
+
+def _json(s):
+    return json.dumps(s, ensure_ascii=False).replace("</", "<\\/").replace("\u2028", " ").replace("\u2029", " ")
+
+
+def take_away(file, times):
+    """Marks that the leader took away are unclear notes on the page too. times: where they are in the recording. "away" in a line keeps which
+    ones, so that a mark can be put back. Pages from before don't know where their lines are ("at"), so they stay as they are"""
+    html = file.read_text(encoding="utf-8")
+    m = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
+    s = json.loads(m[1])
+    for l in (l for l in s["lines"] if "at" in l):
+        for i in l.pop("away", []):
+            l["notes"][i][4] = 1
+        if gone := [i for i, n in enumerate(l["notes"]) if n[4] == 1 and any(abs(l["at"] + n[0] - t) < 0.07 for t in times)]:
+            l["away"] = gone
+        for i in gone:
+            l["notes"][i][4] = 2
+    new = html[: m.start(1)] + _json(s) + html[m.end(1) :]
+    if new != html:
+        file.write_text(new, encoding="utf-8")
 
 
 HTML = r"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>__TITLE__, practice</title>

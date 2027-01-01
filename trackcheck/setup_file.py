@@ -61,6 +61,7 @@ class Song:
     title: str
     beats: int = 4
     ask: str = ""  # what to look at, when it is a guess
+    line: int = 0  # in setup.txt
 
 
 @dataclass
@@ -258,7 +259,7 @@ def load(path, source, guesses=False):
                 raise SystemExit(f"setup.txt line {n}: write a song like this: 2:40-6:10 Title")
             b = re.search(r"\s*\{(\d+)\}\s*$", m[3])
             title = nfc(m[3][: b.start()] if b else m[3])
-            s.songs.append(Song(seconds(m[1]), seconds(m[2]), title.strip() or "Song", int(b[1]) if b else 4, ask))
+            s.songs.append(Song(seconds(m[1]), seconds(m[2]), title.strip() or "Song", int(b[1]) if b else 4, ask, n))
             if s.songs[-1].end - s.songs[-1].start < 10:
                 raise SystemExit(f"setup.txt line {n}: this song is shorter than 10 seconds. Check the times.")
         elif part == "stream":
@@ -275,3 +276,11 @@ def load(path, source, guesses=False):
     if not s.songs:
         raise SystemExit("setup.txt has no songs. Add at least one line under [songs], like 2:40-6:10 Title")
     return s
+
+
+def in_time(setup):
+    """stops at a song after the end of the recording: a typing mistake that would be checked as a silent song"""
+    end = max((audio.info(t.path)[0] for t in setup.tracks), default=0)
+    for s in setup.songs:
+        if s.start >= end:
+            raise SystemExit(f"setup.txt line {s.line}: this song starts at {clock(s.start)}, but the recording ends at {clock(end)}. Check the times.")

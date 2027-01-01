@@ -728,7 +728,7 @@ def test_a_report_with_other_people_than_the_ones_who_were_checked(tmp_path):
     report = finished(tmp_path / "January", usb, ["Cara", "Piano"], ["#1 Anna.wav = voice, #1 Anna", *both])  # an older version took #1 for a comment
     (report / "practice").mkdir()
     (report / "practice" / "1-1.html").write_text("Cara sings", encoding="utf-8")
-    with pytest.raises(SystemExit, match='names in setup.txt of "January" are not the ones that were checked'):
+    with pytest.raises(SystemExit, match='setup.txt of "January" are not the ones that were checked'):
         site_of(tmp_path / "site", report)
     finished(report, usb, ["Cara", "Piano"], ["Cara.wav = voice, Piano", "Piano.wav = voice, Cara"])
     with pytest.raises(SystemExit, match="not the ones that were checked"):

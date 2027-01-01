@@ -43,12 +43,44 @@ def _lines(folder):
 
 
 _plain = lambda s: nfc(s).replace("|", "/").strip()  # the bar stands between the parts of a line
+_service = lambda s: _plain(s).lstrip("# ")  # the name of a service starts the line, and a line that starts with # is a comment
+
+
+def ids_of(state):
+    """{name: what the pages call this person}. Sites from before counted: p1, p2 and so on, and had a name as the Mac wrote it"""
+    return state.get("ids") or {nfc(n): f"p{k}" for k, n in enumerate(state["people"], 1)}
 
 
 def _song_name(songs, k):
-    """a title, or the number of the song when two have the same title"""
+    """a title, with the number of the song in front when two have the same title. Not the number alone: a title can be a number too"""
     same = [g["title"] for g in songs].count(songs[k]["title"]) > 1
-    return str(k + 1) if same else _plain(songs[k]["title"])
+    return f"{k + 1} " * same + _plain(songs[k]["title"])
+
+
+def _find(songs, name):
+    """the place of a song by its name, or by its number alone. None when there is no such song"""
+    names = [_song_name(songs, k) for k in range(len(songs))]
+    return next((k for k, n in enumerate(names) if n == name), next((k for k in range(len(songs)) if name == str(k + 1)), None))
+
+
+def now_at(old, k, sec, new):
+    """(song, time in it) of a moment, now that songs in setup.txt were moved, renamed or deleted. None when no song holds it any more"""
+    a, b = old[k]["span"]
+    here, every = [[round(a + sec - t, 1) for t in g["span"]] for g in new], [*reversed(range(len(new)))]
+    within = lambda some, by: next(((j, abs(here[j][0])) for j in some if here[j][0] >= 0 and here[j][1] <= by), None)
+    # songs may overlap, so the song it was about comes first: the one with the same times, then the one with the same title
+    own = [j for j in every if new[j]["span"] == [a, b]] + sorted((j for j in every if new[j]["title"] == old[k]["title"]), key=lambda j: j != k)
+    return within(own, int(sec > round(b - a, 1))) or within(every, 0) or within(every, 1)  # put() allows a second after the end too
+
+
+def move(line, old, new):
+    """the same line for the songs as they are now, and None when its moment is in no song"""
+    part = [nfc(q).strip() for q in line.split("|", 4)]
+    k, sec = (_find(old, part[1]), _seconds(part[3])) if len(part) == 5 else (None, None)
+    if k is None or sec is None:
+        return line
+    at = now_at(old, k, sec, new)
+    return at and " | ".join([part[0], _song_name(new, at[0]), part[2], clock(at[1]), part[4]])
 
 
 def put(folder, data, ids, say=print):
@@ -63,13 +95,12 @@ def put(folder, data, ids, say=print):
             wrong("write it as: service | song | person | 1:02 | the note")
             continue
         label, title, name, at, text = part
-        songs = next((s["songs"] for s in data if _plain(s["label"]) == label), None)
+        songs = next((s["songs"] for s in data if _service(s["label"]) == label), None)
         if songs is None:
             wrong(f"no service on the site is called {label}")
             continue
-        g = next((g for k, g in enumerate(songs) if _song_name(songs, k) == title), None) or next(
-            (g for k, g in enumerate(songs, 1) if title == str(k)), None
-        )
+        k = _find(songs, title)
+        g = None if k is None else songs[k]
         t = next((t for t in g["tracks"] if t["who"] == who.get(name)), None) if g else None
         sec = _seconds(at)
         if not t:
@@ -82,7 +113,7 @@ def put(folder, data, ids, say=print):
 
 def add(folder, state, track, at, text):
     """writes one more line. Raises ValueError with what to tell the leader"""
-    names = {f"p{k}": n for k, n in enumerate(state["people"], 1)}
+    names = {i: n for n, i in ids_of(state).items()}
     here = [(s, k, t) for s in state["data"] for k, g in enumerate(s["songs"]) for t in g["tracks"] if t["id"] == track and t["who"] in names]
     if not here:
         raise ValueError("There is no such recording.")
@@ -95,7 +126,7 @@ def add(folder, state, track, at, text):
     if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at <= t["sec"] + 1:
         raise ValueError("That moment is not in the recording.")
     old = _lines(folder)
-    line = " | ".join([_plain(s["label"]), _song_name(s["songs"], k), _plain(names[t["who"]]), clock(at), text])
+    line = " | ".join([_service(s["label"]), _song_name(s["songs"], k), _plain(names[t["who"]]), clock(at), text])
     (Path(folder) / "notes.txt").write_text((("\n".join(old) + "\n") if old else HEAD) + line + "\n", encoding="utf-8")
 
 
@@ -114,6 +145,7 @@ def server(site, write, port=0):
     """site: website.Site. write: website.write, called after every change, so that the upload folder is always up to date"""
     key, lock, folder = secrets.token_hex(16), threading.Lock(), site.folder.resolve()
     quiet = lambda *a: None
+    now = lambda: type(site)(folder)  # site.txt may have changed since: a new link must not be undone from here
 
     class Desk(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -142,8 +174,12 @@ def server(site, write, port=0):
             if not self.ours():
                 return self.send_error(403)
             if path == "/":
-                with lock:
-                    d = write(site, quiet)
+                try:
+                    with lock:
+                        site = now()
+                        d = write(site, quiet)
+                except SystemExit as e:  # a line in site.txt is wrong
+                    return self.send(400, str(e).encode(), "text/plain; charset=utf-8")
                 return self.send(200, website_page.open_page(dict(d, base="upload/", here=True, write=key), site.more).encode(), "text/html; charset=utf-8")
             file = Path(self.translate_path(path)).resolve()
             if not file.is_file() or folder / "upload" not in file.parents:  # never site.txt or secret.txt
@@ -174,6 +210,7 @@ def server(site, write, port=0):
             try:
                 q = json.loads(self.rfile.read(int(size)))
                 with lock:
+                    site, left = now(), []  # first, so that nothing is written when it stops
                     if q.get("do") == "add":
                         state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
                         add(folder, state, q.get("track"), q.get("t"), q.get("text", ""))
@@ -183,7 +220,7 @@ def server(site, write, port=0):
                         from . import answers  # it needs this module first
 
                         state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
-                        answers.paste(folder, state["data"], {n: f"p{k}" for k, n in enumerate(state["people"], 1)}, q.get("text", ""))
+                        answers.paste(folder, state["data"], ids_of(state), q.get("text", ""), lambda *line: left.append(line))
                     elif q.get("do") == "settle":
                         from . import answers
 
@@ -192,9 +229,11 @@ def server(site, write, port=0):
                         raise ValueError("Not understood.")
                     d = write(site, quiet)
                 every = [dict(n, track=t["id"]) for s in d["data"] for g in s["songs"] for t in g["tracks"] for n in t.get("notes", [])]
-                self.say(200, every)
+                self.say(200, dict(notes=every, left=left))
             except (ValueError, AttributeError) as e:
                 self.say(400, dict(error=str(e) if type(e) is ValueError else "Not understood."))
+            except SystemExit as e:  # a line in site.txt is wrong
+                self.say(400, dict(error=str(e)))
 
     return http.server.ThreadingHTTPServer(("127.0.0.1", port), Desk)
 

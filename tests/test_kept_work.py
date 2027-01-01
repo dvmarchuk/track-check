@@ -68,13 +68,14 @@ def test_a_corrected_channel_is_cut_again_for_the_site(demo, tmp_path):
         assert r.returncode == 0, r.stderr
         up, pages = site(tmp_path, conf.parent)
         state = json.loads((up.parent / "cache" / "state").read_text(encoding="utf-8"))
-        sounds.append({t["who"]: t["file"] for t in state["data"][0]["songs"][0]["tracks"]})
-        x = audio.read(audio.as_wav(up / sounds[-1]["p2"], tmp_path), 5, 25, 24000)  # Ben's page
+        names = {i: n for n, i in state["ids"].items()}
+        sounds.append({names.get(t["who"], t["who"]): t["file"] for t in state["data"][0]["songs"][0]["tracks"]})
+        x = audio.read(audio.as_wav(up / sounds[-1]["Ben"], tmp_path), 5, 25, 24000)  # Ben's page
         like = [np.abs(correlate(x, soxr.resample(y[240000:1200000], 48000, 24000), method="fft"))[len(x) - 2400 : len(x) + 2400].max() for y in X]
         heard.append(int(np.argmax(like / np.array([np.linalg.norm(y[240000:1200000]) for y in X]))))
     assert heard == [1, 2, 2]
     wrong, right, mixed = sounds
-    assert set(wrong) == {"p1", "p2", "p3", "everyone", "stream"}
+    assert set(wrong) == {"Anna", "Ben", "Cara", "everyone", "stream"}
     assert not set(wrong.values()) & {f for k, f in right.items() if k != "stream"}
     assert {k for k in right if right[k] != mixed[k]} == {"stream"}
     assert {f.name for f in (up / "a").iterdir()} == {f.split("/")[1] for f in mixed.values()}

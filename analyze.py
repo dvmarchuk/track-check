@@ -49,7 +49,7 @@ def main():
     p.add_argument("--workers", type=int, default=max(1, min(4, (os.cpu_count() or 2) - 1)), help="songs read side by side")
     p.add_argument("--at", metavar="TIME", help="after a run: print what was heard around a time, such as 12:40")
     a = p.parse_args()
-    from trackcheck import check, demo, intune, moved, one_step, report, setup_file, songs, takes
+    from trackcheck import audio, check, demo, intune, moved, one_step, report, setup_file, songs, takes, unchanged
 
     if a.demo:
         source = Path(a.out or "demo").resolve() / "tracks"
@@ -70,6 +70,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
     source = takes.join(source, out / "joined") or source
+    unchanged.stop_at_another(out, source, ", or name another folder for its report with --out")
     news = moved.follow(conf)
     if not conf.exists():
         tracks = setup_file.one_take(setup_file.find_tracks(source))
@@ -88,6 +89,7 @@ def main():
         print(one_step.show(conf, source))
         return
     setup = setup_file.load(conf, source)
+    setup_file.in_time(setup)
     if a.stream:
         setup.stream = Path(a.stream).expanduser().resolve()
         if not setup.stream.is_file():
@@ -100,7 +102,8 @@ def main():
     print("Judging the notes and writing the report")
     found = check.judge(setup, src, songs, out / "cache")
     found["levels"], found["tracks"] = check.mix_levels(src, songs), src.names
-    found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets} if stream else None
+    found["sources"] = unchanged.sources(src)
+    found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets, "fingerprint": audio.fingerprint(stream)} if stream else None
     intune.clips(out, songs, found, check.R24)
     pages = report.write_all(out, setup, src, songs, offsets, stream, found)
     takes.checked(out)

@@ -80,6 +80,7 @@ before is kept as `setup.txt.before`, the next time as `setup.txt.before 2`, and
 
 **Run the same command again** and the three pages are written. Expect about a third of the length of the
 songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.
+Do that after every change in `setup.txt`: the site and the practice pages (further down) are only made from names that were checked.
 
 ### Every time after that: one step
 
@@ -94,11 +95,16 @@ a question you answer with yes or no, because a wrong one would show one person'
 written over, and nothing goes online by itself: add
 `--online` if you have the `vercel` program, or drop the `upload` folder on your host as before.
 
+If your computer always records into the same folder, give every recording a folder of its own first. The names and songs of a report belong to one
+recording, so the check stops when it finds another one in that folder.
+
 ### Two things that make it better
 
 **Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment:
 
     venv/bin/python analyze.py "folder with tracks" --stream "stream.m4a"
+
+Give the mix of every service a file name of its own: the site leaves a mix out that was written over since the check.
 
 **Install the piano model** if the chords matter to you. It is a big download, and passing chords come out much better:
 
@@ -137,8 +143,13 @@ Make it from a report, and run it again for every new service:
 
     venv/bin/python make_site.py "folder report" --label "Sunday, January 6"
 
+The sound of every service is cut from its tracks, so keep them where they are and don't record over them.
+
 It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
-Title, password and the order of the services are in `site.txt`.
+Title, password and the order of the services are in `site.txt`. The one on top counts as the latest, and "more than the service before" is said from
+top to bottom: if you add an older service later, move its line down. You can also give a service another name there. What was written about it
+goes along, and `notes.txt.before` and `answers.txt.before` hold these files as they were before the last such change.
+Lines about an earlier service that had this name get a `#` in front, and the program says so.
 
 **Practice pages, if you want them.** One page for each singer and song, line by line: hear yourself in tune, sing the line alone into the phone,
 and see where your notes landed. What is sung into the phone stays there.
@@ -162,7 +173,8 @@ pin a few words to a moment:
 
 This opens the site on your own computer. Tap a dot, or open one person's song and stop where you want, and choose **Write a note**. Put the
 site online again afterwards. The person sees it on their own page and can play that moment. Nobody else sees it but the leader. The notes are
-plain lines in `notes.txt`, so you can also write them there.
+plain lines in `notes.txt`, so you can also write them there. When you correct a song in `setup.txt` later, every note stays with its moment.
+A line whose moment is in no song any more gets a `#` in front, and comes back when you correct the song again.
 
 **In Russian too.** Write `languages = English, Russian` into `site.txt` and run `make_site.py --site "recordings site"`. Every page then follows the
 language of the phone and has a button to switch. The reports of the leader stay in English.
@@ -174,7 +186,9 @@ text that they send you the way they always write to you:
 - **This mark is wrong**, under a note of theirs that was marked.
 
 Copy the text, open the site with `--notes` as above, and paste it under **What people sent you**. You then see who couldn't hear themselves, and you
-decide about each mark: take it away or keep it. Put the site online again and the person sees what you decided. It is all kept in `answers.txt`.
+decide about each mark: take it away or keep it. A mark you take away is not counted any more, in the percentages, the
+comparisons and on the practice page. It stays in the reports that only you see, and on practice pages made before version 1.2 until you run
+`make_practice.py` again. Put the site online again and the person sees what you decided. It is all kept in `answers.txt`.
 
 **The same song at two services.** When a song comes back, it is found by its title or by the notes themselves, also in another key or a little slower.
 The singer can then play the same line from both days, one after the other, and sees which notes were off both times.
@@ -188,7 +202,8 @@ one singer of a group was alone on another note. That is read from the recording
 
 **A day when recordings are deleted, if you want one.** Nothing is ever deleted unless you turn it on. Write `delete after = 90 days` under
 `[site]` in `site.txt`, and every service leaves the site that many days after it was added. The site shows the date, you are told two weeks before, and
-`make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. Because
+`make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. What
+was written about the service gets a `#` in front in `notes.txt` and `answers.txt`, so that it isn't shown on a later one with the same name. Because
 there is no server, it happens when you run it, not by itself, and the older deployments on your host have to be deleted there.
 
 **Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):
@@ -204,6 +219,9 @@ key: nobody can guess it, but anyone it is passed on to can open it. To change o
 delete the older deployments of the project:
 
     venv/bin/python make_site.py --site "recordings site" --new-link "Maria"
+
+When the tracks of some service are not on this computer, the old link (or a service that is due) still leaves the `upload` folder. Then the
+program stops and says how to go on.
 
 The password is the only lock on the leader's page, and there is no limit on tries, so keep it long. Ask people before you put their
 voices online, even behind a link (**Ask people first**, above).

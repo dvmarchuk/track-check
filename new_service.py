@@ -26,7 +26,7 @@ def main():
     p.add_argument("--online", action="store_true", help="put the site online at the end with the vercel program, if it is installed")
     p.add_argument("--no-piano-model", action="store_true", help="skip the optional piano model even if it is installed")
     a = p.parse_args()
-    from trackcheck import moved, one_step, recording, setup_file, takes, website
+    from trackcheck import moved, one_step, recording, setup_file, takes, unchanged, website
 
     source = Path(a.tracks).expanduser().resolve()
     if not source.exists():
@@ -39,7 +39,9 @@ def main():
     say(1, "The tracks")
     tracks = one_step.bring(source, keep, label)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
+    copied = tracks != source
     tracks = takes.join(tracks, report / "joined") or tracks
+    unchanged.stop_at_another(report, tracks, ", or another name with --label" if copied else "")
     T = setup_file.find_tracks(tracks)
     for line in recording.text(*recording.check(T, [])).splitlines():
         print(f"  {line}")

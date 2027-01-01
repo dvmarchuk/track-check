@@ -1,0 +1,1108 @@
+"""The site and the practice pages are made only from what was checked."""
+
+import http.client
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from contextlib import contextmanager
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from helpers import ROOT, unlock
+from trackcheck import answers, leader_notes, practice_page, unchanged, website, website_page
+
+CHANGED = "names, roles or order in setup.txt"
+
+
+def tool(script, *args):
+    call = [sys.executable, str(ROOT / script), *map(str, args)]
+    return subprocess.run(call, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+
+
+def voice(f, seed=0, seconds=16):
+    """a made-up voice with four long notes"""
+    t = np.arange(48000 * seconds) / 48000
+    f = np.repeat([f, f * 2 ** (2.45 / 12), f * 2 ** (4 / 12), f], len(t) // 4) * 2 ** (0.15 / 12 * np.sin(2 * np.pi * 5 * t))
+    x = sum(np.sin(2 * np.pi * k * np.cumsum(f) / 48000) / k for k in range(1, 9)) * 0.05 * np.sin(np.pi * (t % 4) / 4) ** 0.3
+    return x + np.random.default_rng(seed).normal(0, 1e-3, len(t))
+
+
+def record(folder, **who):
+    """one file for each person: the pitch they start on"""
+    folder.mkdir(exist_ok=True)
+    for n, f in who.items():
+        sf.write(folder / f"{n}.wav", voice(f, int(f)), 48000)
+
+
+@pytest.fixture(scope="module")
+def finished(tmp_path_factory):
+    """a checked recording of three singers, with practice pages and a site"""
+    d = tmp_path_factory.mktemp("week")
+    record(d / "week", Anna=220, Ben=330, Cara=440, Spare=262)
+    (d / "week report").mkdir()
+    lines = [f"{n}.wav = voice, {n}" for n in ("Anna", "Ben", "Cara")] + ["Spare.wav = skip, Spare"]
+    (d / "week report" / "setup.txt").write_text("\n".join(["[tracks]", *lines, "[songs]", "0:00-0:16 One", ""]), encoding="utf-8")
+    for call in (["analyze.py", d / "week", "--no-piano-model"], ["make_practice.py", d / "week report"], ["make_site.py", d / "week report"]):
+        r = tool(*call)
+        assert r.returncode == 0, r.stderr
+    return d
+
+
+def copy(finished, new):
+    shutil.copytree(finished, new)
+    for f in new.glob("* report/results.json"):
+        found = json.loads(f.read_text(encoding="utf-8"))
+        time = f.stat()
+        f.write_text(json.dumps({**found, "source": str(new / Path(found["source"]).name)}), encoding="utf-8")
+        os.utime(f, ns=(time.st_atime_ns, time.st_mtime_ns))  # the practice pages are newer than the check
+    conf = new / "recordings site" / "site.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace(str(finished), str(new)), encoding="utf-8")
+    return new
+
+
+@pytest.fixture
+def week(finished, tmp_path):
+    """a copy of it that a test may change"""
+    return copy(finished, tmp_path / "w")
+
+
+def everything(folder):
+    return {str(f.relative_to(folder)): (f.stat().st_mtime_ns, f.read_bytes()) for f in folder.rglob("*") if f.is_file()}
+
+
+def stops(week, *say):
+    """make_site.py and make_practice.py both stop, and nothing in the site or the report is touched"""
+    before = everything(week)
+    for call in (["make_site.py", week / "week report", "--label", "Another name"], ["make_practice.py", week / "week report"]):
+        r = tool(*call)
+        assert r.returncode == 1 and all(t in r.stderr for t in say), r.stdout + r.stderr
+    assert everything(week) == before
+
+
+def test_names_changed_after_the_check_stop_the_site(week):
+    """somebody else's notes and voice would land on a page"""
+    conf = week / "week report" / "setup.txt"
+    text = conf.read_text(encoding="utf-8")
+    rows = [line for line in text.splitlines() if ".wav" in line]
+    a, b, c, spare = rows
+    for new in (
+        ["Anna.wav = voice, Ben", "Ben.wav = voice, Anna", c, spare],  # two names
+        ["Ben.wav = voice, Anna", "Anna.wav = voice, Ben", c, spare],  # two files, with the names in the same order
+        [c, a, b, spare],  # the order
+        ["Anna.wav = melody, Anna", b, c, spare],  # a role
+        ["Spare.wav = voice, Anna", b, c, "Anna.wav = skip, Spare"],  # one name on another microphone
+    ):
+        conf.write_text(text.replace("\n".join(rows), "\n".join(new)), encoding="utf-8")
+        assert conf.read_text(encoding="utf-8") != text
+        stops(week, CHANGED, "Run analyze.py again")
+    conf.write_text(text, encoding="utf-8")
+    for call in ("make_practice.py", "make_site.py"):
+        r = tool(call, week / "week report")
+        assert r.returncode == 0, r.stderr
+
+
+def test_an_older_report_still_makes_a_site(week):
+    """it knows only the names, in order"""
+    f, conf = week / "week report" / "results.json", week / "week report" / "setup.txt"
+    found = json.loads(f.read_text(encoding="utf-8"))
+    found.pop("sources", None)
+    f.write_text(json.dumps(found), encoding="utf-8")
+    r = tool("make_site.py", week / "week report")
+    assert r.returncode == 0, r.stderr
+    conf.write_text(conf.read_text(encoding="utf-8").replace(", Anna", ", x").replace(", Ben", ", Anna").replace(", x", ", Ben"), encoding="utf-8")
+    stops(week, CHANGED)
+
+
+def test_another_recording_in_the_folder_of_an_older_service(week):
+    """every week is recorded into the same folder, and each has a report of its own"""
+    keep = everything(week / "week")
+    for n in keep:  # copied back from a backup: the same sound at another time is fine
+        os.utime(week / "week" / n, (1e9, 1e9))
+    r = tool("make_site.py", week / "week report", "--label", "January 6")
+    assert r.returncode == 0, r.stderr
+    record(week / "week", Anna=349)
+    stops(week, "Some tracks", "Run analyze.py again")
+    record(week / "week", Ben=247, Cara=392)
+    stops(week, "Another recording", "Put the old tracks back")
+    r = tool("make_site.py", "--site", week / "recordings site")
+    assert r.returncode == 1 and '"January 6"' in r.stderr and "delete its line" in r.stderr
+    record(week / "week", Anna=330, Ben=220, Cara=440)  # two files that traded names are the same recording
+    stops(week, "Some tracks")
+
+
+def test_a_folder_that_is_used_again_every_week(week):
+    """last week's names and song times are not taken for another recording, and last week's service stays on the site"""
+    new = ["new_service.py", week / "week", "--site", week / "recordings site", "--label", "January 13", "--yes", "--no-piano-model"]
+    record(week / "week", Anna=349, Ben=247, Cara=392)
+    before = everything(week)
+    for call, way in ((new, "a folder of its own."), (["analyze.py", week / "week"], "--out")):
+        r = tool(*call)
+        assert r.returncode == 1 and "Another recording" in r.stderr and way in r.stderr, r.stdout + r.stderr
+        assert everything(week) == before
+    r = tool("analyze.py", week / "week", "--out", week / "January 13 report")
+    assert r.returncode == 0 and (week / "January 13 report" / "setup.txt").is_file(), r.stderr
+
+    # one track that was exported again is a repair: it is read again. The others were only copied
+    record(week / "week", Ben=330, Cara=440)
+    r = tool(*new)
+    assert r.returncode == 0, r.stdout + r.stderr
+    found = json.loads((week / "week report" / "results.json").read_text(encoding="utf-8"))
+    assert {u["target"] for u in found["voice_notes"] if u["who"] == "Anna"} & {65} and unchanged.sound(found, week / "week", week / "week report") == ""
+
+
+def test_one_more_take_is_not_another_recording(tmp_path):
+    """the takes of a mixer are put together in one folder, where a new take changes every file"""
+    record(tmp_path / "joined", Anna=220, Ben=330)
+    found = {"sources": [dict(label=f"{n}.wav", fingerprint="before") for n in ("Anna", "Ben")]}
+    assert unchanged.sound(found, tmp_path / "joined", tmp_path) == "some"
+    assert unchanged.sound(found, tmp_path / "joined", tmp_path / "report") == "all"
+    assert unchanged.sound({}, tmp_path / "joined", tmp_path) == ""
+
+
+def test_another_mix_under_the_name_of_an_older_one(week):
+    """every week's mix is saved as stream.wav: the older service was cut from the new one, without a word"""
+    home, mix, f = week / "recordings site", week / "stream.wav", week / "week report" / "results.json"
+    sf.write(mix, sum(voice(f, f) for f in (220, 330, 440)) / 3, 48000)
+    r = tool("analyze.py", week / "week", "--stream", mix, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+
+    def stream():
+        r = tool("make_site.py", "--site", home)
+        assert r.returncode == 0, r.stderr
+        return {t["who"] for t in leads(home)["data"][0]["songs"][0]["tracks"]} >= {"stream"}, "not the finished mix that was checked" in r.stdout
+
+    assert stream() == (True, False)
+    os.utime(mix, (1e9, 1e9))  # only copied
+    assert stream() == (True, False)
+    sf.write(mix, voice(277, 1), 48000)
+    assert stream() == (False, True)
+    found = json.loads(f.read_text(encoding="utf-8"))
+    del found["stream"]["fingerprint"]  # an older report can't tell
+    f.write_text(json.dumps(found), encoding="utf-8")
+    assert stream() == (True, False)
+
+
+def test_a_stop_in_an_older_service_leaves_the_site_alone(week):
+    """the newer service is cut first, so the older one has to be looked at before that"""
+    shutil.copytree(week / "week report", week / "second report")
+    conf = week / "week report" / "setup.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("voice, Anna", "melody, Anna"), encoding="utf-8")
+    before = everything(week / "recordings site")
+    r = tool("make_site.py", week / "second report", "--label", "January 13")
+    assert r.returncode == 1 and CHANGED in r.stderr and '"week"' in r.stderr
+    assert everything(week / "recordings site") == before
+
+
+# ---- the page with the notes ----------------------------------------------------------------------------------------------
+
+
+def pages(home):
+    """{name: (folder of the page, what it shows)} of everybody in the upload folder"""
+    out = {}
+    for f in (home / "upload" / "p").glob("*/index.html"):
+        v = json.loads(re.search(r'id="d">(.*?)</script>', f.read_text(encoding="utf-8"), re.S)[1])
+        out[v["names"][v["me"]]] = (f.parent.name, v)
+    return out
+
+
+def sounds(v):
+    """every sound file that a page names"""
+    tracks = [t for s in v["data"] for g in s["songs"] for t in g["tracks"]]
+    return {t["file"] for t in tracks} | {f for t in tracks for q in t.get("tune", {}).values() for f in q}
+
+
+@contextmanager
+def opened(home):
+    """the page with the notes, open in a browser: ask() loads it, ask(body) sends something"""
+    h = leader_notes.server(website.Site(home), website.write)
+    threading.Thread(target=h.serve_forever, daemon=True).start()
+    key = []
+
+    def ask(body=None):
+        c = http.client.HTTPConnection("127.0.0.1", h.server_port)
+        c.request("POST" if body else "GET", "/notes" if body else "/", body and json.dumps(body), {"X-Key": key[0]} if key else {})
+        r = c.getresponse()
+        return r.status, r.read().decode()
+
+    page = json.loads(re.search(r'id="d">(.*?)</script>', ask()[1], re.S)[1])
+    key.append(page["write"])
+    ids = {n: i for i, n in page["names"].items()}
+    note = lambda name: dict(do="add", t=1, text="Lovely", track=next(t["id"] for t in page["data"][0]["songs"][0]["tracks"] if t["who"] == ids[name]))
+    yield home, ask, note
+    h.shutdown()
+
+
+@pytest.fixture
+def desk(week):
+    home = week / "recordings site"
+    assert tool("make_site.py", "--site", home).returncode == 0  # the copied report has another address
+    with opened(home) as d:
+        yield d
+
+
+def test_what_changes_in_site_txt_while_the_notes_are_open_stays(desk):
+    home, ask, note = desk
+    before = pages(home)
+    r = tool("make_site.py", "--site", home, "--new-link", "Anna")
+    assert r.returncode == 0, r.stderr
+    after = pages(home)
+    assert after["Anna"][0] != before["Anna"][0]
+    assert ask()[0] == ask(note("Cara"))[0] == 200
+    assert {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in after.items()}
+    assert all((home / "upload" / f).is_file() for _, v in pages(home).values() for f in sounds(v))
+
+    # another password counts at once, and a line that somebody is still writing changes nothing
+    conf = home / "site.txt"
+    text, old = conf.read_text(encoding="utf-8"), website.Site(home).password
+    conf.write_text(text.replace(old, "another long password"), encoding="utf-8")
+    assert ask()[0] == 200
+    box = json.loads(re.search(r'id="l">(.*?)</script>', (home / "upload" / "index.html").read_text(encoding="utf-8"), re.S)[1])
+    assert "Lovely" in unlock(box, "another long password")
+    conf.write_text(text + "half a li\n", encoding="utf-8")
+    was = everything(home)
+    for status, said in (ask(), ask(note("Ben"))):
+        assert status == 400 and "site.txt line" in said
+    assert everything(home) == was
+
+
+def test_a_number_raised_by_hand_while_the_notes_are_open_waits_for_make_site(desk):
+    """the page showed a new link while the old one still opened everything"""
+    home, ask, note = desk
+    conf, before = home / "site.txt", pages(home)
+    conf.write_text(re.sub(r"(?m)^Ben = 1$", "Ben = 2", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    assert ask()[0] == ask(note("Cara"))[0] == 200 and website.Site(home).links["Ben"] == 2
+    lead = leads(home)
+    assert before["Ben"][0] in json.dumps(lead["pages"]) and {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in before.items()}
+    assert len(practices(pages(home)["Ben"][1])) == len(practices(before["Ben"][1])) == 1
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and "New link for:          Ben." in r.stdout, r.stderr
+    after = pages(home)
+    assert ask()[0] == 200 and after["Ben"][0] != before["Ben"][0] and pages(home)["Ben"][0] == after["Ben"][0] and len(after) == 3
+
+
+def test_the_page_with_the_notes_leaves_sounds_that_are_being_cut(desk):
+    """another make_site.py has cut them, and its pages are not written yet"""
+    home, ask, note = desk
+    new = [home / "upload" / "a" / "new.m4a", home / "upload" / "c" / "new.mp3", home / "cache" / "new.json"]
+    for f in new:
+        f.write_text("{}")
+    assert ask()[0] == ask(note("Ben"))[0] == 200 and all(f.is_file() for f in new)
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and not any(f.exists() for f in new), r.stderr
+
+
+# ---- the tracks of a service are on a drive that isn't plugged in -----------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def finished_twice(finished, tmp_path_factory):
+    """the same site with a newer service, "next": Ben again, and Dan"""
+    d = copy(finished, tmp_path_factory.mktemp("two") / "w")
+    record(d / "next", Ben=330, Dan=262)
+    (d / "next report").mkdir()
+    (d / "next report" / "setup.txt").write_text("[tracks]\nBen.wav = voice, Ben\nDan.wav = voice, Dan\n[songs]\n0:00-0:16 One\n", encoding="utf-8")
+    for call in (["analyze.py", d / "next", "--no-piano-model"], ["make_practice.py", d / "next report"], ["make_site.py", d / "next report"]):
+        r = tool(*call)
+        assert r.returncode == 0, r.stderr
+    return d
+
+
+@pytest.fixture
+def two(finished_twice, tmp_path):
+    d = copy(finished_twice, tmp_path / "w")
+    assert tool("make_site.py", "--site", d / "recordings site").returncode == 0
+    return d
+
+
+def due(home, label):
+    """the day to delete this service has come"""
+    conf = home / "site.txt"
+    text = conf.read_text(encoding="utf-8").replace("\n[site]\n", "\n[site]\ndelete after = 90 days\n")
+    conf.write_text(re.sub(rf"(?m)^{label} = \d{{4}}-.*$", f"{label} = {date.today() - timedelta(91)}", text), encoding="utf-8")
+
+
+def leads(home):
+    box = json.loads(re.search(r'id="l">(.*?)</script>', (home / "upload" / "index.html").read_text(encoding="utf-8"), re.S)[1])
+    return json.loads(unlock(box, website.Site(home).password))
+
+
+def on_disk(home):
+    return {str(f.relative_to(home / "upload")) for f in (home / "upload").rglob("*") if f.is_file()}
+
+
+def practices(v):
+    return [t["practice"] for s in v["data"] for g in s["songs"] for t in g["tracks"] if "practice" in t]
+
+
+@pytest.mark.parametrize("by_hand", (False, True))
+def test_an_old_link_goes_when_the_tracks_of_another_service_are_away(two, by_hand):
+    home = two / "recordings site"
+    before, files = pages(home), on_disk(home)
+    (two / "week").rename(two / "away")
+    (two / "week report").rename(two / "away report")
+    for f in (two / "next report" / "practice").glob("*.html"):  # a report that isn't looked at yet gives nothing to a page
+        f.write_text("somebody else", encoding="utf-8")
+    old = {f"p/{before['Ben'][0]}/index.html", *(f"p/{before['Ben'][0]}/{p}" for p in practices(before["Ben"][1])), *sounds(before["Ben"][1])}
+    assert len(practices(before["Ben"][1])) == 2 and old <= files and any(f.startswith("c/") for f in old)
+    if by_hand:
+        conf, state = home / "site.txt", home / "cache" / "state"
+        conf.write_text(conf.read_text(encoding="utf-8").replace("\n[links]\n", "\n[links]\nBen = 2\n"), encoding="utf-8")
+        state.write_text(json.dumps({k: v for k, v in json.loads(state.read_text(encoding="utf-8")).items() if k != "at"}), encoding="utf-8")  # an older site
+    r = tool("make_site.py", "--site", home, *[] if by_hand else ["--new-link", "Ben"])
+    assert r.returncode == 1 and "is not there" in r.stderr
+    assert "The old link is gone" in r.stderr and "older deployments" in r.stderr and r.stderr.strip().endswith("Then run make_site.py again.")
+    after = pages(home)
+    assert not old & on_disk(home) and website.Site(home).links["Ben"] == 2
+    assert sounds(after["Ben"][1]) | {f"p/{after['Ben'][0]}/{p}" for p in practices(after["Ben"][1])} <= on_disk(home)
+    assert len(practices(after["Ben"][1])) == (0 if by_hand else 2)  # an older site doesn't know where they were
+    assert len(after["Ben"][1]["data"]) == 2 and {n: v for n, v in after.items() if n != "Ben"} == {n: v for n, v in before.items() if n != "Ben"}
+    assert not any("somebody else" in f.read_text(encoding="utf-8") for f in (home / "upload" / "p").glob("*/*.html"))
+    (two / "away").rename(two / "week")
+    (two / "away report").rename(two / "week report")
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in after.items()}, r.stderr
+    assert len(on_disk(home)) == len(files)
+
+
+def test_a_due_service_is_deleted_when_the_tracks_of_another_one_are_away(two):
+    home = two / "recordings site"
+    f = home / "cache" / "state"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    new, old = state["data"]
+    ben = next(t for t in new["songs"][0]["tracks"] if t["who"] == state["ids"]["Ben"])
+    ben["then"] = [dict(id=f"{old['id']}/1-{ben['who']}", map=[[0, 0], [9, 9]])]
+    new["fair"]["people"][ben["who"]]["than"] = "more"  # than in the service before
+    f.write_text(json.dumps(state), encoding="utf-8")
+    before = pages(home)
+    gone = {t["file"] for s in leads(home)["data"] if s["label"] == "week" for g in s["songs"] for t in g["tracks"]}
+    gone |= {r["file"] for s in leads(home)["data"] if s["label"] == "week" for r in s["reports"]}
+    assert len(gone) > 4 and gone <= on_disk(home)
+    due(home, "week")
+    (two / "next").rename(two / "away")
+    r = tool("make_site.py", "--site", home, "--delete-old")
+    assert r.returncode == 1 and "not where they were" in r.stderr
+    assert "Deleted from the upload folder all the same: week." in r.stderr and "older deployments" in r.stderr
+    after, lead = pages(home), leads(home)
+    assert not gone & on_disk(home) and [a for a, _ in website.Site(home).services] == ["next"]
+    assert {n: k for n, (k, _) in after.items()} == {n: before[n][0] for n in ("Ben", "Dan")} and sorted(lead["names"].values()) == ["Ben", "Dan"]
+    for v in (lead, *(v for _, v in after.values())):
+        assert [s["label"] for s in v["data"]] == ["next"] and '"then"' not in json.dumps(v) and '"than"' not in json.dumps(v)
+        assert sounds(v) <= on_disk(home)
+    (two / "away").rename(two / "next")
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in after.items()}, r.stderr
+
+
+def test_what_could_not_be_done_yet_is_said_and_asked_again(two):
+    """without cache/state nothing can be deleted before the site is made again"""
+    home = two / "recordings site"
+    due(home, "week")
+    (home / "cache" / "state").unlink()
+    (two / "next").rename(two / "away")
+    before = everything(home)
+    r = tool("make_site.py", "--site", home, "--delete-old", "--new-link", "Ben")
+    assert r.returncode == 1 and "Nothing was deleted yet. Still on the site: week." in r.stderr and "The old link of Ben still works." in r.stderr
+    assert everything(home) == before
+    (two / "away").rename(two / "next")
+    was = pages(home)["Ben"][0]
+    r = tool("make_site.py", "--site", home, "--delete-old", "--new-link", "Ben")
+    assert r.returncode == 0 and "Deleted from the site: week" in r.stdout and "older deployments" in r.stdout, r.stderr
+    s = website.Site(home)
+    assert pages(home)["Ben"][0] != was and s.links["Ben"] == 2 and [a for a, _ in s.services] == ["next"]
+
+
+def test_the_report_that_is_due_is_not_put_on_the_site_again(two):
+    home = two / "recordings site"
+    due(home, "week")
+    r = tool("make_site.py", two / "week report", "--delete-old")
+    assert r.returncode == 0 and [a for a, _ in website.Site(home).services] == ["next"], r.stderr
+    due(home, "next")
+    r = tool("make_site.py", "--site", home, "--delete-old")
+    assert r.returncode == 0 and "Every service is deleted" in r.stdout and website.Site(home).services == [] and on_disk(home) == {"robots.txt"}
+
+
+def test_a_number_in_site_txt_changes_a_link_or_the_program_says_so(week):
+    home = week / "recordings site"
+    conf = home / "site.txt"
+    conf.write_text(re.sub(r"(?m)^(Anna|Ben|Cara) = 1\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")  # a site from before
+
+    def make(*lines):
+        text = conf.read_text(encoding="utf-8")
+        conf.write_text(text.replace("\n[links]\n", "\n[links]\n" + "".join(f"{q}\n" for q in lines)), encoding="utf-8")
+        r = tool("make_site.py", "--site", home)
+        assert r.returncode == 0, r.stderr
+        return r.stdout, {n: k for n, (k, _) in pages(home).items()}, website.Site(home).links
+
+    first = {n: k for n, (k, _) in pages(home).items()}
+    said, now, links = make()
+    assert now == first and links == dict(Anna=1, Ben=1, Cara=1) and "New link for" not in said and "Not on the site now" not in said
+    said, now, links = make("Anna = 1", "anna = 2", "Ana = 2", "Dan = 3")
+    assert now == first and "New link for" not in said and "Not on the site now:   anna, Ana, Dan." in said
+    old = sounds(pages(home)["Anna"][1])
+    said, now, links = make("Anna = 2")  # above the line that is there already
+    assert now["Anna"] != first["Anna"] and {**now, "Anna": 0} == {**first, "Anna": 0} and "New link for:          Anna." in said
+    assert not (home / "upload" / "p" / first["Anna"]).exists() and old and not old & on_disk(home)
+    assert links == {"Anna": 2, "anna": 2, "Ana": 2, "Dan": 3, "Ben": 1, "Cara": 1}  # Dan's old link stays dead if Dan comes back
+    said, again, _ = make()
+    assert again == now and "New link for" not in said
+    said = tool("make_site.py", "--site", home, "--new-link", "Ben").stdout
+    assert "New link for:          Ben." in said
+
+
+# ---- services by their names -----------------------------------------------------------------------------------------------
+
+
+def test_a_dead_link_of_a_name_from_a_mac_stays_dead(week):
+    """an older version made the address from the name as the Mac wrote it. Its links were counted under that name too"""
+    home, one, mac = week / "recordings site", "Zo\u00eb", "Zoe\u0308"
+    site, f = website.Site(home), home / "cache" / "state"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    for new in ("ids", "at", "held"):
+        del state[new]
+    f.write_text(json.dumps(dict(state, people=[mac, "Ben", "Cara"])), encoding="utf-8")
+    dead, was = (site.key("person", mac, n) for n in (1, 2))
+    (site.up / "p" / site.person("Anna")).rename(site.up / "p" / was)
+    site.conf.write_text(site.conf.read_text(encoding="utf-8").replace("Anna = 1", f"{mac} = 2"), encoding="utf-8")
+    site = website.Site(home)
+    assert website.catch_up(site) == [one]
+    assert {p.name for p in (site.up / "p").iterdir()} == {site.key("person", one, 2), *map(site.person, ("Ben", "Cara"))}
+    assert not {dead, was} & {p.name for p in (site.up / "p").iterdir()}
+
+
+def empty_report(folder):
+    folder.mkdir(parents=True)
+    (folder / "results.json").write_text("{}")
+    return folder
+
+
+def test_odd_names_and_folders_survive_in_site_txt(tmp_path):
+    """a service called "#2 Youth night" was a comment at the next run, so it left the site without a word"""
+    s = website.Site(tmp_path / "site")
+    names = ["#2 Youth night", "# 3", "\\#4", "\\", "A = B", "ends =", "x #5", "Plain", "A = ~b"]
+    for k, n in enumerate(names):
+        s.add(empty_report(tmp_path / (f"{k} day = night" if k % 2 else f"{k}")), n)
+        s.links[n] = k
+        s.added[n] = date(2030, 1, 6) + timedelta(k)
+    for _ in range(2):
+        s.save()
+        t = website.Site(s.folder)
+        assert [a for a, _ in t.services] == names[::-1] and (t.services, t.links, t.added) == (s.services, s.links, s.added)
+        s = t
+    s.conf.write_text(s.conf.read_text(encoding="utf-8").replace("\nPlain = /", "\n#Plain = /"), encoding="utf-8")  # somebody switched it off
+    assert "Plain" not in [a for a, _ in website.Site(s.folder).services]
+
+
+def one_service(label):
+    """what the pages know about one song of Ben, with one mark"""
+    track = dict(id="s/1-p1", who="p1", sec=60.0, dots=[[2.0, -50, "C", 1.0, 1, 60]], held=1, marks=[[2.0, -50, "C", 1.0]])
+    return dict(people=["Ben"], data=[dict(id="s", label=label, songs=[dict(id="s/1", title="One", tracks=[track])], fair=dict(people={}))])
+
+
+def test_notes_and_answers_of_a_service_whose_name_starts_with_a_hash(tmp_path):
+    state, ids, said = one_service("#2 Youth night"), {"Ben": "p1"}, []
+    leader_notes.add(tmp_path, state, "s/1-p1", 3, "Lovely")
+    assert answers.paste(tmp_path, state["data"], ids, "2 Youth night | Ben | could hear themselves: no") == 1
+    leader_notes.put(tmp_path, state["data"], ids, said.append)
+    answers.put(tmp_path, state["data"], ids, said.append)
+    s = state["data"][0]
+    assert [n["text"] for n in s["songs"][0]["tracks"][0]["notes"]] == ["Lovely"] and s["heard"] == {"p1": "no"} and said == []
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    assert "day1=s=>bar1(s).replace(/^[# ]+/,'')" in js and js.count("day1(S.label)") == 2  # the page writes the name in the same way
+
+
+def test_the_same_command_again_for_the_second_service_of_a_day(tmp_path):
+    """it took the name of the first one, with its notes and its day, and the next run stopped"""
+    a, b = empty_report(tmp_path / "morning"), empty_report(tmp_path / "evening")
+    s = website.Site(tmp_path / "site")
+    s.add(a, "January 6")
+    s.added["January 6"] = date(2030, 1, 6)
+    s.add(b, "January 6")
+    s.added["January 6 (2)"] = date(2030, 1, 8)
+    for label in ("January 6", None, "January 6 (2)"):
+        s.add(b, label)
+        s.save()
+        s = website.Site(s.folder)
+        assert s.services == [("January 6 (2)", b), ("January 6", a)]
+        assert s.added == {"January 6": date(2030, 1, 6), "January 6 (2)": date(2030, 1, 8)}
+    s.add(a, "January 6 (2)")  # the name of the other one is taken in this case too
+    assert [n for n, _ in s.services] == ["January 6 (2)", "January 6 (2) (2)"]
+    s.take_off(["January 6 (2) (2)"])
+    s.add(b, "January 6")  # it keeps its (2) when the first one is gone, and so its notes
+    assert s.services == [("January 6 (2)", b)]
+    s.add(b, "Evening")
+    assert s.services == [("Evening", b)] and s.added["Evening"] == date(2030, 1, 8)
+
+
+def by_service(home, name="Ben"):
+    """{service: how many marks, the notes, could they hear themselves, the day it leaves} on the page of one person"""
+    v, out = pages(home)[name][1], {}
+    for s in v["data"]:
+        tracks = [t for g in s["songs"] for t in g["tracks"]]
+        out[s["label"]] = (sum(len(t["marks"]) for t in tracks), [(n["t"], n["text"]) for t in tracks for n in t.get("notes", [])], [*s["heard"].values()], s["until"])
+    return out
+
+
+def write_to_ben(home):
+    """notes, answers and a mark that was taken away, other ones for each service. Returns how it was before"""
+    due(home, "week")
+    conf = home / "site.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("= 90 days", "= 100 days"), encoding="utf-8")  # both stay, "week" for 9 days
+    before, notes, sent = pages(home)["Ben"][1], [], []
+    for s, heard in zip(before["data"], ("no", "a little")):
+        mark = s["songs"][0]["tracks"][0]["marks"][0][0]
+        notes.append(f"{s['label']} | One | Ben | 0:02.0 | For {s['label']} | and more")
+        sent += [f"{s['label']} | Ben | could hear themselves: {heard}", f"{s['label']} | Ben | 1 One | 0:{mark:04.1f} | this mark is wrong | taken away"]
+    (home / "notes.txt").write_text("\n".join(["# mine", *notes, ""]), encoding="utf-8")
+    (home / "answers.txt").write_text("\n".join([*sent, ""]), encoding="utf-8")
+    return {s["label"]: len(s["songs"][0]["tracks"][0]["marks"]) for s in before["data"]}
+
+
+def by_hand(home, **names):
+    """gives services other names in site.txt, all at once"""
+    conf = home / "site.txt"
+    new = lambda m: f"{names.get(m[1], m[1])} = /"
+    conf.write_text(re.sub(r"(?m)^(.+) = /", new, conf.read_text(encoding="utf-8")), encoding="utf-8")
+
+
+def test_notes_answers_and_the_day_go_along_with_a_new_name(two):
+    home = two / "recordings site"
+    conf, marks = home / "site.txt", write_to_ben(home)
+    soon, later = str(date.today() + timedelta(9)), str(date.today() + timedelta(100))
+
+    def make(*args, **names):
+        by_hand(home, **names)
+        r = tool("make_site.py", *args, "--site", home)
+        assert r.returncode == 0 and "left out" not in r.stdout, r.stdout + r.stderr
+        return by_service(home), r.stdout
+
+    week, next_ = (marks["week"] - 1, [(2, "For week | and more")], ["some"], soon), (marks["next"] - 1, [(2, "For next | and more")], ["no"], later)
+    assert make()[0] == {"week": week, "next": next_}
+    words = (home / "notes.txt").read_bytes()
+    now, said = make(two / "week report", "--label", "#1 | Morning")
+    assert now == {"#1 | Morning": week, "next": next_} and "Due soon: week" in said
+    assert (home / "notes.txt.before").read_bytes() == words and "# mine\n" in (home / "notes.txt").read_text(encoding="utf-8")
+    now, said = make(**{"\\#1 | Morning": "January 6"})  # by hand
+    assert now == {"January 6": week, "next": next_} and "Due soon: January 6" in said
+    now, said = make(**{"January 6": "next", "next": "January 6"})  # two trade their names
+    assert now == {"next": week, "January 6": next_} and "Due soon: next" in said
+    assert make()[0] == now
+
+    # the older one is taken off by hand, and the newer one gets its name: not its day, and not what was written about it
+    text = "".join(q for q in conf.read_text(encoding="utf-8").splitlines(True) if not q.startswith(f"next = {two}"))
+    conf.write_text(text.replace(f"\nJanuary 6 = {two}", f"\nnext = {two}"), encoding="utf-8")
+    now, said = make()
+    assert now == {"next": next_} and "Due" not in said
+    assert "# next | One | Ben | 0:02.0 | For week | and more" in (home / "notes.txt").read_text(encoding="utf-8")
+
+
+def test_a_service_that_gets_the_name_of_one_that_left(two):
+    """it got the old one's private notes, answers and decisions, when the old one had left before"""
+    home = two / "recordings site"
+    conf, marks = home / "site.txt", write_to_ben(home)
+    conf.write_text(re.sub(r"(?m)^week = /.*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    mine = (marks["next"] - 1, [(2, "For next | and more")], ["no"])
+
+    r = tool("make_site.py", two / "next report", "--label", "week", "--site", home)  # both in one run
+    now = by_service(home)
+    assert r.returncode == 0 and [*now] == ["week"] and now["week"][:3] == mine, r.stdout + r.stderr
+    assert "hold 3 line(s) from before about another service called week" in r.stdout
+
+    for name in ("notes.txt", "answers.txt"):  # a service that left long ago: nothing but its lines is known
+        text = (home / name).read_text(encoding="utf-8")
+        (home / name).write_text(text.replace("# week |", "Easter |"), encoding="utf-8")
+    assert by_service(home) == now
+    by_hand(home, week="Easter")
+    r = tool("make_site.py", "--site", home)
+    now = by_service(home)
+    assert r.returncode == 0 and [*now] == ["Easter"] and now["Easter"][:3] == mine and "another service called Easter" in r.stdout, r.stdout + r.stderr
+    assert "# Easter | One | Ben | 0:02.0 | For week | and more\n" in (home / "notes.txt").read_text(encoding="utf-8")
+    r = tool("make_site.py", "--site", home)
+    assert "another service" not in r.stdout and by_service(home) == now
+
+
+def test_a_new_name_is_kept_when_the_site_stops(two):
+    """the names were traded, and the tracks of one service are away: nothing may be traded back at the next run"""
+    home = two / "recordings site"
+    write_to_ben(home)
+    assert tool("make_site.py", "--site", home).returncode == 0
+    was = by_service(home)
+    by_hand(home, week="next", next="week")
+    (two / "next").rename(two / "away")
+    for _ in range(2):
+        assert tool("make_site.py", "--site", home).returncode == 1
+    (two / "away").rename(two / "next")
+    assert tool("make_site.py", "--site", home).returncode == 0 and by_service(home) == {"week": was["next"], "next": was["week"]}
+
+
+SONGS = [("Talk", 0, 20), ("Grace", 30, 60), ("Hosanna", 70, 100), ("Grace", 110, 140)]
+
+
+def with_songs(rows):
+    """what the pages know about Ben in these songs: 12.6 s into every song of SONGS that was sung there is a mark"""
+    songs = []
+    for k, (title, a, b) in enumerate(rows, 1):
+        dots = [[round(t + 12.6 - a, 1), -50, "C", 1.0, 1, 60] for _, t, _ in SONGS if a <= t + 12.6 < b]
+        songs.append(dict(id=f"s/{k}", title=title, span=[a, b], tracks=[dict(id=f"s/{k}-p1", who="p1", sec=b - a, dots=dots, held=1, marks=[d[:4] for d in dots])]))
+    return dict(people=["Ben"], data=[dict(id="", label="Sunday", songs=songs, fair=dict(people={}))])
+
+
+def test_notes_and_decisions_stay_with_their_moment(tmp_path):
+    """songs in setup.txt were moved, deleted, renamed or swapped: a line belongs to a moment in the recording, not to the number of a song"""
+    for n, (new, lost) in enumerate((
+        ([SONGS[0], ("Grace", 27, 60), *SONGS[2:]], 0),
+        ([SONGS[0], ("Grace", 30.4, 60), *SONGS[2:]], 0),
+        (SONGS[1:], 1),
+        ([SONGS[0], ("Amazing", 30, 60), *SONGS[2:]], 0),
+        ([SONGS[0], ("Hosanna", 30, 60), ("Grace", 70, 100), SONGS[3]], 0),
+        ([("3", 0, 20), ("305", 30, 60), ("305", 70, 100), ("4", 110, 140)], 0),  # hymns by their numbers
+        ([("All", 0, 60), ("Rest", 60, 82.6), ("End", 82.6, 140)], 0),
+    )):
+        s = website.Site(tmp_path / str(n))
+        s.add(empty_report(tmp_path / f"{n} report"), "Sunday")
+        (s.folder / "cache").mkdir()
+        said, old, ids = [], with_songs(SONGS), {"Ben": "p1"}
+        leader_notes.add(s.folder, old, "s/4-p1", 30.9, "at 140.9 | and more")  # a second after the end is allowed
+        for k, g in enumerate(old["data"][0]["songs"]):
+            leader_notes.add(s.folder, old, f"s/{k + 1}-p1", 12.6, f"at {g['span'][0] + 12.6:.1f} | and more")
+        mark = "Sunday | Ben | {} {} | 0:12.6 | this mark is wrong | taken away\n"
+        (s.folder / "answers.txt").write_text("".join(mark.format(k, a) for k, (a, _, _) in enumerate(SONGS, 1)), encoding="utf-8")
+        old["data"][0]["id"] = s.id(s.services[0][1])
+        assert website.follow(s, old, said.append) and not (s.folder / "notes.txt.before").exists()
+        for _ in range(2):  # the second time there is nothing to move
+            state = with_songs(new)
+            state["data"][0]["id"] = old["data"][0]["id"]
+            website.follow(s, state, said.append)
+        assert len(said) == 2 * lost and all("line" in q and "not in any song" in q for q in said), said
+        said.clear()
+        leader_notes.put(s.folder, state["data"], ids, said.append)
+        answers.put(s.folder, state["data"], ids, said.append)
+        songs = state["data"][0]["songs"]
+        notes = [(round(g["span"][0] + q["t"], 1), q["text"]) for g in songs for q in g["tracks"][0].get("notes", [])]
+        assert not said and len(notes) == 5 - lost and all(text == f"at {t} | and more" for t, text in notes), (notes, said)
+        assert not any(g["tracks"][0]["marks"] for g in songs) and sum(len(g["tracks"][0].get("wrong", [])) for g in songs) == 4 - lost
+        assert "0:12.6 | at 12.6" in (s.folder / "notes.txt.before").read_text(encoding="utf-8")
+
+
+def test_songs_that_overlap_keep_their_own_notes():
+    """a title was corrected in the third song, and a mark at the end of the first one went to the second"""
+    songs = lambda *rows: [dict(title=t, span=[a, b]) for t, a, b in rows]
+    old = songs(("One", 0, 100), ("Two", 95, 200), ("Thre", 210, 300), ("Four", 300.5, 400))
+    note, mark = "Sunday | {} | Ben | {} | Breathe", "Sunday | Ben | {} | {} | this mark is wrong | taken away"
+    at = lambda new, n, time: (leader_notes.move(note.format(old[n - 1]["title"], time), old, new), answers.move(mark.format(f"{n} {old[n - 1]['title']}", time), old, new))
+    there = lambda title, n, time: (note.format(title, time), mark.format(f"{n} {title}", time))
+
+    new = songs(("One", 0, 100), ("Two", 95, 200), ("Three", 210, 300), ("Four", 300.5, 400))
+    for n, time in ((1, "1:37.0"), (1, "1:40.8"), (2, "0:02.0"), (4, "0:03.0")):
+        assert at(new, n, time) == there(old[n - 1]["title"], n, time)
+    assert at(new, 3, "1:30.8") == there("Three", 3, "1:30.8")  # a second after its end, where the next one has begun
+    assert at(new[1:], 2, "0:02.0") == there("Two", 1, "0:02.0") and at(new[1:], 1, "1:37.0") == there("Two", 1, "0:02.0")
+    assert at(songs(("One", 3, 100), ("Two", 95, 200)), 1, "1:37.0") == there("One", 1, "1:34.0")  # it starts later
+    assert at(songs(("One", 0, 96), ("Two", 95, 200)), 1, "1:36.5") == there("Two", 2, "0:01.5")  # it ends before that now
+    assert at(songs(("Two", 0, 100), ("One", 95, 200)), 1, "1:37.0") == there("Two", 1, "1:37.0")  # the two titles were swapped
+
+
+def test_a_song_that_starts_later_after_all(week):
+    """the same with the real programs"""
+    home, conf = week / "recordings site", week / "week report" / "setup.txt"
+    assert tool("make_site.py", "--site", home).returncode == 0
+    marks = [m[0] for m in pages(home)["Ben"][1]["data"][0]["songs"][0]["tracks"][0]["marks"]]
+    (home / "notes.txt").write_text("week | One | Ben | 0:09.5 | Breathe\n", encoding="utf-8")
+    (home / "answers.txt").write_text(f"week | Ben | 1 One | 0:{marks[-1]:04.1f} | this mark is wrong | taken away\n", encoding="utf-8")
+    conf.write_text(conf.read_text(encoding="utf-8").replace("0:00-0:16 One", "0:02-0:16 First"), encoding="utf-8")
+    for call in (["analyze.py", week / "week", "--no-piano-model"], ["make_site.py", "--site", home]):
+        r = tool(*call)
+        assert r.returncode == 0 and ".txt line" not in r.stdout, r.stdout + r.stderr
+    song = pages(home)["Ben"][1]["data"][0]["songs"][0]
+    assert song["title"] == "First" and "span" not in song and [n["t"] for n in song["tracks"][0]["notes"]] == [7.5]
+    assert marks[-1] >= 2 and [w["state"] for w in song["tracks"][0]["wrong"]] == ["agree"] and round(marks[-1] - 2, 1) not in [m[0] for m in song["tracks"][0]["marks"]]
+
+
+def test_a_wrong_time_that_is_corrected_again_brings_the_lines_back(tmp_path):
+    """a typing mistake in setup.txt switched notes and decisions off for good"""
+    s = website.Site(tmp_path / "site")
+    s.add(empty_report(tmp_path / "report"), "Sunday")
+    (s.folder / "cache").mkdir()
+    notes, sent = s.folder / "notes.txt", s.folder / "answers.txt"
+    notes.write_text("# mine | One\nSunday | Talk | Ben | 0:12.6 | Lovely\nSunday | Grace | Ben | 0:12.6 | Breathe | and more\n", encoding="utf-8")
+    sent.write_text("Sunday | Ben | could hear themselves: no\nSunday | Ben | 2 Grace | 0:12.6 | this mark is wrong | taken away\n", encoding="utf-8")
+    words = lambda: (notes.read_text(encoding="utf-8"), sent.read_text(encoding="utf-8"))
+    before, said, ids = words(), [], {"Ben": "p1"}
+
+    def check(*rows, label="Sunday"):
+        said.clear()
+        s.services = [(label, s.services[0][1])]
+        state = with_songs(rows)
+        state["data"][0].update(id=s.id(s.services[0][1]), label=label)
+        website.follow(s, None, said.append)  # as make_site.py does at the start
+        website.follow(s, state, said.append)
+        leader_notes.put(s.folder, state["data"], ids, said.append)
+        answers.put(s.folder, state["data"], ids, said.append)
+        songs = state["data"][0]["songs"]
+        shown = [(round(g["span"][0] + q["t"], 1), q["text"]) for g in songs for q in g["tracks"][0].get("notes", [])]
+        return shown, sum(len(g["tracks"][0]["marks"]) for g in songs)
+
+    talk, lovely = SONGS[0], (12.6, "Lovely")
+    whole = ([lovely, (42.6, "Breathe | and more")], 1)  # the mark in Talk
+    assert check(talk, ("Grace", 30, 60)) == whole and words() == before and not said
+    assert check(talk, ("Grace", 50, 60)) == ([lovely], 1) and len(said) == 2 and all("not in any song" in q for q in said)
+    assert check(talk, ("Grace", 49, 60)) == ([lovely], 1) and not said  # still wrong
+    assert check(talk, ("Grace", 30, 60)) == whole and words() == before and not said
+
+    # back at another place, in a service that has another name by now
+    check(talk, ("Grace", 50, 60))
+    assert check(talk, ("Grace", 50, 60), label="January 6") == ([lovely], 1)
+    assert check(talk, ("Amazing", 32, 60), label="January 6") == whole and not said
+    assert "\nJanuary 6 | Amazing | Ben | 0:10.6 | Breathe | and more\n" in words()[0]
+
+    # the leader wrote the line in another way, or deleted it: it stays as it is
+    check(talk, ("Grace", 50, 60), label="January 6")
+    notes.write_text(words()[0].replace("Breathe", "Breathe here"), encoding="utf-8")
+    sent.write_text("", encoding="utf-8")
+    assert check(talk, ("Grace", 30, 60), label="January 6") == ([lovely], 2) and "# January 6 | Amazing | Ben | 0:10.6 | Breathe here" in words()[0]
+    assert json.loads((s.folder / "cache" / "state").read_text(encoding="utf-8"))["off"] == []
+
+
+def test_a_name_that_is_used_again(two):
+    """notes about last year's Easter were shown on the new one"""
+    home = two / "recordings site"
+    write_to_ben(home)
+    old = (home / "notes.txt").read_text(encoding="utf-8").splitlines()
+    conf = home / "site.txt"
+    due(home, "week")
+    conf.write_text(conf.read_text(encoding="utf-8").replace("\ndelete after = 100 days\n", "\n", 1), encoding="utf-8")
+    shutil.copytree(two / "week report", two / "new report")
+    (two / "next").rename(two / "away")
+    (home / "cache" / "state").rename(home / "state")
+    assert tool("make_site.py", "--site", home, "--delete-old").returncode == 1  # nothing is deleted yet
+    assert (home / "notes.txt").read_text(encoding="utf-8").splitlines() == old
+    (home / "state").rename(home / "cache" / "state")
+    (two / "away").rename(two / "next")
+    r = tool("make_site.py", two / "new report", "--label", "week", "--delete-old", "--site", home)
+    assert r.returncode == 0 and "left out" not in r.stdout and "from before" not in r.stdout, r.stdout + r.stderr
+    now = by_service(home)
+    assert now["week"][0] == 1 and now["week"][1:3] == ([], []) and now["next"][1:3] == ([(2, "For next | and more")], ["no"])
+    lines = (home / "notes.txt").read_text(encoding="utf-8").splitlines()
+    assert lines == [f"# {q}" if q.startswith("week") else q for q in old]
+
+    # a report that was only moved: its line is deleted by hand and it is added again. The notes come back, and the program says so
+    (two / "next report").rename(two / "moved report")
+    conf.write_text(re.sub(r"(?m)^next = .*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    r = tool("make_site.py", two / "moved report", "--label", "next", "--site", home)
+    assert r.returncode == 0 and "hold 3 line(s) for next from before" in r.stdout and by_service(home)["next"][:3] == now["next"][:3], r.stdout + r.stderr
+
+
+def test_what_was_written_about_the_last_service(week):
+    home = week / "recordings site"
+    (home / "notes.txt").write_text("week | One | Ben | 0:02 | Breathe\n", encoding="utf-8")
+    due(home, "week")
+    assert tool("make_site.py", "--site", home, "--delete-old").returncode == 0
+    assert (home / "notes.txt").read_text(encoding="utf-8") == "# week | One | Ben | 0:02 | Breathe\n"
+
+
+def test_an_older_service_that_is_added_later(two):
+    """the new one goes on top and counts as the latest, so a page said that it got worse when it got better"""
+    home = two / "recordings site"
+    conf = home / "site.txt"
+    for name, state in (("week", 1), ("next", 0)):  # Ben: a bad day, then a good one
+        f = two / f"{name} report" / "results.json"
+        found = json.loads(f.read_text(encoding="utf-8"))
+        note = next(u for u in found["voice_notes"] if u["who"] == "Ben")
+        found["voice_notes"] += [dict(note, a=3 * k, b=3 * k + 1, len=1.0, state=state, off=-60 * state) for k in range(60)]
+        f.write_text(json.dumps(found), encoding="utf-8")
+    conf.write_text(re.sub(r"(?m)^week = .*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+
+    def make(*args):
+        r = tool("make_site.py", *args, "--site", home)
+        assert r.returncode == 0, r.stderr
+        v = pages(home)["Ben"][1]
+        return {s["label"]: s["fair"]["people"][v["me"]].get("than") for s in v["data"]}, "Latest service:" in r.stdout, r.stdout
+
+    than, hint, said = make(two / "week report")
+    assert than == {"week": "more", "next": None} and hint and "Latest service:        week." in said and "move its line down under [services]" in said
+    text = conf.read_text(encoding="utf-8")
+    line = re.search(r"(?m)^week = /.*\n", text)[0]
+    conf.write_text(text.replace(line, "").replace("\n\n[links]", f"\n{line}\n[links]"), encoding="utf-8")
+    assert make(two / "week report")[:2] == ({"next": "less", "week": None}, False)  # and it stays there
+    assert "counts as the latest" in conf.read_text(encoding="utf-8")
+    assert "Latest service" not in tool("make_site.py", two / "week report", "--site", two / "a new site").stdout
+
+
+# ---- what the pages show, drawn without a browser --------------------------------------------------------------------------
+
+BROWSER = r"""
+const any=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':any,set:()=>true,apply:()=>any,construct:()=>any});
+const {js,data,hash,stored,taps}=JSON.parse(require('fs').readFileSync(0,'utf8')),on={},app={insertAdjacentHTML(){}},sent=[];
+const document={querySelector:s=>s==='.app'?app:any,querySelectorAll:()=>[],addEventListener:(k,f)=>on[k]=f};
+const localStorage={getItem:()=>stored,setItem:(k,v)=>out.stored=v},out={stored,sent},location={hash,pathname:'/',href:'http://here/'};
+new Function('document','localStorage','location','Audio','IntersectionObserver','history','addEventListener','scrollTo','scrollY','innerWidth','navigator',js+';return show')(
+ document,localStorage,location,any,any,{},()=>{},()=>{},0,1000,{share:async d=>{sent.push(d.text)}})(data);
+(async()=>{for(const dataset of taps){const b={tagName:'BUTTON',dataset};on.click({target:{closest:s=>s==='a,button'?b:null}});await 0}
+console.log(JSON.stringify({...out,html:app.innerHTML}))})()
+"""
+drawing = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+
+
+def drawn(data, hash="", stored=None, taps=()):
+    """what site.js writes into a page: dict(html, stored, sent). stored: what the phone keeps. taps: the data of buttons, one after the other"""
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    ask = json.dumps(dict(js=js, data=data, hash=hash, stored=stored, taps=taps))
+    r = subprocess.run(["node", "-e", BROWSER], input=ask, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+@pytest.fixture
+def later(two):
+    """a site with the older service alone. The function adds the next one, where Anna and Cara are missing and Dan is new"""
+    home = two / "recordings site"
+    conf = home / "site.txt"
+    conf.write_text(re.sub(r"(?m)^next = .*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    assert tool("make_site.py", "--site", home).returncode == 0
+
+    def add():
+        r = tool("make_site.py", two / "next report", "--label", "next", "--site", home)
+        assert r.returncode == 0, r.stderr
+
+    return home, add
+
+
+def test_a_page_that_is_open_still_knows_who_is_who_after_the_next_service(later):
+    """a note for Anna was saved for Ben, because he was the first person now"""
+    home, add = later
+    mine = lambda: {n: [t["id"] for s in v["data"] if s["label"] == "week" for g in s["songs"] for t in g["tracks"]] for n, (_, v) in pages(home).items()}
+    before = mine()
+    with opened(home) as (_, ask, note):
+        add()
+        assert ask(note("Anna"))[0] == 200
+    assert {n: i for n, i in mine().items() if n != "Dan"} == before and len(pages(home)) == 4
+    assert {n: [q[1] for q in by_service(home, n).values() if q[1]] for n in pages(home)} == dict(Anna=[[(1, "Lovely")]], Ben=[], Cara=[], Dan=[])
+
+
+@drawing
+def test_answers_wait_on_the_phone_until_they_are_sent(later):
+    home, add = later
+    v = pages(home)["Ben"][1]
+    t = v["data"][0]["songs"][0]["tracks"][0]
+    at = [m[0] for m in t["marks"]]
+    tap = dict(wm=t["id"], at=str(at[0]))
+    page = drawn(v, stored="{}", taps=[tap])
+    line = f"week | Ben | 1 One | 0:{at[0]:04.1f} | this mark is wrong"
+    add()
+    v, here = pages(home)["Ben"][1], t["id"].rpartition("-")[0]
+    old = json.dumps(dict(wrong=[[f"{here}-p2", at[0]], [f"{here}-p3", at[0]]], sent=[]))  # tapped before people had ids that stay
+    for stored in (page["stored"], old):
+        assert "1 answer not sent yet" in drawn(v, stored=stored)["html"]
+        now = drawn(v, stored=stored, taps=[dict(out="")])
+        assert now["sent"] == [line] and "Sent to your leader" in drawn(v, stored=now["stored"])["html"]
+        assert json.loads(drawn(v, stored=stored, taps=[tap])["stored"])["wrong"] == []  # Undo
+    old = json.dumps(dict(wrong=[[f"{here}-p2", at[0]]], sent=[f"{here}-p2 {at[0]:g}"]))
+    assert "Sent to your leader" in drawn(v, stored=old)["html"]
+
+
+@drawing
+def test_a_song_without_any_sound(week):
+    """a wrong time in setup.txt made the whole page of the leader blank"""
+    home, conf = week / "recordings site", week / "week report" / "setup.txt"
+    for n, f in dict(Anna=220, Ben=330, Cara=440).items():  # only a hiss at the start
+        x = voice(f, int(f))
+        sf.write(week / "week" / f"{n}.wav", np.concatenate([x[: 48000 * 12] * 1e-3, x]), 48000)
+    text = conf.read_text(encoding="utf-8")
+    conf.write_text(text.replace("0:00-0:16 One", "0:00-0:11 Talk\n0:12-0:28 One\n0:40-0:55 Two"), encoding="utf-8")
+    (week / "week report" / "results.json").unlink()  # another recording
+    r = tool("analyze.py", week / "week", "--no-piano-model")
+    line = next(n for n, q in enumerate(conf.read_text(encoding="utf-8").splitlines(), 1) if "Two" in q)
+    assert r.returncode == 1 and f"setup.txt line {line}: this song starts at 0:40, but the recording ends at 0:28." in r.stderr, r.stdout + r.stderr
+    conf.write_text(conf.read_text(encoding="utf-8").replace("0:40-0:55 Two\n", ""), encoding="utf-8")
+    for call in (["analyze.py", week / "week", "--no-piano-model"], ["make_site.py", "--site", home]):
+        r = tool(*call)
+        assert r.returncode == 0, r.stderr
+    assert "week: song 1, Talk at 0:00, holds no sound" in r.stdout and "song 2" not in r.stdout
+    lead = leads(home)
+    songs = lead["data"][0]["songs"]
+    assert [len(g["tracks"]) for g in songs] == [0, 4]
+    for hash in ("", "#people", f"#{songs[1]['id']}/everyone"):
+        html = drawn(lead, hash)["html"]
+        assert "Talk" not in html and ("People" in html if "people" in hash else f'href="#{songs[1]["id"]}/' in html)
+
+
+def test_what_a_messenger_puts_in_front_and_a_change_of_mind(tmp_path):
+    state, ids = one_service("Sunday, January 6"), {"Ben": "p1"}
+    data = [dict(one_service("January 6")["data"][0], id="t"), *state["data"]]  # one name ends like the other
+    heard, mark = "Sunday, January 6 | Ben | could hear themselves: ", "Sunday, January 6 | Ben | 1 One | 0:02.0 | this mark is wrong"
+    said, file = [], tmp_path / "answers.txt"
+    lines = lambda: [q for q in file.read_text(encoding="utf-8").splitlines() if not q.startswith("#")]
+    paste = lambda text: answers.paste(tmp_path, data, ids, text, lambda *q: said.append(q))
+    assert paste(f"[9:14 PM, 1/6/2030] Ben | sound: {heard}a little\n> {mark}") == 2 and lines() == [f"{heard}a little", mark] and not said
+    assert paste(f"{heard}a little\n[9:15 PM] Ben: {mark}") == 0
+    assert [paste(heard + q) for q in ("no", "no", "a little")] == [1, 0, 1]
+    assert paste("Ben: january 6 | Ben | could hear themselves: no") == 1
+    for name in ("Youth - January 6", "Youth: January 6"):
+        with pytest.raises(ValueError, match=f"no service on the site is called {name}"):
+            paste(f"{name} | Ben | could hear themselves: yes")
+    fronts = ["", "> ", "\u200e[06.01.30, 21:14:05] B. Smith: ", "> [9:14 PM] Ben: ", "1/6/30, 9:14\u202fPM - Ben S: ", "06.01.2030, 21:14 - Ben: ", "Ben, [1/6/2030 9:14 PM]: "]
+    bare = lambda name: [answers._bare(f"{q}{name} | Ben | x", data, ids) for q in fronts]
+    assert answers._bare("[9:14 PM] January 6 | Ben | x", data, ids) == "January 6 | Ben | x"
+    assert set(bare("January 6")) == {"January 6 | Ben | x"} and set(bare("Sunday, January 6")) == {"Sunday, January 6 | Ben | x"}
+    for name in ("Youth - January 6", "Youth: January 6", "Youth, January 6", "Youth (January 6", "Youth > January 6", "Youth 2: January 6"):
+        assert not any(q.startswith("January 6") for q in bare(name)), name  # another service, that is renamed or not here any more
+
+    answers.settle(tmp_path, answers.parse(mark, data, ids)["id"], keep=False)
+    now = json.loads(json.dumps(data))
+    answers.put(tmp_path, now, ids, said.append)
+    assert [s.get("heard") for s in now] == [{"p1": "no"}, {"p1": "some"}] and not said
+    assert [len(s["songs"][0]["tracks"][0]["marks"]) for s in now] == [1, 0]
+
+    # a service that is not here any more is not taken for one that is, and the good line is kept
+    was = lines()
+    assert paste(f"Hi!\nFriday, {heard[8:]}yes\n{heard}yes") == 1 and lines() == [*was, f"{heard}yes"]
+    assert said == [("Friday, January 6 | Ben | could hear themselves: yes", "no service on the site is called Friday, January 6")]
+
+
+def test_lines_that_were_not_understood_are_shown(desk):
+    home, ask, _ = desk
+    status, said = ask(dict(do="answers", text="week | Ben | could hear themselves: no\nweek | Dan | could hear themselves: no"))
+    assert status == 200 and json.loads(said)["left"] == [["week | Dan | could hear themselves: no", "nobody on the site is called Dan"]]
+    assert by_service(home)["week"][2] == ["no"]
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    assert "if(!b.left.length)return location.reload()" in js and "'Not understood: '+x[1]" in js
+
+
+@drawing
+def test_what_is_wrong_in_site_txt_is_said_in_russian_too(tmp_path):
+    """the page with the notes shows it. What has to be typed stays as it is"""
+    s, said = website.Site(tmp_path / "site"), []
+    s.save()
+    text = s.conf.read_text(encoding="utf-8")
+    top, count = lambda q: text.replace("\n[site]\n", f"\n[site]\n{q}\n"), len(text.splitlines())
+    for new in (
+        top("delete after = soon"), top("colour = blue"), text.replace("= English\n\n", "= German\n\n"), text.replace(s.password, "short"), text + "half a li\n",
+        text + "January 6 = today\n", text.replace("\n[services]\n", "\n[services]\nA = /a\nA = /b\n"),
+    ):  # fmt: skip
+        s.conf.write_text(new, encoding="utf-8")
+        with pytest.raises(SystemExit) as e:
+            website.Site(s.folder)
+        said.append(str(e.value))
+    assert len(set(said)) == 7 and f"site.txt line {count + 1}: write it as: something = something" in said
+    js = re.fullmatch(r"<script>(.*)</script>", website_page.russian(), re.S)[1]
+    run = r"""const any=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':k===Symbol.iterator?()=>[][Symbol.iterator]():any,set:()=>true,apply:()=>any,construct:()=>any});
+const {js,said}=JSON.parse(require('fs').readFileSync(0,'utf8')),window={prompt:m=>m};
+new Function('window','document','localStorage','navigator','MutationObserver',js)(window,any,{getItem:()=>'ru'},{},any);
+console.log(JSON.stringify(said.map(s=>window.prompt(s))))"""
+    r = subprocess.run(["node", "-e", run], input=json.dumps(dict(js=js, said=said)), capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    now = json.loads(r.stdout)
+    assert f"site.txt, строка {count + 1}: напишите так: something = something" in now, now
+    for a, b in zip(said, now):
+        english = re.sub(r"site\.txt|something = something|delete after = 90 days|colour = blue|languages|English|Russian", "", b)
+        assert a != b and not re.search("[A-Za-z]", english), b
+
+
+start = lambda k: 100.004321 + k * 1.25 + 1.5 * (k // 4) + 30 * (k // 32)  # four notes in a breath
+
+
+def sung(bad):
+    """64 notes of each of four singers in two songs, off where bad says so: {name: numbers of notes}"""
+    return [dict(who=w, part="voices", song=k // 32, a=start(k), b=start(k) + 1, len=1.0, key=0,
+                 target=57 + 3 * i + (0, 2, 4, 5, 7, 4, 2, 9)[(k * k // 3 + 5 * k * (k // 32)) % 8], off=-60.0 if k in bad.get(w, ()) else 3.0, state=int(k in bad.get(w, ())))
+            for i, w in enumerate(("Anna", "Ben", "Cara", "Dan")) for k in range(64)]  # fmt: skip
+
+
+def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
+    """as if the note had been unclear from the start: the ranges, who stands apart, both services and the practice page"""
+    off = {k for k in range(64) if k % 4 == 1}
+    days = {"late": sung(dict(Ben=off, Anna={2, 20}, Cara={10, 60}, Dan={40})), "early": sung(dict(Ben={1, 5}, Cara={9})), "first": sung(dict(Dan={3}))}
+    songs, looks = [("One", 99, 152), ("Two", 181, 234)], []
+    s = website.Site(tmp_path / "site")
+    for day in reversed(days):
+        s.add(empty_report(tmp_path / day), day)
+    x = np.random.default_rng(1).normal(0, 0.1, 24000 * 54).astype(np.float32)
+    made = tmp_path / "made.html"
+    made.write_text(practice_page.page(practice_page.song("One", "Ben", x, 99, [u for u in days["late"] if u["song"] == 0])), encoding="utf-8")
+
+    def read(site, label, report, say):
+        N, names = days[label], ["Anna", "Ben", "Cara", "Dan"]
+        found = dict(voice_notes=N, melody_notes=[], places=[], songs=[dict(start=a) for _, a, _ in songs])
+        tracks = lambda i: [dict(who=w, file=f"a/{label}{i}{w}.m4a", wave="0", sec=53.0, **website.dots(found, w, i)) for w in names]
+        data = [dict(title=t, span=[a, b], clock="1:39", dur=53.0, tracks=tracks(i)) for i, (t, a, b) in enumerate(songs)]
+        if label == "late":
+            data[0]["tracks"][1]["practice"] = [str(made), "page.html"]
+        share = {w: website.fair.share([u for u in N if u["who"] == w]) for w in names}
+        people = {w: dict(n=q["n"], k=q["k"], lo=q["low"], hi=q["high"], sings=True) for w, q in share.items()}
+        service = dict(old=False, id=site.id(report), label=label, songs=data, reports=[], fair=dict(apart=website.fair.stand_apart(N), people=people))
+        return service, names, N, [dict(title=t, span=(a, b), notes=[u for u in N if u["song"] == i]) for i, (t, a, b) in enumerate(songs)]
+
+    monkeypatch.setattr(website, "read_service", read)
+    real = website.fair.stand_apart
+    monkeypatch.setattr(website.fair, "stand_apart", lambda *a: looks.append(1) or real(*a))
+
+    def shown():
+        """everything on the pages apart from the answers themselves"""
+        lead = json.loads(json.dumps(website.write(s)))
+        all_ = [lead, *(v for _, v in sorted(pages(s.folder).values()))]
+        assert not any("held" in d or "4321" in json.dumps(d) for v in all_ for d in (v, *v["data"]))  # what is kept to count again is only in cache/state
+        for t in (t for v in all_ for d in v["data"] for g in d["songs"] for t in g["tracks"]):
+            t.pop("wrong", None)
+            assert not t.pop("again", None)  # the places that go wrong every time: none here
+        return [v["data"] for v in all_]
+
+    def lines():
+        html = next((s.up / "p").glob("*/page.html")).read_text(encoding="utf-8")
+        return [n[4] for q in json.loads(re.search(r'id="data" type="application/json">(.*?)</script>', html, re.S)[1])["lines"] for n in q["notes"]]
+
+    website.build(s, lambda *a: None)
+    before, late = shown(), lambda v: v[0][0]
+    ben = s.short("Ben")
+    both = lambda v: [len(x["again"]) for d in v[0] for g in d["songs"] for t in g["tracks"] if t["who"] == ben for x in t["then"]]
+    assert late(before)["fair"]["apart"] == {ben: "more"} and late(before)["fair"]["people"][ben]["than"] == "more" and sum(both(before)) == 4
+    assert lines() == [int(k in off) for k in range(32)]
+
+    for gone in ({5}, off - {1, 33}):
+        row = lambda k: f"late | Ben | {k // 32 + 1} {songs[k // 32][0]} | 0:{start(k) - songs[k // 32][1]:04.1f} | this mark is wrong | taken away"
+        (s.folder / "answers.txt").write_text("\n".join(map(row, sorted(gone))) + "\n", encoding="utf-8")
+        now = shown()
+        count = len(looks)
+        assert shown() == now and len(looks) == count  # counted once, not at every save
+        assert lines() == [2 if k in gone else int(k in off) for k in range(32)]
+        q, page = late(now)["fair"]["people"][ben], made.read_text(encoding="utf-8")
+        assert (q["n"], q["k"]) == (64 - len(gone), 16 - len(gone)) and q["lo"] <= 100 * q["k"] / q["n"] <= q["hi"] and '"away"' not in page
+        assert sum(both(now)) == 2
+        if len(gone) > 1:
+            assert late(now)["fair"]["apart"] == {} and "than" not in q
+        kept, days["late"] = days["late"], [dict(u, state=2) if u["who"] == "Ben" and k - 64 in gone else u for k, u in enumerate(days["late"])]
+        (s.folder / "answers.txt").rename(s.folder / "sent")
+        website.build(s, lambda *a: None)
+        assert shown() == now
+        days["late"] = kept
+        website.build(s, lambda *a: None)
+        assert shown() == before
+
+    (s.folder / "answers.txt").write_text((s.folder / "sent").read_text(encoding="utf-8"), encoding="utf-8")
+    assert shown() == now and 2 in lines()
+    (s.folder / "answers.txt").write_text((s.folder / "sent").read_text(encoding="utf-8").replace("taken away", "kept"), encoding="utf-8")
+    assert shown() == before and lines() == [int(k in off) for k in range(32)]  # the leader put them back
+
+    old = tmp_path / "old.html"
+    old.write_text(re.sub(r'"at": [\d.]+, ', "", made.read_text(encoding="utf-8")), encoding="utf-8")
+    was = old.read_bytes()
+    practice_page.take_away(old, [100.0 + k for k in range(54)])
+    assert old.read_bytes() == was and b'"at"' not in was
+
+    # services that leave before the site is made again, also on a site from before, which has nothing to count with
+    (s.folder / "sent").rename(s.folder / "answers.txt")
+    f = s.folder / "cache" / "state"
+    for day, kept in (("first", 2), ("early", 0)):
+        state = json.loads(f.read_text(encoding="utf-8"))
+        if not kept:
+            del state["held"]
+            f.write_text(json.dumps(state), encoding="utf-8")
+        s.take_off([day])
+        assert website.catch_up(s) == [] and len(json.loads(f.read_text(encoding="utf-8")).get("held", {})) == kept
+        assert late(shown())["fair"]["people"][ben]["k"] == 2

@@ -2,6 +2,7 @@
 // Addresses after the #: a service, a service with song and voice, people, or person/ID/SERVICE. So the browser's Back button works.
 const $=(s,r)=>(r||document).querySelector(s),$$=(s,r)=>[...(r||document).querySelectorAll(s)];
 function show(D){
+D.data.forEach(S=>S.songs=S.songs.filter(g=>g.tracks.length)); // no microphone played in it. The ids of the others hold their number
 const A=new Audio(),L=D.lead;A.preload='metadata';
 if(L&&!D.here)D.links=Object.fromEntries(Object.keys(D.pages).map(i=>[i,new URL(D.pages[i].replace('index.html',''),location.href.split('#')[0]).href]));
 const svg=p=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+p+'"/></svg>',PL=svg('M7 4v16l13-8z'),PA=svg('M6 4h4v16H6zM14 4h4v16h-4z'),GO='<svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l8 8-8 8-1.6-1.6L12.800 12 6.400 5.600z"/></svg>',UP=svg('M16 4l-8 8 8 8 1.600-1.600L11.200 12l6.400-6.400z');
@@ -79,16 +80,18 @@ let NT=D.data.flatMap(S=>S.songs.flatMap(g=>g.tracks.flatMap(t=>(t.notes||[]).ma
 const card=(n,song)=>{const o=T[n.track];return '<div class="ln"><p>'+E(n.text)+'</p><small>'+(L&&view?E(NM(o.t.who))+', ':'')+(song?E(o.g.title)+', ':'')+'at '+ck(n.t)+'</small><div class="fx"><button class="btn" data-ln="'+E(n.track)+'" data-at="'+n.t+'">Play it</button>'+(D.write?'<button class="btn" data-del="'+n.id+'">Delete</button>':'')+'</div></div>'};
 const written=(a,song,head)=>a.length?'<section class="lns"><h2>'+head+'</h2>'+[...a].sort((p,q)=>p.t-q.t).map(n=>card(n,song)).join('')+'</section>':'';
 const mine1=()=>{const{g,t}=view;return written(NT.filter(n=>n.track===t.id||(L&&t.who==='everyone'&&T[n.track].g===g)),false,L?'Your notes here':'From your leader')};
-const post=async q=>{let r,b;try{r=await fetch('/notes',{method:'POST',headers:{'content-type':'application/json','x-key':D.write},body:JSON.stringify(q)});b=await r.json()}catch(e){throw Error('This did not go through. Is make_site.py still running?')}if(!r.ok)throw Error(b.error);NT=b;if(view)redo();else{moved='stay';draw()}};
+const post=async q=>{let r,b;try{r=await fetch('/notes',{method:'POST',headers:{'content-type':'application/json','x-key':D.write},body:JSON.stringify(q)});b=await r.json()}catch(e){throw Error('This did not go through. Is make_site.py still running?')}if(!r.ok)throw Error(b.error);NT=b.notes;if(view)redo();else{moved='stay';draw()}return b};
 function write(after,id,at){const old=$('.wf');if(old)old.remove();A.pause();const o=T[id],f=document.createElement('form');f.className='wf';f.innerHTML='<label for="wx">Note for '+E(NM(o.t.who))+', at '+ck(at)+'</label><textarea id="wx" maxlength="500" required placeholder="Breathe before this line"></textarea><p class="err" role="alert"></p><div><button class="btn yes">Save</button><button type="button" class="btn no">Cancel</button></div><p class="soft">Only '+E(NM(o.t.who))+' and you can see it, once the site is online again.</p>';
  after.after(f);const x=$('textarea',f),b=$('button',f);x.focus();f.scrollIntoView({block:'nearest'});$('.no',f).onclick=()=>f.remove();
  f.onsubmit=async e=>{e.preventDefault();if(b.disabled)return;b.disabled=true;b.textContent='Saving';try{await post({do:'add',track:id,t:at,text:x.value})}catch(q){$('.err',f).textContent=q.message;b.disabled=false;b.textContent='Save'}}}
 // what people send back. There is no server to take an answer, so the page keeps it on this phone and writes a short text to send to the leader
-const KEEP='answers '+location.pathname,SAID=(()=>{try{return JSON.parse(localStorage.getItem(KEEP))||{}}catch(e){return{}}})();SAID.heard=SAID.heard||{};SAID.wrong=SAID.wrong||[];SAID.sent=SAID.sent||[];
-const HEARD={yes:'Yes',some:'A little',no:'No'},HL={yes:'could hear themselves',some:'could hear themselves only a little',no:'could not hear themselves'},bar1=s=>s.replace(/\|/g,'/').trim();let ch9=null;
-const own2=t=>t.who!=='everyone'&&t.who!=='stream',wrongAt=(t,s)=>(t.wrong||[]).find(w=>Math.abs(w.t-s)<.06),mineAt=(t,s)=>SAID.wrong.some(w=>w[0]===t.id&&w[1]===s);
-const lines=()=>L?[]:D.data.flatMap(S=>[...(SAID.heard[S.id]&&SAID.heard[S.id]!==(S.heard||{})[D.me]?[[S.id+' '+SAID.heard[S.id],bar1(S.label)+' | '+bar1(NM(D.me))+' | could hear themselves: '+HEARD[SAID.heard[S.id]].toLowerCase()]]:[]),
- ...S.songs.flatMap(g=>g.tracks.flatMap(t=>SAID.wrong.filter(w=>w[0]===t.id&&!wrongAt(t,w[1])&&t.dots.some(d=>d[0]===w[1]&&d[4]===1)).map(w=>[w.join(' '),[bar1(S.label),bar1(NM(D.me)),g.id.split('/')[1]+' '+bar1(g.title),ck(w[1])+'.'+Math.round(w[1]*10)%10,'this mark is wrong'].join(' | ')])))]);
+const KEEP='answers '+location.pathname,SAID=(()=>{try{return JSON.parse(localStorage.getItem(KEEP))||{}}catch(e){return{}}})();SAID.heard=SAID.heard||{};
+// a mark is kept by service and song, without the person at the end of a track's id: that part was another one after every new service once
+const bare=s=>s.replace(/-p\w+(?= |$)/,'');SAID.wrong=(SAID.wrong||[]).map(w=>[bare(w[0]),w[1]]).filter((w,i,a)=>i===a.findIndex(v=>v.join()===w.join()));SAID.sent=(SAID.sent||[]).map(bare);
+const HEARD={yes:'Yes',some:'A little',no:'No'},HL={yes:'could hear themselves',some:'could hear themselves only a little',no:'could not hear themselves'},bar1=s=>s.replace(/\|/g,'/').trim(),day1=s=>bar1(s).replace(/^[# ]+/,'');let ch9=null;
+const own2=t=>t.who!=='everyone'&&t.who!=='stream',wrongAt=(t,s)=>(t.wrong||[]).find(w=>Math.abs(w.t-s)<.06),mineAt=(t,s)=>SAID.wrong.some(w=>w[0]===bare(t.id)&&w[1]===s);
+const lines=()=>L?[]:D.data.flatMap(S=>[...(SAID.heard[S.id]&&SAID.heard[S.id]!==(S.heard||{})[D.me]?[[S.id+' '+SAID.heard[S.id],day1(S.label)+' | '+bar1(NM(D.me))+' | could hear themselves: '+HEARD[SAID.heard[S.id]].toLowerCase()]]:[]),
+ ...S.songs.flatMap(g=>g.tracks.flatMap(t=>SAID.wrong.filter(w=>w[0]===bare(t.id)&&!wrongAt(t,w[1])&&t.dots.some(d=>d[0]===w[1]&&d[4]===1)).map(w=>[w.join(' '),[day1(S.label),bar1(NM(D.me)),g.id.split('/')[1]+' '+bar1(g.title),ck(w[1])+'.'+Math.round(w[1]*10)%10,'this mark is wrong'].join(' | ')])))]);
 const keep1=()=>{try{localStorage.setItem(KEEP,JSON.stringify(SAID))}catch(e){}$$('.out').forEach(x=>x.innerHTML=out1())};
 const out1=()=>{const a=lines(),n=a.filter(q=>!SAID.sent.includes(q[0])).length;return !a.length?'':'<div class="ask"><b>'+(n?pl(n,'answer')+' not sent yet':'Sent to your leader')+'</b><p class="soft">'+(n?'This page can’t send it by itself. Send the text to your leader like any message.':'It shows here once your leader has put it on the site.')+'</p><div class="fx"><button class="btn" data-out>'+(n?'Send to your leader':'Send again')+'</button></div></div>'};
 const sendOut=()=>{const q=lines(),text=q.map(x=>x[1]).join('\n'),done=()=>{SAID.sent=q.map(x=>x[0]);keep1()};
@@ -197,7 +200,8 @@ function draw(){
  if(!first&&!stay){const e=$('main h1');if(e)e.focus({preventScroll:true})}
  seen=true;const P=$('.player');if(P){IO.observe(P);if(next!==null)mark(next)}next=null;paint()}
 addEventListener('hashchange',draw);
-document.addEventListener('submit',e=>{if(e.target.id!=='pa')return;e.preventDefault();const f=e.target;post({do:'answers',text:$('textarea',f).value}).then(()=>location.reload(),q=>{$('.err',f).textContent=q.message})});
+document.addEventListener('submit',e=>{if(e.target.id!=='pa')return;e.preventDefault();const f=e.target;post({do:'answers',text:$('textarea',f).value}).then(b=>{if(!b.left.length)return location.reload();
+ const g=$('#pa');$('textarea',g).value=b.left.map(x=>x[0]).join('\n');$('.err',g).textContent='The other answers are saved. Load this page again to see them. '+[...new Set(b.left.map(x=>'Not understood: '+x[1]+'.'))].join(' ')},q=>{$('.err',f).textContent=q.message})});
 document.addEventListener('mousemove',e=>{const c=e.target.closest&&e.target.closest('.ch');if(!c){$$('.ch').forEach(x=>x._k=false);return}if(c._k)return;const{b}=near(c,e);if(b&&c._h!==b){c._h=b;tipOf(c).innerHTML=at2(b)}});
 document.addEventListener('click',e=>{const c=e.target.closest('.ch');if(c){const{b,f}=near(c,e);if(b)hit(c,b);else if(view&&c.closest('.player'))play(T[view.t.id],f*view.g.dur);return}
  const a=e.target.closest('a,button');if(!a)return;const d=a.dataset;
@@ -214,7 +218,7 @@ document.addEventListener('click',e=>{const c=e.target.closest('.ch');if(c){cons
  else if(d.ln){const o=T[d.ln],at=Math.max(0,d.at-2);view&&view.g===o.g&&view.t!==o.t?pick(o,at):play(o,at)}
  else if(d.hc){ch9=d.hc;moved='stay';draw()}
  else if(d.hv){SAID.heard[d.hs]=d.hv;ch9=null;keep1();moved='stay';draw()}
- else if(d.wm){const i=SAID.wrong.findIndex(w=>w[0]===d.wm&&w[1]===+d.at);i<0?SAID.wrong.push([d.wm,+d.at]):SAID.wrong.splice(i,1);keep1();a.outerHTML=i<0?' <span class="soft">Noted. Send it to your leader below.</span>':''}
+ else if(d.wm){const i=SAID.wrong.findIndex(w=>w[0]===bare(d.wm)&&w[1]===+d.at);i<0?SAID.wrong.push([bare(d.wm),+d.at]):SAID.wrong.splice(i,1);keep1();a.outerHTML=i<0?' <span class="soft">Noted. Send it to your leader below.</span>':''}
  else if(d.out!==undefined)sendOut();
  else if(d.ws){a.disabled=true;post({do:'settle',id:d.ws,keep:!!d.keep}).then(()=>location.reload(),q=>{a.disabled=false;a.textContent=q.message})}
  else if(d.tn)duo(d.tn);
