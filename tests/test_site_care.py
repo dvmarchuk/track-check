@@ -16,7 +16,7 @@ import pytest
 import soundfile as sf
 
 from helpers import ROOT, unlock
-from trackcheck import leader_notes, unchanged, website
+from trackcheck import answers, leader_notes, unchanged, website
 
 CHANGED = "names, roles or order in setup.txt"
 
@@ -410,3 +410,47 @@ def test_a_number_in_site_txt_changes_a_link_or_the_program_says_so(week):
     assert again == now and "New link for" not in said
     said = tool("make_site.py", "--site", home, "--new-link", "Ben").stdout
     assert "New link for:          Ben." in said
+
+
+# ---- services by their names -----------------------------------------------------------------------------------------------
+
+
+def empty_report(folder):
+    folder.mkdir(parents=True)
+    (folder / "results.json").write_text("{}")
+    return folder
+
+
+def test_odd_names_and_folders_survive_in_site_txt(tmp_path):
+    """a service called "#2 Youth night" was a comment at the next run, so it left the site without a word"""
+    s = website.Site(tmp_path / "site")
+    names = ["#2 Youth night", "# 3", "\\#4", "\\", "A = B", "ends =", "x #5", "Plain", "A = ~b"]
+    for k, n in enumerate(names):
+        s.add(empty_report(tmp_path / (f"{k} day = night" if k % 2 else f"{k}")), n)
+        s.links[n] = k
+        s.added[n] = date(2030, 1, 6) + timedelta(k)
+    for _ in range(2):
+        s.save()
+        t = website.Site(s.folder)
+        assert [a for a, _ in t.services] == names[::-1] and (t.services, t.links, t.added) == (s.services, s.links, s.added)
+        s = t
+    s.conf.write_text(s.conf.read_text(encoding="utf-8").replace("\nPlain = /", "\n#Plain = /"), encoding="utf-8")  # somebody switched it off
+    assert "Plain" not in [a for a, _ in website.Site(s.folder).services]
+
+
+def one_service(label):
+    """what the pages know about one song of Ben, with one mark"""
+    track = dict(id="s/1-p1", who="p1", sec=60.0, dots=[[2.0, -50, "C", 1.0, 1, 60]], held=1, marks=[[2.0, -50, "C", 1.0]])
+    return dict(people=["Ben"], data=[dict(id="s", label=label, songs=[dict(id="s/1", title="One", tracks=[track])], fair=dict(people={}))])
+
+
+def test_notes_and_answers_of_a_service_whose_name_starts_with_a_hash(tmp_path):
+    state, ids, said = one_service("#2 Youth night"), {"Ben": "p1"}, []
+    leader_notes.add(tmp_path, state, "s/1-p1", 3, "Lovely")
+    assert answers.paste(tmp_path, state["data"], ids, "2 Youth night | Ben | could hear themselves: no") == 1
+    leader_notes.put(tmp_path, state["data"], ids, said.append)
+    answers.put(tmp_path, state["data"], ids, said.append)
+    s = state["data"][0]
+    assert [n["text"] for n in s["songs"][0]["tracks"][0]["notes"]] == ["Lovely"] and s["heard"] == {"p1": "no"} and said == []
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    assert "day1=s=>bar1(s).replace(/^[# ]+/,'')" in js and js.count("day1(S.label)") == 2  # the page writes the name in the same way

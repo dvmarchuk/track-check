@@ -42,6 +42,7 @@ def _lines(folder):
 
 
 _plain = lambda s: s.replace("|", "/").strip()  # the bar stands between the parts of a line
+_service = lambda s: _plain(s).lstrip("# ")  # the name of a service starts the line, and a line that starts with # is a comment
 
 
 def numbers(people):
@@ -67,7 +68,7 @@ def put(folder, data, ids, say=print):
             wrong("write it as: service | song | person | 1:02 | the note")
             continue
         label, title, name, at, text = part
-        songs = next((s["songs"] for s in data if _plain(s["label"]) == label), None)
+        songs = next((s["songs"] for s in data if _service(s["label"]) == label), None)
         if songs is None:
             wrong(f"no service on the site is called {label}")
             continue
@@ -99,7 +100,7 @@ def add(folder, state, track, at, text):
     if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at <= t["sec"] + 1:
         raise ValueError("That moment is not in the recording.")
     old = _lines(folder)
-    line = " | ".join([_plain(s["label"]), _song_name(s["songs"], k), _plain(names[t["who"]]), clock(at), text])
+    line = " | ".join([_service(s["label"]), _song_name(s["songs"], k), _plain(names[t["who"]]), clock(at), text])
     (Path(folder) / "notes.txt").write_text((("\n".join(old) + "\n") if old else HEAD) + line + "\n", encoding="utf-8")
 
 

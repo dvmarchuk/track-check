@@ -42,6 +42,7 @@ HEAD = """\
 # [services]  what the service is called on the site = its report folder. The first one is shown first. Delete a line to take it off.
 # [links]     a person = a number. Everyone starts at 1. Raise the number to make that person's old link stop working.
 # [added]     the day a service was put on the site.
+# A line that starts with # does nothing. A name that starts with # has a \\ in front of it here: \\#2 Youth night
 #
 # Nothing is ever deleted unless you ask for it. To have every service taken off the site some time after it was added, write under [site]:
 #   delete after = 90 days
@@ -58,6 +59,17 @@ def replace(file, text):
     part.write_text(text, encoding="utf-8")
     os.chmod(part, 0o600)
     part.replace(file)
+
+
+hide = lambda name: "\\" + name if re.match(r"\\*#", name) else name  # a line in site.txt that starts with # is a comment
+
+
+def halves(line, path):
+    """a line of site.txt in two. " = " may be in a name, and in the path of a report too: that one begins at the top of the disk"""
+    at = [m.start() for m in re.finditer("(?= = )", line)]
+    top = [k for k in at if path and (line[k + 3 :].startswith(("~/", "~\\")) or Path(line[k + 3 :]).is_absolute())]
+    cut = (top[:1] or at[-1:] or [len(line)])[0]
+    return re.sub(r"^\\(?=\\*#)", "", line[:cut].strip()), line[cut + 3 :].strip()
 
 
 class Site:
@@ -86,8 +98,8 @@ class Site:
             if re.fullmatch(r"\[\w+\]", line):
                 part = line[1:-1].lower()
                 continue
-            left, eq, right = (q.strip() for q in (line.rpartition(" = ") if part != "site" else line.partition("=")))
-            if not eq or not left or not right:
+            left, right = (q.strip() for q in line.partition("=")[::2]) if part == "site" else halves(line, part == "services")
+            if not left or not right:
                 raise SystemExit(f"site.txt line {n}: write it as: something = something")
             if part == "site" and left in ("title", "password", "languages"):
                 setattr(self, left, right)
@@ -118,8 +130,8 @@ class Site:
     def save(self):
         rows = [HEAD, "[site]", f"title = {self.title}", f"password = {self.password}", f"languages = {self.languages}"]
         rows += [f"delete after = {self.days} days"] * bool(self.days) + ["", "[services]"]
-        rows += [f"{a} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{a} = {b}" for a, b in self.links.items()]
-        rows += ["", "[added]"] + [f"{a} = {self.added.setdefault(a, date.today())}" for a, _ in self.services]
+        rows += [f"{hide(a)} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{hide(a)} = {b}" for a, b in self.links.items()]
+        rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a, _ in self.services]
         replace(self.conf, "\n".join(rows) + "\n")
 
     @property

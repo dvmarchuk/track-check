@@ -13,7 +13,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from .leader_notes import _plain, _seconds
+from .leader_notes import _plain, _seconds, _service
 
 HEARD, WRONG = {"yes": "yes", "a little": "some", "no": "no"}, "this mark is wrong"
 STATES = {"": "open", "taken away": "agree", "kept": "keep"}
@@ -39,7 +39,7 @@ def parse(line, data, ids):
     if line.lstrip().startswith("#") or len(part) < 3:
         return None
     who = {_plain(n).casefold(): i for n, i in ids.items()}.get(part[1].casefold())
-    s = next((s for s in data if _plain(s["label"]).casefold() == part[0].casefold()), None)
+    s = next((s for s in data if _service(s["label"]).casefold() == part[0].casefold()), None)
     if s is None:
         return f"no service on the site is called {part[0]}"
     if who is None:
