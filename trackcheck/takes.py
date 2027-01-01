@@ -90,7 +90,7 @@ def _before(to, conf, now):
     """
     import soundfile as sf
 
-    from . import one_step
+    from . import one_step, setup_file
 
     if (to / "takes.json").exists():
         was, wavs = json.loads((to / "takes.json").read_text(encoding="utf-8")), {p.stem: sf.info(str(p)) for p in sorted(to.glob("*.wav"))}
@@ -107,8 +107,8 @@ def _before(to, conf, now):
         if was == _starts(now) and (total, rate) == (_total(now), now["rate"]):  # nothing says that it isn't the same, so it stays
             return dict(now, people={w: now["people"][w] for w in ours if w in now["people"]}, wrote=ours, setup=dict(now, people={w: {} for w in ours}))
         return dict(wrote=ours, setup=dict(rate=rate, takes=takes, people={w: {} for w in ours}))
-    files = {file for takes in now["people"].values() for file, _ in takes.values()}
-    labels = one_step.remembered(conf, files) if conf.exists() else {}
+    who = {setup_file.nfc(file): w for w, files in now["people"].items() for file, _ in files.values()}
+    labels = one_step.remembered(conf, who) if conf.exists() else {}
     if any(re.fullmatch(r"channel \d+", label) for label in labels):  # one file with many channels, and now there is another take
         raise SystemExit(
             f"There was one take when {conf} was written, and now there are {len(now['takes'])}. It doesn't say which take it was written for. "
@@ -117,7 +117,6 @@ def _before(to, conf, now):
     names = [NAME.fullmatch(Path(label).stem) for label in labels]
     if not labels or not all(names) or len({m.groups()[1:] for m in names}) > 1:
         return {}
-    who = {file: w for w, files in now["people"].items() for file, _ in files.values()}
     take = next((t for t in now["takes"] if t[0] == _stamp(next(iter(labels)))), [_stamp(next(iter(labels))), names[0][3], 0, 0])
     people = {who.get(label, label): {take[0]: [label, None]} for label in labels}
     return dict(setup=dict(rate=now["rate"], takes=[[*take[:2], 0, take[3]]], people=people, single=True))

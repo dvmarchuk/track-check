@@ -1,6 +1,8 @@
 """setup.txt: which track is what, where the songs are. Written on the first run, then corrected by a person."""
 
+import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -69,6 +71,23 @@ class Setup:
 
     def role(self, *roles):
         return [t for t in self.tracks if t.role in roles]
+
+
+def nfc(text):
+    """names of files from a Mac often hold й or ë as two signs that look like one. With one way to write a name, one person stays one person"""
+    return unicodedata.normalize("NFC", text)
+
+
+def finished(report):
+    """results.json of a report, with every name written in that one way, also when an older version wrote it. The paths stay as they are"""
+
+    def same(x):
+        if isinstance(x, dict):
+            return {nfc(k): same(v) for k, v in x.items()}
+        return nfc(x) if isinstance(x, str) else [same(v) for v in x] if isinstance(x, list) else x
+
+    found = json.loads((Path(report) / "results.json").read_text(encoding="utf-8"))
+    return {**same(found), **{k: found[k] for k in ("source", "stream") if k in found}}
 
 
 def clock(t):
@@ -147,8 +166,8 @@ def find_tracks(source):
         return find_tracks(files[0])
     out = []
     for p in files:
-        name = pretty(p.stem)
-        out.append(Track(p, None, guess_role(name), name, p.name))
+        name = pretty(nfc(p.stem))
+        out.append(Track(p, None, guess_role(name), name, nfc(p.name).strip()))
     return out
 
 
@@ -188,7 +207,7 @@ def load(path, source, guesses=False):
     s, part, ask, used = Setup(), None, "", {}
     for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
-        named = part == "tracks" and line.rpartition(" = ")[0].strip() in known  # a file can be called "#1 Anna.wav"
+        named = part == "tracks" and nfc(line.rpartition(" = ")[0].strip()) in known  # a file can be called "#1 Anna.wav"
         if not line or line.startswith("#") and not named:
             ask = line[len(ASK) :] if line.startswith(ASK) else ask
             continue
@@ -197,7 +216,7 @@ def load(path, source, guesses=False):
         elif part == "tracks":
             left, _, right = line.rpartition(" = ")
             role, _, name = right.partition(",")
-            t, role = known.get(left.strip()), role.strip().lower()
+            t, role = known.get(nfc(left.strip())), role.strip().lower()
             if t is None:
                 raise SystemExit(f"setup.txt line {n}: there is no track called \"{left.strip()}\".")
             if role not in ROLES:
@@ -207,7 +226,7 @@ def load(path, source, guesses=False):
                     f"setup.txt line {n}: {t.label} is on line {used[t.label]} already. If one of the two lines is about another file, write the name of "
                     'that file. If two people share this microphone, keep one line with one name for both, such as "Anna and Ben".'
                 )
-            name = name.strip() or t.name
+            name = nfc(name.strip()) or t.name
             if name.endswith("?") and not guesses:
                 raise SystemExit(f"setup.txt line {n}: is {t.label} really {name} Take the question mark away if it is, or write the right name.")
             s.tracks.append(Track(t.path, t.channel, role, name, t.label, ask if name.endswith("?") or role == "skip" else ""))
@@ -216,7 +235,7 @@ def load(path, source, guesses=False):
             if not m:
                 raise SystemExit(f"setup.txt line {n}: write a song like this: 2:40-6:10 Title")
             b = re.search(r"\s*\{(\d+)\}\s*$", m[3])
-            title = m[3][: b.start()] if b else m[3]
+            title = nfc(m[3][: b.start()] if b else m[3])
             s.songs.append(Song(seconds(m[1]), seconds(m[2]), title.strip() or "Song", int(b[1]) if b else 4, ask))
             if s.songs[-1].end - s.songs[-1].start < 10:
                 raise SystemExit(f"setup.txt line {n}: this song is shorter than 10 seconds. Check the times.")

@@ -31,14 +31,15 @@ def main():
     report = Path(a.report).expanduser().resolve()
     if not (report / "results.json").is_file():
         p.error(f"{report} is not a finished report. Run analyze.py first and give the folder it wrote")
-    found = check.json.loads((report / "results.json").read_text(encoding="utf-8"))
+    found = setup_file.finished(report)
     if a.notes:
         found["voice_notes"] = check.json.loads(Path(a.notes).read_text(encoding="utf-8"))
     setup = setup_file.load(report / "setup.txt", Path(found["source"]))
     setup.stream = Path(found["stream"]["file"]) if found.get("stream") else None  # as it was in the check, so that its cache fits
     src, songs, _, _ = check.analyze(setup, report / "cache", 1, found.get("piano", True))
     singers = [t.name for t in src.voices]
-    for w in a.who or []:
+    a.who = [setup_file.nfc(w) for w in a.who or []]
+    for w in a.who:
         if w not in singers:
             p.error(f"nobody is called {w}. The singers are: {', '.join(singers)}")
     model = None

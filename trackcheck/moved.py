@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 from . import one_step, setup_file, songs, takes
-from .setup_file import ASK, NOTHING, clock, seconds
+from .setup_file import ASK, NOTHING, clock, nfc, seconds
 
 SONG = re.compile(r"(\s*)([\d:.]+)(\s*[-–]\s*)([\d:.]+)(.*)")
 
@@ -55,20 +55,20 @@ def _bring(conf, to, was, now, last, known):
 def _tracks(lines, to, was, now, last, known, news):
     """a line for everybody who is new, none for who is gone. Returns {file: (role, name)}"""
     begin, until = one_step.section(lines, "tracks")
-    label = lambda who: next(iter(was["people"][who].values()))[0] if was.get("single") else f"{who}.wav"
+    label = lambda who: nfc(next(iter(was["people"][who].values()))[0] if was.get("single") else f"{who}.wav")
     of, out, roles, gone, doubt = {label(who): who for who in was["people"]}, [], {}, [], []
     for line in lines[begin:until]:
         if line.startswith(ASK):
             doubt = [line]
             continue
         left, _, right = line.rpartition(" = ")
-        who, (role, _, name) = of.get(left.strip()), right.partition(",")
+        who, (role, _, name) = of.get(nfc(left.strip())), right.partition(",")
         if line.strip().startswith("#") and not who or not left:
             out += [*doubt, line]
         elif who and (who not in now["people"] or was.get("single") and doubt and doubt[0].startswith(ASK + NOTHING)):
             gone += [name.strip().rstrip("?") or who] if who not in now["people"] else []  # who was off in the single take and is on now gets a new line
         else:
-            file = f"{who}.wav" if who else left.strip()
+            file = nfc(f"{who}.wav" if who else left.strip())
             roles[file] = role.strip().lower(), name.strip() or who
             out += [*doubt, f"{file:{len(left)}} = {right.strip()}" if who and was.get("single") else line]
         doubt = []
@@ -97,11 +97,11 @@ def _sounds(was, now, roles, news):
     again, traded = [], []
     for who, files in now["people"].items():
         old, new = part(was["people"].get(who)), part(files)
-        if f"{who}.wav" in roles and who in was["people"] and before and old != new:
+        if nfc(f"{who}.wav") in roles and who in was["people"] and before and old != new:
             other = {before.get(mark, who) for take, mark in new.items() if old.get(take) != mark} - {who}
             (traded if other else again).append(who)
     if traded:
-        called = ", ".join(f"{who}.wav is {roles[f'{who}.wav'][1]}" for who in traded)
+        called = ", ".join(f"{who}.wav is {roles[nfc(f'{who}.wav')][1]}" for who in traded)
         news.append(f"Files were renamed, so these have the sound of another microphone now. In setup.txt {called}. Is each name still right?")
     if again:
         news.append(f"Other files than before, so made again: {', '.join(f'{who}.wav' for who in again)}.")

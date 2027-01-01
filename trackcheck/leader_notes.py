@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 from . import website_page
+from .setup_file import nfc
 
 LONGEST = 500
 HEAD = """\
@@ -41,7 +42,7 @@ def _lines(folder):
     return f.read_text(encoding="utf-8-sig").splitlines() if f.is_file() else []
 
 
-_plain = lambda s: s.replace("|", "/").strip()  # the bar stands between the parts of a line
+_plain = lambda s: nfc(s).replace("|", "/").strip()  # the bar stands between the parts of a line
 
 
 def _song_name(songs, k):
@@ -56,7 +57,7 @@ def put(folder, data, ids, say=print):
     for n, raw in enumerate(_lines(folder), 1):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
-        part = [q.strip() for q in raw.split("|", 4)]
+        part = [nfc(q).strip() for q in raw.split("|", 4)]
         wrong = lambda why: say(f"  notes.txt line {n} is left out: {why}")
         if len(part) < 5 or not part[4]:
             wrong("write it as: service | song | person | 1:02 | the note")

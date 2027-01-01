@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import recording, setup_file, songs
+from .setup_file import nfc
 
 SITE = "recordings site"
 LOOK = 1 << 20  # bytes
@@ -97,12 +98,12 @@ def remembered(conf, labels=()):
             part = line[1:-1].lower()
         elif line.startswith(setup_file.ASK + setup_file.NOTHING):
             was = line.rstrip(").").rpartition("(")[2]  # this microphone was off that day, but it is still theirs
-        elif part == "tracks" and line and (not line.startswith("#") or line.rpartition(" = ")[0].strip() in labels):
+        elif part == "tracks" and line and (not line.startswith("#") or nfc(line.rpartition(" = ")[0].strip()) in labels):
             left, _, right = line.rpartition(" = ")
             role, _, name = right.partition(",")
             role = was if was in setup_file.ROLES and role.strip().lower() == "skip" else role.strip().lower()
             if left and role in setup_file.ROLES:
-                out[left.strip()] = (role, name.strip())
+                out[nfc(left.strip())] = (role, nfc(name.strip()))
             was = None
     return out
 
@@ -198,7 +199,7 @@ def answer(conf, track, yes):
     name = track.name.rstrip("?") if yes else setup_file.pretty(Path(track.label).stem)
     lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
     for i, line in enumerate(lines):
-        if line.rpartition(" = ")[0].strip() == track.label:
+        if nfc(line.rpartition(" = ")[0].strip()) == track.label:
             role = track.role if yes else setup_file.guess_role(name)
             lines[i] = f"{line.rpartition(' = ')[0]} = {role}, {name}"
             if lines[i - 1].startswith(setup_file.ASK):

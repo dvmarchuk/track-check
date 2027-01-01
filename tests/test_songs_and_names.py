@@ -602,3 +602,93 @@ def test_somebody_who_was_not_there_last_time(tmp_path, monkeypatch, capsys, lat
         "Ben.wav": ("voice", "Ben"), "Hana.wav": ("voice", "Hanna?"), "CARA.wav": ("voice", "Cara"), "Dan.wav": ("guitar", "Dan"), "Eve.wav": ("voice", "Eve"),
     }  # fmt: skip
     assert "Nearly the same as Hanna" in shown and shown.count("new, not in the service before") == (0 if later else 1)
+
+
+ONE, MAC = "Zo\u00eb", "Zoe\u0308"  # the same name, as the keyboard writes it and as the files of a Mac often have it
+
+
+def test_a_name_written_in_two_ways_is_one_person(tmp_path, monkeypatch, capsys):
+    import make_site
+
+    from trackcheck import website
+
+    def report(day, name, written):
+        """a finished report; written: how results.json has the name"""
+        usb, out = quiet_files(tmp_path / f"{day} tracks", f"{name}.wav", "Ben.wav"), tmp_path / day
+        sf.write(usb / f"{name}.wav", 0.1 * np.sin(np.arange(30 * 8000) / 5), 8000)
+        out.mkdir()
+        (out / "setup.txt").write_text(f"[tracks]\n{name}.wav = voice, {written}\nBen.wav = voice, Ben\n\n[songs]\n0:00-0:30 {written}'s song\n", encoding="utf-8")
+        note = dict(who=written, part="voices", song=0, a=1.0, b=2.0, len=1.0, off=0.0, target=60, state=0)
+        found = dict(source=str(usb), places=[], voice_notes=[note], melody_notes=[], apart={}, songs=[dict(start=0, end=30, title=f"{written}'s song")])
+        (out / "results.json").write_text(json.dumps(found), encoding="utf-8")
+        return out
+
+    def make(*args):
+        """{name: (the folder of the page, the services on it)}"""
+        monkeypatch.setattr(sys, "argv", ["make_site", *map(str, args), "--site", str(tmp_path / "site")])
+        make_site.main()
+        got = {}
+        for f in (tmp_path / "site" / "upload" / "p").glob("*/index.html"):
+            d = json.loads(re.search(r'id="d">(.*?)</script>', f.read_text(encoding="utf-8"), re.S)[1])
+            assert d["names"][d["me"]] not in got
+            got[d["names"][d["me"]]] = f.parent.name, sorted(s["label"] for s in d["data"])
+        return got
+
+    first = make(report("January", ONE, ONE), "--label", "January")
+    was = first[ONE][0]
+    old = website.Site(tmp_path / "site").key("person", MAC, 1)
+    (tmp_path / "site" / "upload" / "p" / old).mkdir()  # an older version made a second page for the same person
+    capsys.readouterr()
+    got = make(report("February", MAC, MAC), "--label", "February")  # finished by the older version
+    assert got == {ONE: (was, ["February", "January"])} and not (tmp_path / "site" / "upload" / "p" / old).exists()
+    assert f"An old link of {ONE} stopped working" in capsys.readouterr().out
+    (tmp_path / "site" / "notes.txt").write_text(f"January | {ONE}'s song | {MAC} | 0:01 | Breathe\n", encoding="utf-8")
+    links = {was}
+    for name in (MAC, ONE):
+        got = make("--new-link", name)
+        assert list(got) == [ONE] and got[ONE][0] not in links
+        links.add(got[ONE][0])
+    said = capsys.readouterr().out
+    assert "Nobody on the site" not in said and "left out" not in said
+    conf = tmp_path / "site" / "site.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace(f"{ONE} = 3", f"{MAC} = 3\n{ONE} = 2"), encoding="utf-8")
+    assert website.Site(tmp_path / "site").links == {ONE: 3}
+
+
+def test_a_file_name_written_in_two_ways(tmp_path):
+    """setup.txt was typed, the files are from a Mac. Their path is never changed"""
+    usb, conf = quiet_files(tmp_path / "usb", f"{MAC}.wav", " Ben.wav"), tmp_path / "setup.txt"
+    conf.write_text(f"[tracks]\n{ONE}.wav = melody, {MAC}\n Ben.wav = voice, Ben\n\n[songs]\n0:00-0:30 One\n", encoding="utf-8")
+    assert [(t.path.name, t.name) for t in setup_file.load(conf, usb).tracks] == [(f"{MAC}.wav", ONE), (" Ben.wav", "Ben")]
+    for name in (ONE, MAC):
+        T = setup_file.find_tracks(quiet_files(tmp_path / name, f"{name}.wav"))
+        assert one_step.carry(T, one_step.remembered(conf)) == [] and [(t.role, t.name) for t in T] == [("melody", ONE)]
+    takes_, to = tmp_path / "takes", tmp_path / "joined"
+    for stamp in ("1003", "1021"):
+        take(takes_, stamp, 12, **{MAC: 440, "Ben": 660})
+    takes.join(takes_, to, lambda _: None)
+    conf.write_text(conf.read_text(encoding="utf-8").replace(" Ben.wav", "Ben.wav"), encoding="utf-8")
+    assert moved.follow(conf) == []
+    for stamp in ("1003", "1021"):
+        take(takes_, stamp, 12, Cara=880)
+    takes.join(takes_, to, lambda _: None)
+    assert "New, with a line of their own: Cara.wav." in moved.follow(conf)
+    assert [(t.role, t.name) for t in setup_file.load(conf, to).tracks] == [("melody", ONE), ("voice", "Ben"), ("voice", "Cara")]
+
+
+def test_an_answer_with_a_name_written_in_two_ways(tmp_path):
+    from trackcheck import answers
+
+    def service():
+        track = dict(who="p1", sec=30, dots=[[1.0, -50, "C", 1.0, 1, 60]], held=1, marks=[[1.0, -50, "C", 1.0]])
+        return [dict(label="January", songs=[dict(title="One", tracks=[track])], fair=dict(people={}))], track
+
+    (data, track), said = service(), []
+    text = "January | {} | 1 One | 0:01.0 | this mark is wrong"
+    (tmp_path / "answers.txt").write_text(text.format(MAC) + "\n", encoding="utf-8")
+    assert answers.paste(tmp_path, data, {ONE: "p1"}, text.format(ONE)) == 0  # it is there already
+    answers.put(tmp_path, data, {ONE: "p1"}, said.append)
+    answers.settle(tmp_path, track["wrong"][0]["id"], keep=False)
+    data, track = service()
+    answers.put(tmp_path, data, {ONE: "p1"}, said.append)
+    assert said == [] and [w["state"] for w in track["wrong"]] == ["agree"]

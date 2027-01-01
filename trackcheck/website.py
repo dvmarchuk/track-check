@@ -20,6 +20,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
@@ -97,7 +98,8 @@ class Site:
             elif part == "services":
                 self.services.append((left, Path(right).expanduser()))
             elif part == "links" and right.isdigit():
-                self.links[left] = int(right)
+                name = setup_file.nfc(left)
+                self.links[name] = max(int(right), self.links.get(name, 0))  # two lines for one person: a link that was taken back stays dead
             else:
                 raise SystemExit(f"site.txt line {n}: this line doesn't belong here: {line}")
         if len(self.password) < 12:
@@ -207,7 +209,7 @@ def read_service(site, label, report, say):
     """cuts every track into its songs; returns what the leader's page needs to know"""
     if not (report / "results.json").is_file():
         raise SystemExit(f"site.txt: the report of \"{label}\" is not there: {report}")
-    found = json.loads((report / "results.json").read_text(encoding="utf-8"))
+    found = setup_file.finished(report)
     if "places" not in found:
         raise SystemExit(f"\"{label}\" was checked with an older version. Run analyze.py on its tracks again (it takes seconds), then this.")
     source = Path(found["source"])
@@ -457,6 +459,10 @@ def write(site, say=print):
         day = site.until(s["label"])
         s["until"] = day.isoformat() if day else None
     pages = {n: f"p/{site.person(n)}/index.html" for n in people}
+    for n in people:  # an older version kept a name as the Mac wrote it, and the address is made from the name
+        was = {site.key("person", form, k) for form in (n, unicodedata.normalize("NFD", n)) for k in range(1, site.links.get(n, 1) + 1)}
+        if any((site.up / "p" / k).is_dir() for k in was - {site.person(n)}):
+            say(f"  An old link of {n} stopped working. Send them the one that is on the leader's page now.")
     old = [s["label"] for s in data if s.pop("old")]
     if old:
         say(f"  The practice pages of {', '.join(old)} are older than the report. Run make_practice.py again to have them on the site.")
