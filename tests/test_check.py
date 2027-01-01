@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -226,7 +227,7 @@ def test_the_site_shows_each_person_only_their_own(demo):
     with pytest.raises(InvalidTag):
         unlock(box, "something-else")
     # the secrets stay out of the folder that goes online
-    assert {p.name for p in up.iterdir()} == {"index.html", "robots.txt", "a", "p", "r"}
+    assert {p.name for p in up.iterdir()} == {"index.html", "robots.txt", "a", "c", "p", "r"}
     assert not any(s.password in p.read_text(encoding="utf-8") for p in up.rglob("*.html"))
 
     # a new link for Ben: page and sounds move, the old ones are gone, nobody else's change
@@ -235,6 +236,52 @@ def test_the_site_shows_each_person_only_their_own(demo):
     assert after["Ben"][0] != pages["Ben"][0] and not moved & files["Ben"]
     assert not (up / "p" / pages["Ben"][0]).exists() and not any((up / f).exists() for f in files["Ben"])
     assert {n: k for n, (k, _) in after.items() if n != "Ben"} == {n: k for n, (k, _) in pages.items() if n != "Ben"}
+
+
+def test_in_tune_clips_and_practice_pages_are_only_for_the_singer(demo, tmp_path):
+    d, _, found = demo
+    off = [u for u in found["voice_notes"] if u["state"] == 1]
+    assert off and sum("clips" in u for u in off) >= 0.9 * len(off) and not any("clips" in u for u in found["voice_notes"] if u["state"] != 1)
+    assert all((d / "report" / f).stat().st_size > 5000 for u in off for f in u.get("clips", []))
+
+    # a stand-in for the speech model: one word a second, and one that isn't on the sheet
+    (tmp_path / "faster_whisper.py").write_text("""class W:
+    def __init__(s, w, t): s.word, s.start, s.end, s.probability = w, t, t + 0.9, 0.9
+class WhisperModel:
+    def __init__(s, *a, **k): pass
+    def transcribe(s, x, **k):
+        class G: words = [W(w, float(t)) for t, w in enumerate("shine on us now and morning comes with subtitles light".split() * 9) if t < len(x) / 16000 - 1]; no_speech_prob = 0; avg_logprob = 0; compression_ratio = 1; text = ""
+        class I: language = "en"
+        return [G], I""")
+    sheet = tmp_path / "words"
+    sheet.mkdir()
+    (sheet / "1.txt").write_text("Shine on us now\nAnd morning comes with light\n", encoding="utf-8")
+    call = [sys.executable, str(ROOT / "make_practice.py"), str(d / "report"), "--words", str(sheet)]
+    subprocess.run(call, check=True, cwd=d, env={**os.environ, "PYTHONPATH": str(tmp_path)})
+    up, pages = site(d, d / "report")
+    spoken = lambda p: {n[5] for l in json.loads(re.search(r'id="data".*?>(.*?)</script>', p.read_text(encoding="utf-8"), re.S)[1])["lines"] for n in l["notes"]} - {""}
+    for name, (key, v) in pages.items():
+        tracks = [t for s in v["data"] for g in s["songs"] for t in g["tracks"]]
+        mine = [f for t in tracks for pair in t.get("tune", {}).values() for f in pair]
+        assert len(mine) == 2 * sum("clips" in u and u["len"] >= 0.5 for u in off if u["who"] == name)
+        assert all((up / f).is_file() for f in mine)
+        practice = [t["practice"] for t in tracks if "practice" in t]
+        assert len(practice) == (2 if name in ("Anna", "Ben", "Cara") else 0)
+        assert {p.name for p in (up / "p" / key).iterdir()} == {"index.html", *practice}
+        if practice:
+            first, second = (up / "p" / key / p for p in practice)
+            assert spoken(first) and "subtitles" not in spoken(first) and not spoken(second)  # no words without a sheet
+            assert not any(f"{n}, one line" in first.read_text(encoding="utf-8") for n in pages if n != name)
+    from trackcheck import website
+
+    here = (up.parent / "Open on this computer.html").read_text(encoding="utf-8")
+    lead = unlock(json.loads(re.search(r'id="l">(.*?)</script>', (up / "index.html").read_text(encoding="utf-8"), re.S)[1]), website.Site(up.parent).password)
+    assert not any(w in t for w in ('"tune"', '"practice"', ".mp3") for t in (here, lead))  # the leader's pages don't have them
+
+    # after a new check the old practice pages are left out
+    os.utime(d / "report" / "results.json")
+    _, pages = site(d, d / "report")
+    assert not any("practice" in t for _, v in pages.values() for s in v["data"] for g in s["songs"] for t in g["tracks"])
 
 
 def unlock(box, password):

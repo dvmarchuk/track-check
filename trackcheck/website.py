@@ -3,6 +3,8 @@
 upload/index.html            the leader's page, locked with a password (AES-GCM, key made from the password)
 upload/p/KEY/index.html      one person's page, with the addresses of that person's own sound files and nothing else
 upload/a/KEY.m4a             one track of one song
+upload/p/KEY/KEY.html        a practice page of that person, if make_practice.py was run
+upload/c/KEY.mp3             one off note, as sung or in tune
 upload/r/KEY/singers.html    the reports, known only to the leader's page
 
 There is no server to ask who someone is. What protects a page or a sound is its address: every KEY is 32 letters that nobody can
@@ -23,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, audio, fair, setup_file, website_page
+from . import NOTE_NAMES, audio, fair, practice_page, setup_file, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
@@ -149,7 +151,8 @@ def dots(found, who, song):
     D = [[at(u["a"]), round(u["off"]), NOTE_NAMES[u["target"] % 12], round(u["len"], 1), u["state"], u["target"]] for u in Q]
     again = [[at(t[0]) for t in q["times"]] for q in found["places"] if q["who"] == who and q["song"] == song]
     out = dict(dots=D, held=len(fair.clear(Q)), marks=[d[:4] for d in D if d[4] == 1])
-    return dict(out, again=again) if again else out
+    tune = {n: u["clips"] for n, u in enumerate(Q) if u.get("clips")}
+    return dict(out, **({"again": again} if again else {}), **({"tune": tune} if tune else {}))
 
 
 def read_service(site, label, report, say):
@@ -175,6 +178,8 @@ def read_service(site, label, report, say):
         raise SystemExit(f"The names in setup.txt of \"{label}\" were changed after the check. Run analyze.py again, then this.")
     files = [t.path for t in src.single + src.drums]
     stamp = [(str(p), p.stat().st_size, int(p.stat().st_mtime)) for p in files]
+
+    stamp_of = lambda f: [f.stat().st_size, int(f.stat().st_mtime)]
 
     def sound(k, s):
         return src.one(src.single[k], s.start, s.end, R48) if k < len(src.single) else src.drum_sum(s.start, s.end, R48)
@@ -217,6 +222,15 @@ def read_service(site, label, report, say):
             d = dots(found, names[k], i)
             if d["dots"]:
                 t.update(d)
+            for n, pair in d.get("tune", {}).items():
+                new = [f"c/{site.key('clip', place(names[k]), stamp_of(report / f), f)}.mp3" for f in pair]
+                for f, g in zip(pair, new):
+                    if not (site.up / g).exists():
+                        shutil.copyfile(report / f, site.up / g)
+                t["tune"][n] = new
+            f = report / "practice" / practice_page.name(i, k)
+            if f.is_file() and f.stat().st_mtime >= (report / "results.json").stat().st_mtime:
+                t["practice"] = [str(f), f"{site.key('practice', place(names[k]))}.html"]
             tracks.append(t)
         if own:
             tracks.insert(0, track(ALL, lambda: even(mix)))
@@ -245,8 +259,10 @@ def read_service(site, label, report, say):
             (site.up / "r" / r / f).write_text(page, encoding="utf-8")
             reports.append(dict(title=title, note=note, file=f"r/{r}/{f}"))
     notes = [u for n in names for u in held[n]]
+    made = list((report / "practice").glob("*.html"))
+    old = bool(made) and max(f.stat().st_mtime for f in made) < (report / "results.json").stat().st_mtime
     return dict(
-        id=site.key("service", str(report))[:8], label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
+        old=old, id=site.key("service", str(report))[:8], label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
     ), names, notes
 
 
@@ -291,7 +307,7 @@ def build(site, say=print):
     """writes the whole upload folder; returns the people on it"""
     if not site.services:
         raise SystemExit("There is nothing on the site yet. Give it a finished report folder.")
-    for d in ("a", "p", "r"):
+    for d in ("a", "c", "p", "r"):
         (site.up / d).mkdir(parents=True, exist_ok=True)
     (site.folder / "cache").mkdir(exist_ok=True)
     data, people, notes = [], [], []
@@ -309,10 +325,26 @@ def build(site, say=print):
     ids = {n: f"p{k}" for k, n in enumerate(people, 1)}
     data = [with_ids(s, ids) for s in data]
     pages = {n: f"p/{site.person(n)}/index.html" for n in people}
+    old = [s["label"] for s in data if s.pop("old")]
+    if old:
+        say(f"  The practice pages of {', '.join(old)} are older than the report. Run make_practice.py again to have them on the site.")
     for name, f in pages.items():
-        (site.up / f).parent.mkdir(exist_ok=True)
+        home = (site.up / f).parent
+        home.mkdir(exist_ok=True)
+        for p in home.glob("*.html"):
+            p.unlink()
+        for t in (t for s in data for g in s["songs"] for t in g["tracks"] if t["who"] == ids[name] and "practice" in t):
+            made, t["practice"] = t["practice"]
+            page = Path(made).read_text(encoding="utf-8").replace("<head>", "<head>" + website_page.PRIVATE, 1)
+            page = page.replace("<!--BACK-->", '<a class="back" href="index.html">\u2039 My recordings</a>', 1)
+            (home / t["practice"]).write_text(page, encoding="utf-8")
         d = dict(lead=False, title=site.title, me=ids[name], names={ids[name]: name}, base="../../", data=only(data, ids[name]))
         (site.up / f).write_text(website_page.open_page(d), encoding="utf-8")
+    keep = {t["file"] for s in data for g in s["songs"] for t in g["tracks"]}
+    clips = {f for s in data for g in s["songs"] for t in g["tracks"] for q in t.get("tune", {}).values() for f in q}
+    for t in (t for s in data for g in s["songs"] for t in g["tracks"]):  # these two are only for the person who sang
+        t.pop("tune", None)
+        t.pop("practice", None)
     shown = sorted(people, key=str.casefold)
     d = dict(lead=True, title=site.title, names={ids[n]: n for n in shown}, pages={ids[n]: pages[n] for n in shown}, data=data, base="")
     d["low"] = low["times"][0] if low and low["real"] else None
@@ -321,9 +353,8 @@ def build(site, say=print):
     here.write_text(website_page.open_page(dict(d, base="upload/", here=True)), encoding="utf-8")
     (site.up / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="ascii")
     # nothing stays online that no page points to any more: old links, songs that were taken off
-    keep = {t["file"] for s in data for g in s["songs"] for t in g["tracks"]}
-    for p in (site.up / "a").iterdir():
-        if f"a/{p.name}" not in keep:
+    for p in [*(site.up / "a").iterdir(), *(site.up / "c").iterdir()]:
+        if f"{p.parent.name}/{p.name}" not in keep | clips:
             p.unlink()
     for p in (site.folder / "cache").glob("*.json"):
         if f"a/{p.stem}.m4a" not in keep:

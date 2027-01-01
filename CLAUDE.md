@@ -27,13 +27,19 @@ write code. Explain in plain words, not in cents and decibels alone.
    - Many misses of two singers at the same moments can mean one mic hears the other.
 7. Give them the paths of the pages and a short summary: the one or two things to work on per page, and what you are not sure of.
 
+## Before a service
+
+`venv/bin/python check_recording.py "FOLDER"` on one minute of soundcheck names silent, clipping, cutting out, doubled and missing tracks. Offer it
+when a recording turned out to have such a fault, and say which track it was.
+
 ## If they want a site for the team
 
 `venv/bin/python make_site.py "REPORT FOLDER" --label "Sunday, January 6"` adds a finished report to `recordings site` (README: "A private site
 for the whole team"). Ask who leads, and check the names first: each name is one person with one link, and the same person needs the same name
 in every service. Show them `Open on this computer.html` before anything goes online. Put it online only when they say so, only the `upload`
 folder, and on their own account. Vercel Drop needs no tools; with the Vercel CLI, run `vercel deploy --prod` inside `upload`, in the same
-project every time. Never show or send the password or a personal link to anyone but the person you work for.
+project every time. Practice pages: `make_practice.py "REPORT FOLDER"`, then `make_site.py` again. Add `--words` only with lyrics they give you, and `--with` only
+when the leader asks for it: it puts other people's voices on a singer's page. Never show or send the password or a personal link to anyone but the person you work for.
 
 ## Rules
 
@@ -50,5 +56,5 @@ early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.
 `meant.py` whether a far note was another note that was meant. `second.py` the second look at every note
 that seems off. `fair.py` what the numbers may say: who stands apart, the range of a percentage, what misses have in common, when it isn't luck. `spots.py`
 the same spot off every time a part comes back. `together.py` starts and ends that singers share. `report.py` the pages. `make_site.py` and
-`website.py` the private site, `website_page.py`, `site.css` and `site.js` what it looks like. `demo.py` the made-up recording. Times inside are seconds in the
+`website.py` the private site, `website_page.py`, `site.css` and `site.js` what it looks like. `intune.py` an off note again in tune. `practice_page.py`, `practice.py` and `words.py` the practice page, its mixes and the words on the notes (`make_practice.py`). `recording.py` the one minute check (`check_recording.py`). `demo.py` the made-up recording. Times inside are seconds in the
 recording; pages show stream time when there is one.

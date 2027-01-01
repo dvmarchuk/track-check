@@ -1,14 +1,21 @@
-"""fair.py, spots.py and together.py on made-up notes and voices. Takes a few seconds."""
+"""The smaller checks on made-up notes, voices and words. Takes about half a minute."""
 
+import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
+import soundfile as sf
+import soxr
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from trackcheck import fair, meant, second, spots, together  # noqa: E402
+from trackcheck import fair, intune, meant, practice, practice_page, recording, second, setup_file, spots, together, words  # noqa: E402
 from trackcheck.demo import RATE, VOWELS, sing  # noqa: E402
+from trackcheck.pitch import nsdf  # noqa: E402
 
 
 def singer(who, n, miss, rng, song=0, low=None):
@@ -202,3 +209,159 @@ def test_second_look():
     assert state(45, 45, slide=250) == second.UNCLEAR  # a slide
     assert state(45, 45, other=np.zeros(len(sung_at(0)))) == second.IS_OFF  # one couldn't be read, two agree
     assert second.verdict(45, [None, None, None])[0] == second.UNCLEAR
+
+
+SHEET = """Morning light is on the water
+every river finds the sea
+Sing it over sing it louder
+all the world is glad with me
+Evening comes and stars are burning
+we will wait until the day"""
+SUNG = (0, 1, 2, 3, 4, 5, 2, 3, 2, 3)  # the third line is where the chorus starts
+
+
+def readings(rng, wrong):
+    """what a machine writes down for three singers: some words misheard, some lost, one sentence made up"""
+    rows, t, truth = [r.split() for r in SHEET.splitlines()], 5.0, []
+    for r in SUNG:
+        for w in rows[r]:
+            truth.append((w, t))
+            t += 0.5
+        t += 1.5
+    out = {}
+    for w in "ABC":
+        q = []
+        for x, at in truth:
+            z = rng.random()
+            if z < wrong / 2:
+                continue
+            q.append([x[::-1] + "x" if z < wrong else x, at + rng.normal(0, 0.06), at + 0.45, 0.8])
+        out[w] = q
+    out["C"] += [["Subtitles", t + 20, t + 21, 0.5], ["by", t + 21, t + 21.5, 0.5]]
+    return out, truth
+
+
+def test_words_from_a_song_sheet():
+    rng = np.random.default_rng(8)
+    heard, truth = readings(rng, 0.2)
+    singing = {w: (lambda a, b: a < truth[-1][1] + 1) for w in heard}
+    got = words.fit(SHEET, heard, singing)
+    assert [words.plain(w["word"]) for w in got] == [words.plain(w) for w, _ in truth]
+    assert max(abs(g["start"] - t) for g, (_, t) in zip(got, truth)) < 0.6
+    assert [x[2] for x in words.lines(got)] == [SHEET.splitlines()[r] for r in SUNG]
+    alone = words.agree(heard, singing)  # without the sheet: most words, none of the made-up ones
+    texts = [words.plain(w["word"]) for w in alone]
+    assert sum(words.plain(w) in texts for w, _ in truth) >= 0.9 * len(truth) and "subtitles" not in texts
+    note = words.on_notes(got, [dict(a=truth[4][1] + 0.05, b=truth[4][1] + 0.4)])
+    assert note[0]["word"] == truth[4][0]
+
+
+def test_active():
+    x = np.zeros(4 * RATE)
+    x[RATE : 2 * RATE] = np.sin(np.arange(RATE) * 0.05) * 0.3
+    f = words.active(x + np.random.default_rng(0).normal(0, 1e-4, len(x)), 10.0, RATE)
+    assert f(11.1, 11.8) and not f(12.5, 13.5)
+
+
+def heard(x, rate, near):
+    f, q = nsdf(x, rate, 0.01, 0.05, 0.05, int(len(x) / rate / 0.01) - 10, near * 0.6, near * 1.8)
+    return 1200 * np.log2(np.median(f[q > 0.6]) / near)
+
+
+def test_an_off_note_comes_back_in_tune():
+    rng = np.random.default_rng(9)
+    hz = lambda m: 440 * 2 ** ((m - 69) / 12)
+    for off in (-60, 45, 90):
+        x = np.concatenate([sing(57, 0.8, rng, VOWELS[0]), sing(60 + off / 100, 1.0, rng, VOWELS[0]), sing(57, 0.8, rng, VOWELS[0])]).astype(np.float32)
+        y = intune.phrase(x, RATE, 50.0, [dict(a=50.85, b=51.75, off=off, target=60)])
+        a, b = int(1.0 * RATE), int(1.6 * RATE)
+        assert abs(heard(x[a:b], RATE, hz(60)) - off) < 12 and abs(heard(y[a:b], RATE, hz(60))) < 12
+        assert len(x) == len(y) and np.array_equal(x[: int(0.55 * RATE)], y[: int(0.55 * RATE)])  # the notes around it stay as sung
+        assert 0.7 < np.std(y[a:b]) / np.std(x[a:b]) < 1.4
+
+
+def test_practice_mixes():
+    T = [x.astype(np.float32) for x in choir({})[:3]]
+    roles = ["voice", "voice", "keys"]
+    g = practice.gains(T, roles, RATE)
+    part = lambda y, x: np.dot(y, x) / np.dot(x, x) * np.std(x) / np.std(y)  # how much of x is in y
+    full, off, top = (practice.mix(T, roles, RATE, g=g, **k) for k in ({}, dict(without=1), dict(top=1)))
+    assert part(full, T[1]) > 0.4 and abs(part(off, T[1])) < 0.1 and part(top, T[1]) > part(full, T[1]) + 0.2
+    assert max(np.abs(y).max() for y in (full, off, top)) <= 0.89
+    silent = practice.mix([np.zeros_like(T[0]), T[1]], ["voice", "voice"], RATE)
+    assert np.isfinite(silent).all()
+
+
+def take(offs, seed=1):
+    """two lines of four notes each, sung `offs` cents away, and the notes as track-check would list them"""
+    rng, notes, x = np.random.default_rng(seed), [], [np.zeros(RATE // 2)]
+    for i, (m, off) in enumerate(zip((57, 59, 60, 57, 60, 62, 64, 60), offs)):
+        a = sum(len(q) for q in x) / RATE
+        x.append(sing(m + off / 100, 0.8, rng, VOWELS[0]))
+        notes.append(dict(who="A", song=0, a=a + 0.05, b=a + 0.75, len=0.7, target=m, off=float(off), key=0))
+        x.append(np.zeros(int((1.6 if i == 3 else 0.1) * RATE)))
+    x = np.concatenate(x + [np.zeros(RATE)])
+    return soxr.resample(x + np.random.default_rng(0).normal(0, 1e-4, len(x)), RATE, 24000).astype(np.float32), notes
+
+
+def test_practice_page():
+    x, notes = take((0, 50, 0, 0, 0, 0, 0, 0))
+    other = [dict(u, who="Somebody else") for u in notes]
+    d = practice_page.song("Song </script> one", "A", x, 100.0, [dict(u, a=u["a"] + 100, b=u["b"] + 100) for u in notes + other])
+    assert [len(l["notes"]) for l in d["lines"]] == [4, 4] and [n[4] for n in d["lines"][0]["notes"]] == [0, 1, 0, 0]
+    assert "good" in d["lines"][0] and "good" not in d["lines"][1] and "others" not in d["lines"][0]
+    unclear = practice_page.song("x", "A", x, 0.0, [dict(u, state=2 if abs(u["off"]) > 35 else 0) for u in notes])
+    assert [n[4] for n in unclear["lines"][0]["notes"]] == [0, 2, 0, 0] and "good" not in unclear["lines"][0]
+    html = practice_page.page(d)
+    assert "Somebody else" not in html and "one</h1>" in html and "Song </script>" not in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_page_hears_like_track_check(tmp_path):
+    js = practice_page.HTML
+    js = js[js.index("/* ---- hearing") : js.index("/* ---- the chart")]
+    x, notes = take((0, 45, -60, 10, 0, 0, 0, 0))
+    line = [[u["a"], u["b"], u["target"], u["off"], 0, ""] for u in notes[:4]]
+    x = x[: int(4.4 * 24000)]
+    takes = dict(same=x, late=np.concatenate([np.zeros(12000, np.float32), x]), silence=x * 0, low=intune.shift(x, 24000, np.full(len(x) // 120 + 1, -200.0), 240))
+    for k, v in takes.items():
+        (tmp_path / k).write_bytes(v.astype("<f4").tobytes())
+    run = f"""const S={{tuning:0}},fs=require('fs');{js}
+    const N={json.dumps(line)},o={{}};for(const k of {json.dumps(list(takes))}){{const b=fs.readFileSync({json.dumps(str(tmp_path))}+'/'+k);
+    o[k]=compare(N,curve(new Float32Array(b.buffer.slice(b.byteOffset,b.byteOffset+b.length)),24000))}}console.log(JSON.stringify(o))"""
+    (tmp_path / "run.cjs").write_text(run, encoding="utf-8")
+    got = json.loads(subprocess.run(["node", str(tmp_path / "run.cjs")], capture_output=True, text=True, check=True).stdout)
+    for k in ("same", "late"):
+        assert all(abs(a - b) < 15 for a, b in zip(got[k]["off"], (0, 45, -60, 10)))
+    assert got["low"].get("wrongKey") == -2 and got["silence"]["heard"] is False
+
+
+def test_one_minute_before_the_service(tmp_path):
+    rng = np.random.default_rng(3)
+    t = np.arange(70 * 8000) / 8000  # longer than one block, so a fault can lie across the edge
+    wave = {k: 0.3 * np.sin(2 * np.pi * f * t) * (0.6 + 0.4 * np.sin(t * f / 90)) + rng.normal(0, 1e-3, len(t)) for k, f in
+            dict(Ann=220, Ben=147, Cleo=262, Dan=131, Eve=330, Piano=196).items()}  # fmt: skip
+
+    def run(**new):
+        for p in tmp_path.iterdir():
+            p.unlink()
+        for k, x in {**wave, **new}.items():
+            if x is not None:
+                sf.write(tmp_path / f"{k.replace('_', ' ')}.wav", x, 8000, subtype="PCM_24")
+        facts, notes = recording.check(setup_file.find_tracks(tmp_path), list(wave))
+        return {(n["name"], n["bad"]): n["text"] for n in notes}, recording.text(facts, notes)
+
+    assert run()[0] == {} and "Fine: Ann (10 dB" in run()[1]
+    cut = wave["Dan"].copy()
+    cut[480002:480200] = 0  # starts two samples into the second block
+    edge = wave["Eve"].copy()
+    edge[479970:480100] = 0
+    got, text = run(Ann=wave["Ann"] * 1e-4, Ben=np.clip(wave["Ben"] * 6, -1, 1), Cleo=wave["Piano"] * 0.5, Dan=cut, Eve=edge, Track_7=wave["Ann"])
+    assert "nothing" in got["Ann", True] and "too loud" in got["Ben", True] and "same sound as Cleo" in got["Piano", True]
+    assert "cuts out at 1:00" in got["Dan", True] and "cuts out at 0:59" in got["Eve", True] and len(got) == 6
+    assert text.index("Fix this now") < text.index("Look at this") and "Fine" not in text
+    pads = wave["Dan"] * (np.arange(len(t)) % 4000 < 1500)  # an electronic kit: nothing at all between the hits
+    got, _ = run(Dan=pads)
+    assert list(got) == [("Dan", False)] and "electronic" in got["Dan", False]
+    got, _ = run(Ann=None, Ben=wave["Ben"][:-24000])
+    assert "missing" in got["Ann", False] and "3 seconds" in got["Ben", True] and len(got) == 2

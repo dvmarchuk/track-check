@@ -72,15 +72,20 @@ def as_wav(path, folder):
     return out
 
 
-def clip(x, rate):
-    """A short mp3 as text for the page: even level, soft ends."""
+def mp3(x, rate):
+    """A short mp3: even level, soft ends."""
     x = np.tanh(level(x, 0.1))
     n = min(len(x) // 2, int(0.1 * rate))
     x[:n] *= np.linspace(0, 1, n)
     x[-n:] *= np.linspace(1, 0, n)
     buf = io.BytesIO()
     sf.write(buf, x.astype(np.float32), rate, format="MP3", subtype="MPEG_LAYER_III")
-    return base64.b64encode(buf.getvalue()).decode()
+    return buf.getvalue()
+
+
+def clip(x, rate):
+    """the same as text for the page"""
+    return base64.b64encode(mp3(x, rate)).decode()
 
 
 FRAME, CHARS = 576, 128  # one mp3 frame at 24 kHz and 32 kbit/s: 96 bytes, which is 128 letters in the page

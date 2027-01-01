@@ -1,0 +1,2 @@
+# only for words.py: which word was on which note
+faster-whisper>=1.2

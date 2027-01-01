@@ -85,6 +85,16 @@ songs, longer on an older computer. Fixing a name or a title and running again t
 
     venv/bin/pip install -r requirements-piano.txt
 
+### One minute before the service
+
+A microphone that was off, too loud or on the wrong channel can't be repaired later. So record one minute with everyone singing and playing,
+save it the way you save the real recording, and run:
+
+    venv/bin/python check_recording.py "folder with that minute"
+
+It takes seconds and says in plain words which microphone is silent, too loud, cutting out, recorded twice or has no name. Add
+`--last "folder of an older recording"` to hear about a track that is missing this time.
+
 ### Look at one moment
 
     venv/bin/python analyze.py "folder with tracks" --at 12:40
@@ -98,7 +108,8 @@ From finished reports it can make a small website:
 - **The leader** signs in with a password and sees every service and every person: a dot for every held note that plays
   when tapped, each voice and instrument on its own or all together, who really stands apart, and the reports.
 - **Everyone else** gets a personal link. It opens only their own recordings: their own dots, the spots that go off every time,
-  three notes to start with, and every song.
+  three notes to start with, and every song. Singers can hear each of their off notes twice: as they sang it, and in tune, in their own
+  voice. The corrected one is made by the computer and always labeled. Only the singer gets it, not the leader.
 
 Blue is sharp, red is flat, hollow is too unclear to call. With two or more services, a change since the last one is said only when it is
 too big for luck.
@@ -109,6 +120,21 @@ Make it from a report, and run it again for every new service:
 
 It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
 Title, password and the order of the services are in `site.txt`.
+
+**Practice pages, if you want them.** One page for each singer and song, line by line: hear yourself in tune, sing the line alone into the phone,
+and see where your notes landed. What is sung into the phone stays there.
+
+    venv/bin/python make_practice.py "folder report"
+    venv/bin/python make_site.py "folder report"
+
+Each singer then finds their own under **Practice** on their own page. The microphone only works once the site is online (or on the same
+computer), because browsers ask for a secure address. Two choices are yours to make, and both are off unless you ask for them:
+
+- **The song's words on the notes.** Put each song's words into a text file, `1.txt` for the first song, every verse and chorus once, and add
+  `--words "folder with the words" --language en`. It needs `requirements-words.txt` and a download of about 480 MB. Without your text no words are
+  shown, because a computer alone hears too many of them wrong.
+- **Everyone but me.** `--with band` adds the instruments to sing along to, `--with everyone` the other singers too. Then a singer's page
+  holds the voices of others, so ask them first.
 
 **Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):
 
@@ -144,6 +170,7 @@ voices online, even behind a link.
 | Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off |
 | Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it. A note 65 cents or more off is a miss only when nobody else has the note that was really sung |
 | Second look | Every held note that seems off is read three more times: CREPE, a small neural network made for pitch, on the microphone and on the cleaned voice, and YIN on the microphone. It is marked only when they agree and it was off all the way through. Otherwise its dot is hollow, and it isn't counted |
+| In tune, in your own voice | The single waves of the cleaned voice are moved closer together or further apart (PSOLA), only inside the off note and by one fixed amount, so vibrato and sound stay. Each clip is read again and left out if it isn't in tune then. Notes more than about a half step off and unclear notes get none |
 | What the misses have in common | Mostly flat, short notes, low notes or one song: said only when a test shows it is unlikely to be luck (under 5 in 100). With a few misses there is always a "worst note", so none is named |
 | Who stands apart | Singers are listed by the alphabet, each with the range their true share most likely lies in. Someone is named only when whole phrases, shuffled between the singers, almost never differ that much (under 5 in 100 for the team). Under 50 held notes there is no percentage |
 | The same spot every time | Places where the same tune comes back and the same note is off to the same side each time. Said only when that is unlikely to be luck |
@@ -174,6 +201,9 @@ The limits are at the top of `trackcheck/check.py`.
   recording. A wrong note that comes back three times is taken as meant, so a mistake someone makes every time can slip past.
 - **The private site:** tested with the demo band in Chrome at phone size. Every recording played, the dots that were tapped played their own
   note, and no person's page held anything of someone else. Not tried: a real host, a real iPhone.
+- **The practice page:** a made-up singer's own line, played into the microphone of the browser, came back with the same notes marked. Nobody has sung
+  into it on a real phone yet, and nobody has judged the in tune clips by ear.
+- **The one minute check:** every planted fault in its test is named, and a clean recording gets no warning. Not tried in a real soundcheck.
 - Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
   be told apart.
 - Windows, Mac and Linux: installing, the demo and the tests all ran through on each. The real recording was read on Linux.

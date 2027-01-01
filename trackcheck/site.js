@@ -44,6 +44,7 @@ function paint(){
  $$('.ch').forEach(c=>{const p=cur&&CH[c.dataset.c].find(p=>p.t===cur.t&&s>=p.m[0]-.15&&s<p.m[0]+p.m[3]);ring(c,p||(c._p&&cur&&c._p.t===cur.t&&on&&s<c._p.m[0]?c._p:null))});
  $$('.row[data-t]').forEach(r=>{const x=!!cur&&T[r.dataset.t].g===cur.g;r.classList.toggle('on',x);const i=$('.ic',r),h=x&&on?PA:PL;if(i&&i.dataset.i!==h){i.innerHTML=h;i.dataset.i=h}});
  const bar=$('#bar');if(!cur){if(!busy&&!$('#now b').textContent.startsWith('Could'))bar.hidden=true;return}
+ $$('[data-clip]').forEach(b=>b.classList.toggle('on',on&&b.dataset.clip===cur.t.file));if(cur.t.clip){bar.hidden=true;return}
  bar.hidden=!!(view&&view.g===cur.g&&seen);set($('#pp'),ic);$('#pp').classList.toggle('load',busy&&on);$('#now b').textContent=cur.g.title;$('#now span').textContent=NM(cur.t.who)+', '+when(cur.S).md;$('#now').href='#'+cur.g.id+'/'+cur.t.who;$('#bt').textContent=ck(s)}
 // parts
 const bars=w=>{let d='';for(let i=0;i<w.length;i+=2){const h=Math.max(1.500,Math.max(parseInt(w[i],36),parseInt(w[i+1]||'0',36))/35*60);d+='M'+i*4+' '+(46-h/2).toFixed(1)+'h5v'+h.toFixed(1)+'h-5z'}return d};
@@ -57,7 +58,9 @@ const foot=L&&!D.here?'<footer><button id="out" class="more">Sign out on this de
 const dates=now=>{let y='';return D.data.map(S=>{const d=when(S),h=d.y!==y?'<h2>'+E(y=d.y)+'</h2>':'';return h+'<a class="li" href="#'+S.id+'"'+(S.id===now?' aria-current="page"':'')+'><b>'+E(d.md)+'</b><small>'+(d.day?E(d.day)+', ':'')+pl(S.songs.length,'song')+'</small></a>'}).join('')};
 // the chart: one dot for every held note, sharp above, flat below
 let CH={},cn=0;const Y=o=>50-Math.max(-78,Math.min(78,o))/78*46;
-const at2=d=>{const m=d.m;return '<b>'+(d.multi?E(NM(d.t.who))+', ':'')+E(m[2])+(m[4]===1?', '+say(m):m[4]===2?', too unclear to call':', in tune')+'</b>, '+(m[4]===2?'':Math.abs(m[1])+' cents'+(m[4]===1?'':m[1]<0?' flat':' sharp')+', ')+m[3]+' seconds. '+(d.solo?'':E(d.g.title)+', ')+ck(m[0])+(d.solo?'':' <a data-stop href="#'+d.g.id+'/'+d.t.who+'">Open song</a>')};
+// one off note as it was sung, and the same in tune: two short files of their own, only on the page of the person who sang
+const two=d=>{const c=(d.t.tune||{})[d.t.dots.indexOf(d.m)];return c?'<span class="two" data-g="'+E(d.t.id)+'">'+['What you sang','In tune, your own voice'].map((w,i)=>'<button data-clip="'+c[i]+'">'+PL+w+'</button>').join('')+'</span>':''};
+const at2=d=>{const m=d.m;return '<b>'+(d.multi?E(NM(d.t.who))+', ':'')+E(m[2])+(m[4]===1?', '+say(m):m[4]===2?', too unclear to call':', in tune')+'</b>, '+(m[4]===2?'':Math.abs(m[1])+' cents'+(m[4]===1?'':m[1]<0?' flat':' sharp')+', ')+m[3]+' seconds. '+(d.solo?'':E(d.g.title)+', ')+ck(m[0])+(d.solo?'':' <a data-stop href="#'+d.g.id+'/'+d.t.who+'">Open song</a>')+two(d)};
 function chart(gs,who,solo){const id='c'+cn++,sum=gs.reduce((a,g)=>a+g.dur,0),gap=gs.length>1?10:0,W=1000-gap*(gs.length-1),P=[];let x=0,bg='',nm='';
  gs.forEach(g=>{const w=g.dur/sum*W;bg+='<rect class="bd" x="'+x.toFixed(1)+'" width="'+w.toFixed(1)+'" y="'+Y(35).toFixed(1)+'" height="'+(Y(-35)-Y(35)).toFixed(1)+'"/><line class="ml" x1="'+x.toFixed(1)+'" x2="'+(x+w).toFixed(1)+'" y1="50" y2="50"/>';
   nm+='<span style="width:'+((w+gap)/10).toFixed(2)+'%">'+E(g.title)+'</span>';
@@ -91,12 +94,15 @@ const than=(S,id)=>{const c=((S.fair||{people:{}}).people[id]||{}).than;return c
 // the range the true share lies in, the notes nobody can call, and who looked at them
 const sure=(S,id,x)=>{const f=S.fair.people[id];return '<p class="sub">'+(x.h>=50&&f?'That is '+Math.round(f.k/f.n*100)+' percent. Luck alone could move it anywhere from '+Math.floor(f.lo)+' to '+Math.ceil(f.hi)+'. ':'')
  +(x.u?x.u+' more '+(x.u===1?'note was':'notes were')+' too unclear to call. ':'')+'A computer checked the notes and nobody has listened to them, so trust your ear.</p>'};
+// pages from make_practice.py, if the leader made them
+const practice=(own,id)=>{const P=own.flatMap(g=>g.tracks.filter(t=>t.who===id&&t.practice).map(t=>({g,t})));
+ return P.length?'<section><div class="hd"><h2>Practice</h2></div><p class="soft" style="margin-bottom:12px">Line by line: hear yourself in tune, then sing it into your phone and see where it landed. What you sing stays on your phone.</p>'+P.map(p=>'<a class="row" href="'+p.t.practice+'"><span><b>'+E(p.g.title)+'</b></span>'+GO+'</a>').join('')+'</section>':''};
 function person(id,S){const all=D.data.filter(s=>tot(s.songs,id));if(!all.length)return '<h1 tabindex="-1">'+E(NM(id))+'</h1><p class="sub">There are no recordings yet.</p>';
  S=all.includes(S)?S:all[0];const x=tot(S.songs,id),own=S.songs.filter(g=>g.tracks.some(t=>t.who===id)),N=notes(own).filter(n=>n.t.who===id),b=L?'person/'+id+'/':'';
  return (L?up('people','People'):'')+'<div class="hd" style="align-items:center;flex-wrap:wrap"><h1 tabindex="-1">'+E(NM(id))+'</h1>'+(L&&!D.here?'<button class="btn" data-copy="'+id+'">Copy '+E(NM(id))+'’s link</button>':'')+'</div><p class="sub">'+(L?E(NM(id))+' sees only this, on their own link.':'Your own recordings, from your own microphone. Anyone who has your link can open them, so keep it to yourself.')+'</p>'
  +'<div class="st" role="group" aria-label="Services">'+all.map(s=>{const y=tot(s.songs,id);return '<a href="#'+b+s.id+'" data-stay'+(s===S?' aria-current="true"':'')+'>'+(y.h?'<b>'+sh(s)+'</b><small>'+y.k+' to check</small>':'<b>'+sh(s)+'</b><small>'+pl(s.songs.filter(g=>g.tracks.some(t=>t.who===id)).length,'song')+'</small>')+'</a>'}).join('')+'</div>'
  +(x.h?'<p class="big2">'+(x.k?pl(x.k,'note')+' to check out of '+x.h+lean(x)+'.':'All '+x.h+' notes were in tune.')+than(S,id)+'</p>'+sure(S,id,x):'')
- +'<div class="cols">'+again(own,id)+(x.h?'<section><div class="hd"><h2>Every held note</h2></div>'+KEY+chart(own.filter(g=>g.tracks.some(t=>t.who===id&&t.dots)),id)+'</section>':'')+(N.length?'<section><div class="hd"><h2>'+(N.length>3?'Start with these three':'Listen to these')+'</h2></div>'+clear(N,3).map(n=>noteRow(n,false,true,true)).join('')+'</section>':'')+'<section><div class="hd"><h2>Songs</h2></div>'+own.map(g=>songRow(g,id)).join('')+'</section>'+(x.h?HOW:'')+'</div>'}
+ +'<div class="cols">'+again(own,id)+(x.h?'<section><div class="hd"><h2>Every held note</h2></div>'+KEY+chart(own.filter(g=>g.tracks.some(t=>t.who===id&&t.dots)),id)+'</section>':'')+(N.length?'<section><div class="hd"><h2>'+(N.length>3?'Start with these three':'Listen to these')+'</h2></div>'+clear(N,3).map(n=>noteRow(n,false,true,true)).join('')+'</section>':'')+'<section><div class="hd"><h2>Songs</h2></div>'+own.map(g=>songRow(g,id)).join('')+'</section>'+practice(own,id)+(x.h?HOW:'')+'</div>'}
 function people(){const P=Object.keys(D.names).filter(i=>i!=='everyone'&&i!=='stream'),C=P.filter(i=>{const x=tot(D.data.flatMap(s=>s.songs),i);return x&&x.h}),Q=D.data.filter(s=>C.some(i=>{const x=tot(s.songs,i);return x&&x.h})),O=P.filter(i=>!C.includes(i)&&tot(D.data.flatMap(s=>s.songs),i));
  return '<h1 tabindex="-1">People</h1><p class="sub">Notes to check, out of all held notes. Small differences are usually luck.</p>'+(x=>!x?'':'<p class="fact">'+(x>1?'Low':'High')+' notes are off about '+(y=>y<1.25?'a little more than':y<1.75?'one and a half times as':y<2.5?'twice as':y<3.5?'three times as':'many times as')(x>1?x:1/x)+' often '+(Math.max(x,1/x)<1.25?'':'as ')+(x>1?'high':'low')+' ones, over all services together.</p>')(D.low)
  +D.data.flatMap(s=>C.filter(i=>than(s,i)).map(i=>'<p class="fact">'+E(NM(i))+', '+sh(s)+': '+than(s,i).slice(1).toLowerCase()+'</p>')).join('')+'<table><thead><tr><th>Name</th>'+Q.map(s=>'<th>'+sh(s)+'</th>').join('')+'</tr></thead><tbody>'+C.map(i=>'<tr><th><a href="#person/'+i+'">'+E(NM(i))+'</a></th>'+Q.map(s=>{const x=tot(s.songs,i);return '<td>'+(x&&x.h?'<a href="#person/'+i+'/'+s.id+'" aria-label="'+E(NM(i))+', '+md(s)+', '+x.k+' of '+x.h+' to check">'+x.k+'<small> of '+x.h+'</small></a>':'')+'</td>'}).join('')+'</tr>').join('')+'</tbody></table>'
@@ -114,8 +120,9 @@ function song(back){const{S,g,t}=view,sibs=S.songs.filter(x=>x.tracks.length),i=
 const redo=()=>{cn=0;$('.player').innerHTML=deck();$('#nl').innerHTML=list();$$('.vo').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===view.t.id));paint()};
 function pick(o,at){all=false;view=o;history.replaceState(null,'','#'+o.g.id+'/'+o.t.who);here=location.hash;play(o,at);redo()}
 // moving around
-let here=null,from='',moved=false;const pos={};history.scrollRestoration='manual';
-const hit=(c,p)=>{c._p=p;const o=T[p.t.id],at=Math.max(0,p.m[0]-1.2);if(view&&c.closest('.player')&&view.t!==p.t){pick(o,at);const n=$('.player .ch');if(n){n._p=CH[n.dataset.c].find(q=>q.m===p.m);tipOf(n).innerHTML=at2(n._p||p)}}else{tipOf(c).innerHTML=at2(p);play(o,at)}};
+let here=null,from='',moved=false,next=null;const pos={};history.scrollRestoration='manual';
+const mark=at=>{const c=$('.player .ch'),p=c&&CH[c.dataset.c].find(q=>q.t===view.t&&q.m[0]===at);if(p){c._p=p;c._k=true;tipOf(c).innerHTML=at2(p)}};
+const hit=(c,p)=>{c._p=p;c._k=true;const o=T[p.t.id],at=Math.max(0,p.m[0]-1.2);if(view&&c.closest('.player')&&view.t!==p.t){pick(o,at);const n=$('.player .ch');if(n){n._k=true;n._p=CH[n.dataset.c].find(q=>q.m===p.m);tipOf(n).innerHTML=at2(n._p||p)}}else{tipOf(c).innerHTML=at2(p);play(o,at)}};
 addEventListener('scroll',()=>{if(here!==null)pos[here]=scrollY},{passive:true});
 function draw(){
  const q=location.hash.slice(1).split('/'),S=D.data.find(s=>s.id===q[0]),app=$('.app');let g=S&&q[1]&&S.songs.find(x=>x.id===q[0]+'/'+q[1]),h,side='',tab='s',title,home=false;
@@ -132,19 +139,20 @@ function draw(){
  $$('nav a').forEach(a=>{const on=a.dataset.k===tab;on?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});
  document.title=title+' | '+D.title;const y=scrollY;here=location.hash;scrollTo(0,stay?y:moved||first?0:pos[here]||0);moved=false;
  if(!first&&!stay){const e=$('main h1');if(e)e.focus({preventScroll:true})}
- seen=true;const P=$('.player');if(P)IO.observe(P);paint()}
+ seen=true;const P=$('.player');if(P){IO.observe(P);if(next!==null)mark(next)}next=null;paint()}
 addEventListener('hashchange',draw);
-document.addEventListener('mousemove',e=>{const c=e.target.closest&&e.target.closest('.ch');if(!c)return;const{b}=near(c,e);if(b&&c._h!==b){c._h=b;tipOf(c).innerHTML=at2(b)}});
+document.addEventListener('mousemove',e=>{const c=e.target.closest&&e.target.closest('.ch');if(!c){$$('.ch').forEach(x=>x._k=false);return}if(c._k)return;const{b}=near(c,e);if(b&&c._h!==b){c._h=b;tipOf(c).innerHTML=at2(b)}});
 document.addEventListener('click',e=>{const c=e.target.closest('.ch');if(c){const{b,f}=near(c,e);if(b)hit(c,b);else if(view&&c.closest('.player'))play(T[view.t.id],f*view.g.dur);return}
  const a=e.target.closest('a,button');if(!a)return;const d=a.dataset;
  if(a.tagName==='A'){if(e.metaKey||e.ctrlKey||e.shiftKey||!(a.getAttribute('href')||'').startsWith('#'))return;moved=d.stay===undefined?true:'stay';
   const id=d.t||d.n;if(id){const o=T[id],at=d.at!=null?Math.max(0,d.at-1.5):undefined;if(cur&&cur.t===o.t&&at===undefined&&!A.paused);else play(o,at)}
-  if(a.getAttribute('href')===(location.hash||'#')){e.preventDefault();moved=false;scrollTo(0,0)}return}
+  next=d.n?+d.at:null;if(a.getAttribute('href')===(location.hash||'#')){e.preventDefault();moved=false;scrollTo(0,0)}return}
  if(d.pp!==undefined){const o=view&&a.closest('.player')?T[view.t.id]:cur;if(!o)return;if(cur===o&&!A.paused)A.pause();else play(o)}
  else if(d.j)jump(+d.j);
  else if(d.tab){tb=d.tab;$$('.sg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tb));$('.cols.two').dataset.tab=tb}
  else if(d.v)pick(T[d.v],cur&&cur.g===view.g?want??A.currentTime:0);
- else if(d.n){const o=T[d.n],at=Math.max(0,d.at-1.5);o.t===view.t?play(o,at):pick(o,at)}
+ else if(d.n){const o=T[d.n],at=Math.max(0,d.at-1.5);o.t===view.t?play(o,at):pick(o,at);mark(+d.at)}
+ else if(d.clip){const o=T[a.parentNode.dataset.g];cur=null;play({S:o.S,g:o.g,t:{who:o.t.who,file:d.clip,clip:true}},0)}
  else if(d.all!==undefined){all=true;$('#nl').innerHTML=list();const n=$('#nl .nt');if(n)n.focus({preventScroll:true});paint()}
  else if(d.copy){const u=D.links[d.copy],t=a.textContent;(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>{a.textContent='Copied';setTimeout(()=>a.textContent=t,1800)},()=>prompt('Copy this link',u))}});
 document.addEventListener('input',e=>{if(!e.target.closest('.w'))return;const v=+e.target.value,o=T[view.t.id];if(cur===o){if(want!==null)want=v;else A.currentTime=v;paint()}else play(o,v)});
