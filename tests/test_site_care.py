@@ -927,6 +927,15 @@ def test_what_a_messenger_puts_in_front_and_a_change_of_mind(tmp_path):
     assert paste(f"{heard}a little\n[9:15 PM] Ben: {mark}") == 0
     assert [paste(heard + q) for q in ("no", "no", "a little")] == [1, 0, 1]
     assert paste("Ben: january 6 | Ben | could hear themselves: no") == 1
+    for name in ("Youth - January 6", "Youth: January 6"):
+        with pytest.raises(ValueError, match=f"no service on the site is called {name}"):
+            paste(f"{name} | Ben | could hear themselves: yes")
+    fronts = ["", "> ", "\u200e[06.01.30, 21:14:05] B. Smith: ", "> [9:14 PM] Ben: ", "1/6/30, 9:14\u202fPM - Ben S: ", "06.01.2030, 21:14 - Ben: ", "Ben, [1/6/2030 9:14 PM]: "]
+    bare = lambda name: [answers._bare(f"{q}{name} | Ben | x", data, ids) for q in fronts]
+    assert answers._bare("[9:14 PM] January 6 | Ben | x", data, ids) == "January 6 | Ben | x"
+    assert set(bare("January 6")) == {"January 6 | Ben | x"} and set(bare("Sunday, January 6")) == {"Sunday, January 6 | Ben | x"}
+    for name in ("Youth - January 6", "Youth: January 6", "Youth, January 6", "Youth (January 6", "Youth > January 6", "Youth 2: January 6"):
+        assert not any(q.startswith("January 6") for q in bare(name)), name  # another service, that is renamed or not here any more
 
     answers.settle(tmp_path, answers.parse(mark, data, ids)["id"], keep=False)
     now = json.loads(json.dumps(data))

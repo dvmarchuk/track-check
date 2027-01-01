@@ -104,11 +104,18 @@ def put(folder, data, ids, say=print):
     return took
 
 
-def _bare(line, data):
-    """the line without what a messenger puts in front of a message: "[9:14 PM, 1/6/2030] Ben: ". The answer starts with the name of a service.
-    After a word or a comma it is the end of another name, such as January 6 in Sunday, January 6"""
+def _bare(line, data, ids):
+    """the line without what a messenger puts in front of a message. The answer starts with the name of a service. After anything else that name
+    is the end of another one, such as January 6 in Youth: January 6"""
     line = re.sub(r"\s+", " ", line).strip()
-    found = [re.search(rf"(?:^|[^\w\s,]) ?({re.escape(_service(s['label']))}) ?\|", line, re.I) for s in data]
+    who = "|".join(re.escape(n) for n in ids)
+    front = "|".join((
+        r"[\W_]*",  # a quote: "> "
+        r"[^\[\]]*\[[^\[\]]*\d[:./]\d[^\[\]]*\](?:[^:]*:)?",  # "[9:14 PM, 1/6/2030] Ben: "
+        r"\W*\d[^\[\]]*?\d[:.]\d\d(?: ?[ap]\.?m\.?)? - [^:]*:",  # "1/6/30, 9:14 PM - Ben: "
+        rf"[\W_]*(?:{who}):",
+    ))  # fmt: skip
+    found = [re.match(rf"(?:{front}) ?({re.escape(_service(s['label']))}) ?\|", line, re.I) for s in data]
     return line[min((m.start(1) for m in found if m), default=0) :]
 
 
@@ -120,7 +127,7 @@ def paste(folder, data, ids, text, left=lambda line, why: None):
     said = [a for a in (parse(line, data, ids) for line in _read(folder)) if isinstance(a, dict) and a["what"] == "heard"]
     last = {(a["service"]["id"], a["who"]): a["value"] for a in said}  # the last one counts, so an earlier answer can be given again
     for raw in str(text)[:20000].splitlines():
-        raw = _bare(raw, data)
+        raw = _bare(raw, data, ids)
         a = parse(raw, data, ids)
         part = [re.sub(r"\s+", " ", q).strip() for q in raw.split("|")][:5]  # a decision is never taken from a message
         if isinstance(a, str):
