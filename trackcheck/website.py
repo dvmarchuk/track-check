@@ -77,6 +77,7 @@ class Site:
         self.folder, self.up = Path(folder), Path(folder) / "upload"
         self.title, self.password = "Our recordings", "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(3))
         self.services, self.links, self.languages, self.added, self.days = [], {}, "English", {}, None
+        self.copied = set()  # notes.txt and answers.txt, once they were changed in this run: see rewrite()
         self.conf = self.folder / "site.txt"
         if self.conf.exists():
             self.load()
@@ -141,6 +142,10 @@ class Site:
     def key(self, *what):
         h = hmac.new(self.secret, json.dumps(what, ensure_ascii=False).encode(), hashlib.sha256).digest()
         return base64.b32encode(h).decode().lower()[:32]
+
+    def id(self, report):
+        """the short name of a service in cache/state. It stays when the service gets another name"""
+        return self.key("service", str(report))[:8]
 
     def person(self, name):
         return self.key("person", name, self.links.get(name, 1))
@@ -341,7 +346,7 @@ def read_service(site, label, report, say):
     made = list((report / "practice").glob("*.html"))
     old = bool(made) and max(f.stat().st_mtime for f in made) < (report / "results.json").stat().st_mtime
     return dict(
-        old=old, id=site.key("service", str(report))[:8], label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
+        old=old, id=site.id(report), label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
     ), names, notes, [dict(title=s.title, span=(s.start, s.end), notes=[u for u in found["voice_notes"] if u["song"] == i]) for i, s in enumerate(setup.songs)]
 
 
@@ -454,7 +459,7 @@ def build(site, say=print):
         s["ids"] = ids
     then(data, sung, site.folder / "cache")
     state = dict(people=people, low=low, data=data, at={n: site.person(n) for n in people})
-    replace(site.folder / "cache" / "state", json.dumps(state, ensure_ascii=False))
+    follow(site, state)
     for name, i in ids.items():
         home = site.up / "p" / site.person(name)
         home.mkdir(exist_ok=True)
@@ -467,6 +472,51 @@ def build(site, say=print):
     return people
 
 
+def rewrite(site, change):
+    """change(line, key) for every line of notes.txt and answers.txt; key() makes the name of a service as that file compares it. They are the
+    leader's own words, so the file as it was before stays next to it, as notes.txt.before"""
+    loose = lambda s: re.sub(r"\s+", " ", s).strip().casefold()
+    for name, key in (("notes.txt", str.strip), ("answers.txt", loose)):
+        file = site.folder / name
+        old = file.read_text(encoding="utf-8-sig").splitlines() if file.is_file() else []
+        new = [line if line.lstrip().startswith("#") or "|" not in line else change(line, key) for line in old]
+        if new != old:
+            if name not in site.copied:
+                shutil.copyfile(file, file.with_name(name + ".before"))
+                site.copied.add(name)
+            replace(file, "\n".join(new) + "\n")
+
+
+def follow(site, new=None):
+    """Writes cache/state, and takes along what people wrote: a service that has another name now, from --label or by hand in site.txt, keeps
+    its day, its notes and its answers. All names at once, because two services may trade theirs, and only here, where the state is written:
+    what was done is not done again. new: what build() found; without it only the names change, and the caller has to save site.txt when
+    the answer is True"""
+    f = site.folder / "cache" / "state"
+    old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else dict(data=[])
+    now = {site.id(r): a for a, r in site.services}
+    names = {s["label"]: now[s["id"]] for s in old["data"] if s["id"] in now}
+    other = {a: b for a, b in names.items() if a != b}
+    taken = {s["label"] for s in old["data"] if s["id"] not in now} & set(other.values())  # its service is gone, and another one has the name now
+    if not new and not other:
+        return False
+    days = {b: site.added.pop(a) for a, b in other.items() if a in site.added}
+    site.added.update(days)
+
+    def change(line, key):
+        label, _, rest = line.partition("|")
+        was = next((a for a in [*names, *taken] if key(leader_notes._service(a)) == key(label)), None)
+        if was in other:
+            return f"{leader_notes._service(other[was])} |{rest}"
+        return f"# {line}" if was in taken and was not in names else line
+
+    rewrite(site, change)
+    for s in old["data"]:
+        s["label"] = now.get(s["id"], s["label"])
+    replace(f, json.dumps(new or old, ensure_ascii=False))
+    return True
+
+
 def catch_up(site):
     """What site.txt asks for and needs no tracks. It comes before build(), which stops when the tracks of any service are away: services that
     were taken off leave the upload folder, and so do the old page and sounds of people with a new link. Returns these people, or None
@@ -475,7 +525,8 @@ def catch_up(site):
     if not (f.is_file() and all((site.up / d).is_dir() for d in ("a", "c", "p", "r"))):
         return None
     state = json.loads(f.read_text(encoding="utf-8"))
-    was, on = state["data"], {q for a, r in site.services for q in (a, site.key("service", str(r))[:8])}
+    was, known = state["data"], {s["id"] for s in state["data"]}
+    on = {site.id(r) if site.id(r) in known else a for a, r in site.services}  # by its name only when its report was moved to another folder
     data = [s for s in was if {s["label"], s["id"]} & on]
     tracks = [t for s in data for g in s["songs"] for t in g["tracks"]]
     if len(data) < len(was):

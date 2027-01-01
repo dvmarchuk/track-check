@@ -477,3 +477,79 @@ def test_the_same_command_again_for_the_second_service_of_a_day(tmp_path):
     assert s.services == [("January 6 (2)", b)]
     s.add(b, "Evening")
     assert s.services == [("Evening", b)] and s.added["Evening"] == date(2030, 1, 8)
+
+
+def by_service(home, name="Ben"):
+    """{service: how many marks, the notes, could they hear themselves, the day it leaves} on the page of one person"""
+    v, out = pages(home)[name][1], {}
+    for s in v["data"]:
+        tracks = [t for g in s["songs"] for t in g["tracks"]]
+        out[s["label"]] = (sum(len(t["marks"]) for t in tracks), [(n["t"], n["text"]) for t in tracks for n in t.get("notes", [])], [*s["heard"].values()], s["until"])
+    return out
+
+
+def write_to_ben(home):
+    """notes, answers and a mark that was taken away, other ones for each service. Returns how it was before"""
+    due(home, "week")
+    conf = home / "site.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("= 90 days", "= 100 days"), encoding="utf-8")  # both stay, "week" for 9 days
+    before, notes, sent = pages(home)["Ben"][1], [], []
+    for s, heard in zip(before["data"], ("no", "a little")):
+        mark = s["songs"][0]["tracks"][0]["marks"][0][0]
+        notes.append(f"{s['label']} | One | Ben | 0:02.0 | For {s['label']} | and more")
+        sent += [f"{s['label']} | Ben | could hear themselves: {heard}", f"{s['label']} | Ben | 1 One | 0:{mark:04.1f} | this mark is wrong | taken away"]
+    (home / "notes.txt").write_text("\n".join(["# mine", *notes, ""]), encoding="utf-8")
+    (home / "answers.txt").write_text("\n".join([*sent, ""]), encoding="utf-8")
+    return {s["label"]: len(s["songs"][0]["tracks"][0]["marks"]) for s in before["data"]}
+
+
+def by_hand(home, **names):
+    """gives services other names in site.txt, all at once"""
+    conf = home / "site.txt"
+    new = lambda m: f"{names.get(m[1], m[1])} = /"
+    conf.write_text(re.sub(r"(?m)^(.+) = /", new, conf.read_text(encoding="utf-8")), encoding="utf-8")
+
+
+def test_notes_answers_and_the_day_go_along_with_a_new_name(two):
+    home = two / "recordings site"
+    conf, marks = home / "site.txt", write_to_ben(home)
+    soon, later = str(date.today() + timedelta(9)), str(date.today() + timedelta(100))
+
+    def make(*args, **names):
+        by_hand(home, **names)
+        r = tool("make_site.py", *args, "--site", home)
+        assert r.returncode == 0 and "left out" not in r.stdout, r.stdout + r.stderr
+        return by_service(home), r.stdout
+
+    week, next_ = (marks["week"] - 1, [(2, "For week | and more")], ["some"], soon), (marks["next"] - 1, [(2, "For next | and more")], ["no"], later)
+    assert make()[0] == {"week": week, "next": next_}
+    words = (home / "notes.txt").read_bytes()
+    now, said = make(two / "week report", "--label", "#1 | Morning")
+    assert now == {"#1 | Morning": week, "next": next_} and "Due soon: week" in said
+    assert (home / "notes.txt.before").read_bytes() == words and "# mine\n" in (home / "notes.txt").read_text(encoding="utf-8")
+    now, said = make(**{"\\#1 | Morning": "January 6"})  # by hand
+    assert now == {"January 6": week, "next": next_} and "Due soon: January 6" in said
+    now, said = make(**{"January 6": "next", "next": "January 6"})  # two trade their names
+    assert now == {"next": week, "January 6": next_} and "Due soon: next" in said
+    assert make()[0] == now
+
+    # the older one is taken off by hand, and the newer one gets its name: not its day, and not what was written about it
+    text = "".join(q for q in conf.read_text(encoding="utf-8").splitlines(True) if not q.startswith(f"next = {two}"))
+    conf.write_text(text.replace(f"\nJanuary 6 = {two}", f"\nnext = {two}"), encoding="utf-8")
+    now, said = make()
+    assert now == {"next": next_} and "Due" not in said
+    assert "# next | One | Ben | 0:02.0 | For week | and more" in (home / "notes.txt").read_text(encoding="utf-8")
+
+
+def test_a_new_name_is_kept_when_the_site_stops(two):
+    """the names were traded, and the tracks of one service are away: nothing may be traded back at the next run"""
+    home = two / "recordings site"
+    write_to_ben(home)
+    assert tool("make_site.py", "--site", home).returncode == 0
+    was = by_service(home)
+    by_hand(home, week="next", next="week")
+    (two / "next").rename(two / "away")
+    for _ in range(2):
+        assert tool("make_site.py", "--site", home).returncode == 1
+    (two / "away").rename(two / "next")
+    assert tool("make_site.py", "--site", home).returncode == 0 and by_service(home) == {"week": was["next"], "next": was["week"]}

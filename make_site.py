@@ -75,6 +75,8 @@ def main():
     if a.report and not (Path(a.report).expanduser() / "results.json").is_file():
         p.error(f"{a.report} is not a finished report. Run analyze.py first and give the folder it wrote")
     site = website.Site(folder)
+    if website.follow(site):  # before anything asks for the day a service was added
+        site.save()
     if a.permission:
         site.save()
         print("Send one of these to everyone you record, and wait for their yes. Change the words as you like:")

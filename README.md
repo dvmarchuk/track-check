@@ -141,7 +141,8 @@ Make it from a report, and run it again for every new service:
 The sound of every service is cut from its tracks, so keep them where they are and don't record over them.
 
 It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
-Title, password and the order of the services are in `site.txt`.
+Title, password and the order of the services are in `site.txt`. You can also give a service another name there. What was written about it goes
+along, and `notes.txt.before` and `answers.txt.before` hold these files as they were before the last such change.
 
 **Practice pages, if you want them.** One page for each singer and song, line by line: hear yourself in tune, sing the line alone into the phone,
 and see where your notes landed. What is sung into the phone stays there.
