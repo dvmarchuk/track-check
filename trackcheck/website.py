@@ -149,6 +149,11 @@ class Site:
         """the short name of a service in cache/state. It stays when the service gets another name"""
         return self.key("service", str(report))[:8]
 
+    def short(self, name):
+        """what the pages call a person. It doesn't depend on who else is on the site: a page that is still open, and answers that are still
+        on a phone, know a track by it when the next service is there. It says nothing about the person's link"""
+        return f"p{self.key('id', name)[:8]}"
+
     def person(self, name):
         return self.key("person", name, self.links.get(name, 1))
 
@@ -359,7 +364,7 @@ def read_service(site, label, report, say):
 
 
 def with_ids(service, ids):
-    """the page calls people p1, p2 and so on, and tracks by service, song and person"""
+    """the page calls people by their ids, and tracks by service, song and person"""
     who = lambda n: ids.get(n, n)  # everyone and stream stay as they are
     F = service["fair"]
     for k, g in enumerate(service["songs"], 1):
@@ -458,12 +463,12 @@ def build(site, say=print):
     low = fair.low_and_high([[u for u in q if u["part"] == "voices"] for q in notes]) if len(data) > 1 else None
     on = {t["who"] for s in data for g in s["songs"] for t in g["tracks"]}
     people = [n for n in people if n in on]
-    ids = leader_notes.numbers(people)
+    ids = {n: site.short(n) for n in people}
     data = [with_ids(s, ids) for s in data]
     for s in (s for songs in sung for s in songs):
         s["ids"] = ids
     then(data, sung, site.folder / "cache")
-    state = dict(people=people, low=low, data=data, at={n: site.person(n) for n in people})
+    state = dict(people=people, ids=ids, low=low, data=data, at={n: site.person(n) for n in people})
     put_away(site)
     follow(site, state, say)
     for name, i in ids.items():
@@ -563,9 +568,9 @@ def catch_up(site):
     data = [s for s in was if {s["label"], s["id"]} & on]
     tracks = [t for s in data for g in s["songs"] for t in g["tracks"]]
     if len(data) < len(was):
-        ids, left = leader_notes.numbers(state["people"]), {t["who"] for t in tracks}
-        # the numbers of the others stay, because they are in the names of the tracks. What was counted over all services waits for build()
-        state.update(data=data, low=None, people=[n if ids.get(n) in left else None for n in state["people"]])
+        left = {t["who"] for t in tracks}
+        ids = {n: i for n, i in leader_notes.ids_of(state).items() if i in left}
+        state.update(data=data, low=None, people=[*ids], ids=ids)  # what was counted over all services waits for build()
         for s, before in zip(was, was[1:]):
             if before not in data:
                 for q in s["fair"]["people"].values():
@@ -575,7 +580,7 @@ def catch_up(site):
             t["then"] = [q for q in t["then"] if q["id"] in there]
             if not t["then"]:
                 del t["then"]
-    ids, at = leader_notes.numbers(state["people"]), state.get("at", {})  # sites from before don't have it
+    ids, at = leader_notes.ids_of(state), state.get("at", {})  # sites from before don't have it
     moved = [n for n in ids if (at[n] != site.person(n) if n in at else not (home / site.person(n)).is_dir())]
     if not moved and len(data) == len(was):
         return []
@@ -616,7 +621,7 @@ def empty(site):
 def write(site, say=print):
     """writes the pages from what build() found, with the leader's notes as they are now. Quick. Returns what the leader's page shows"""
     state = json.loads((site.folder / "cache" / "state").read_text(encoding="utf-8"))
-    low, data, ids = state["low"], state["data"], leader_notes.numbers(state["people"])
+    low, data, ids = state["low"], state["data"], leader_notes.ids_of(state)
     leader_notes.put(site.folder, data, ids, say)
     answers.put(site.folder, data, ids, say)
     for s in data:
@@ -654,7 +659,7 @@ def clean(site):
     state = json.loads((site.folder / "cache" / "state").read_text(encoding="utf-8"))
     tracks = [t for s in state["data"] for g in s["songs"] for t in g["tracks"]]
     keep, clips = {t["file"] for t in tracks}, {f for t in tracks for q in t.get("tune", {}).values() for f in q}
-    pages, reports = {site.person(n) for n in state["people"] if n}, {r["file"].split("/")[1] for s in state["data"] for r in s["reports"]}
+    pages, reports = {site.person(n) for n in state["people"]}, {r["file"].split("/")[1] for s in state["data"] for r in s["reports"]}
     practice = {t["practice"][1] for t in tracks if "practice" in t}
     for p in (site.up / "p").glob("*/*.html"):
         if p.name not in practice | {"index.html"}:

@@ -45,9 +45,9 @@ _plain = lambda s: s.replace("|", "/").strip()  # the bar stands between the par
 _service = lambda s: _plain(s).lstrip("# ")  # the name of a service starts the line, and a line that starts with # is a comment
 
 
-def numbers(people):
-    """{name: p1, p2 and so on}, as the pages call them. None keeps the number of somebody who is not on the site any more"""
-    return {n: f"p{k}" for k, n in enumerate(people, 1) if n}
+def ids_of(state):
+    """{name: what the pages call this person}. Sites from before counted: p1, p2 and so on"""
+    return state.get("ids") or {n: f"p{k}" for k, n in enumerate(state["people"], 1)}
 
 
 def _song_name(songs, k):
@@ -109,7 +109,7 @@ def put(folder, data, ids, say=print):
 
 def add(folder, state, track, at, text):
     """writes one more line. Raises ValueError with what to tell the leader"""
-    names = {i: n for n, i in numbers(state["people"]).items()}
+    names = {i: n for n, i in ids_of(state).items()}
     here = [(s, k, t) for s in state["data"] for k, g in enumerate(s["songs"]) for t in g["tracks"] if t["id"] == track and t["who"] in names]
     if not here:
         raise ValueError("There is no such recording.")
@@ -216,7 +216,7 @@ def server(site, write, port=0):
                         from . import answers  # it needs this module first
 
                         state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
-                        answers.paste(folder, state["data"], numbers(state["people"]), q.get("text", ""))
+                        answers.paste(folder, state["data"], ids_of(state), q.get("text", ""))
                     elif q.get("do") == "settle":
                         from . import answers
 

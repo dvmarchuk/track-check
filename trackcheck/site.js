@@ -84,11 +84,13 @@ function write(after,id,at){const old=$('.wf');if(old)old.remove();A.pause();con
  after.after(f);const x=$('textarea',f),b=$('button',f);x.focus();f.scrollIntoView({block:'nearest'});$('.no',f).onclick=()=>f.remove();
  f.onsubmit=async e=>{e.preventDefault();if(b.disabled)return;b.disabled=true;b.textContent='Saving';try{await post({do:'add',track:id,t:at,text:x.value})}catch(q){$('.err',f).textContent=q.message;b.disabled=false;b.textContent='Save'}}}
 // what people send back. There is no server to take an answer, so the page keeps it on this phone and writes a short text to send to the leader
-const KEEP='answers '+location.pathname,SAID=(()=>{try{return JSON.parse(localStorage.getItem(KEEP))||{}}catch(e){return{}}})();SAID.heard=SAID.heard||{};SAID.wrong=SAID.wrong||[];SAID.sent=SAID.sent||[];
+const KEEP='answers '+location.pathname,SAID=(()=>{try{return JSON.parse(localStorage.getItem(KEEP))||{}}catch(e){return{}}})();SAID.heard=SAID.heard||{};
+// a mark is kept by service and song, without the person at the end of a track's id: that part was another one after every new service once
+const bare=s=>s.replace(/-p\w+(?= |$)/,'');SAID.wrong=(SAID.wrong||[]).map(w=>[bare(w[0]),w[1]]).filter((w,i,a)=>i===a.findIndex(v=>v.join()===w.join()));SAID.sent=(SAID.sent||[]).map(bare);
 const HEARD={yes:'Yes',some:'A little',no:'No'},HL={yes:'could hear themselves',some:'could hear themselves only a little',no:'could not hear themselves'},bar1=s=>s.replace(/\|/g,'/').trim(),day1=s=>bar1(s).replace(/^[# ]+/,'');let ch9=null;
-const own2=t=>t.who!=='everyone'&&t.who!=='stream',wrongAt=(t,s)=>(t.wrong||[]).find(w=>Math.abs(w.t-s)<.06),mineAt=(t,s)=>SAID.wrong.some(w=>w[0]===t.id&&w[1]===s);
+const own2=t=>t.who!=='everyone'&&t.who!=='stream',wrongAt=(t,s)=>(t.wrong||[]).find(w=>Math.abs(w.t-s)<.06),mineAt=(t,s)=>SAID.wrong.some(w=>w[0]===bare(t.id)&&w[1]===s);
 const lines=()=>L?[]:D.data.flatMap(S=>[...(SAID.heard[S.id]&&SAID.heard[S.id]!==(S.heard||{})[D.me]?[[S.id+' '+SAID.heard[S.id],day1(S.label)+' | '+bar1(NM(D.me))+' | could hear themselves: '+HEARD[SAID.heard[S.id]].toLowerCase()]]:[]),
- ...S.songs.flatMap(g=>g.tracks.flatMap(t=>SAID.wrong.filter(w=>w[0]===t.id&&!wrongAt(t,w[1])&&t.dots.some(d=>d[0]===w[1]&&d[4]===1)).map(w=>[w.join(' '),[day1(S.label),bar1(NM(D.me)),g.id.split('/')[1]+' '+bar1(g.title),ck(w[1])+'.'+Math.round(w[1]*10)%10,'this mark is wrong'].join(' | ')])))]);
+ ...S.songs.flatMap(g=>g.tracks.flatMap(t=>SAID.wrong.filter(w=>w[0]===bare(t.id)&&!wrongAt(t,w[1])&&t.dots.some(d=>d[0]===w[1]&&d[4]===1)).map(w=>[w.join(' '),[day1(S.label),bar1(NM(D.me)),g.id.split('/')[1]+' '+bar1(g.title),ck(w[1])+'.'+Math.round(w[1]*10)%10,'this mark is wrong'].join(' | ')])))]);
 const keep1=()=>{try{localStorage.setItem(KEEP,JSON.stringify(SAID))}catch(e){}$$('.out').forEach(x=>x.innerHTML=out1())};
 const out1=()=>{const a=lines(),n=a.filter(q=>!SAID.sent.includes(q[0])).length;return !a.length?'':'<div class="ask"><b>'+(n?pl(n,'answer')+' not sent yet':'Sent to your leader')+'</b><p class="soft">'+(n?'This page can’t send it by itself. Send the text to your leader like any message.':'It shows here once your leader has put it on the site.')+'</p><div class="fx"><button class="btn" data-out>'+(n?'Send to your leader':'Send again')+'</button></div></div>'};
 const sendOut=()=>{const q=lines(),text=q.map(x=>x[1]).join('\n'),done=()=>{SAID.sent=q.map(x=>x[0]);keep1()};
@@ -214,7 +216,7 @@ document.addEventListener('click',e=>{const c=e.target.closest('.ch');if(c){cons
  else if(d.ln){const o=T[d.ln],at=Math.max(0,d.at-2);view&&view.g===o.g&&view.t!==o.t?pick(o,at):play(o,at)}
  else if(d.hc){ch9=d.hc;moved='stay';draw()}
  else if(d.hv){SAID.heard[d.hs]=d.hv;ch9=null;keep1();moved='stay';draw()}
- else if(d.wm){const i=SAID.wrong.findIndex(w=>w[0]===d.wm&&w[1]===+d.at);i<0?SAID.wrong.push([d.wm,+d.at]):SAID.wrong.splice(i,1);keep1();a.outerHTML=i<0?' <span class="soft">Noted. Send it to your leader below.</span>':''}
+ else if(d.wm){const i=SAID.wrong.findIndex(w=>w[0]===bare(d.wm)&&w[1]===+d.at);i<0?SAID.wrong.push([bare(d.wm),+d.at]):SAID.wrong.splice(i,1);keep1();a.outerHTML=i<0?' <span class="soft">Noted. Send it to your leader below.</span>':''}
  else if(d.out!==undefined)sendOut();
  else if(d.ws){a.disabled=true;post({do:'settle',id:d.ws,keep:!!d.keep}).then(()=>location.reload(),q=>{a.disabled=false;a.textContent=q.message})}
  else if(d.tn)duo(d.tn);

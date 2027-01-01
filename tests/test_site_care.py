@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -195,11 +196,9 @@ def sounds(v):
     return {t["file"] for t in tracks} | {f for t in tracks for q in t.get("tune", {}).values() for f in q}
 
 
-@pytest.fixture
-def desk(week):
+@contextmanager
+def opened(home):
     """the page with the notes, open in a browser: ask() loads it, ask(body) sends something"""
-    home = week / "recordings site"
-    assert tool("make_site.py", "--site", home).returncode == 0  # the copied report has another address
     h = leader_notes.server(website.Site(home), website.write)
     threading.Thread(target=h.serve_forever, daemon=True).start()
     key = []
@@ -216,6 +215,14 @@ def desk(week):
     note = lambda name: dict(do="add", t=1, text="Lovely", track=next(t["id"] for t in page["data"][0]["songs"][0]["tracks"] if t["who"] == ids[name]))
     yield home, ask, note
     h.shutdown()
+
+
+@pytest.fixture
+def desk(week):
+    home = week / "recordings site"
+    assert tool("make_site.py", "--site", home).returncode == 0  # the copied report has another address
+    with opened(home) as d:
+        yield d
 
 
 def test_what_changes_in_site_txt_while_the_notes_are_open_stays(desk):
@@ -332,9 +339,9 @@ def test_a_due_service_is_deleted_when_the_tracks_of_another_one_are_away(two):
     f = home / "cache" / "state"
     state = json.loads(f.read_text(encoding="utf-8"))
     new, old = state["data"]
-    ben = next(t for t in new["songs"][0]["tracks"] if t["who"] == "p1")
-    ben["then"] = [dict(id=f"{old['id']}/1-p1", map=[[0, 0], [9, 9]])]
-    new["fair"]["people"]["p1"]["than"] = "more"  # than in the service before
+    ben = next(t for t in new["songs"][0]["tracks"] if t["who"] == state["ids"]["Ben"])
+    ben["then"] = [dict(id=f"{old['id']}/1-{ben['who']}", map=[[0, 0], [9, 9]])]
+    new["fair"]["people"][ben["who"]]["than"] = "more"  # than in the service before
     f.write_text(json.dumps(state), encoding="utf-8")
     before = pages(home)
     gone = {t["file"] for s in leads(home)["data"] if s["label"] == "week" for g in s["songs"] for t in g["tracks"]}
@@ -683,3 +690,75 @@ def test_an_older_service_that_is_added_later(two):
     assert make(two / "week report")[:2] == ({"next": "less", "week": None}, False)  # and it stays there
     assert "counts as the latest" in conf.read_text(encoding="utf-8")
     assert "Latest service" not in tool("make_site.py", two / "week report", "--site", two / "a new site").stdout
+
+
+# ---- what the pages show, drawn without a browser --------------------------------------------------------------------------
+
+BROWSER = r"""
+const any=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':any,set:()=>true,apply:()=>any,construct:()=>any});
+const {js,data,hash,stored,taps}=JSON.parse(require('fs').readFileSync(0,'utf8')),on={},app={insertAdjacentHTML(){}},sent=[];
+const document={querySelector:s=>s==='.app'?app:any,querySelectorAll:()=>[],addEventListener:(k,f)=>on[k]=f};
+const localStorage={getItem:()=>stored,setItem:(k,v)=>out.stored=v},out={stored,sent},location={hash,pathname:'/',href:'http://here/'};
+new Function('document','localStorage','location','Audio','IntersectionObserver','history','addEventListener','scrollTo','scrollY','innerWidth','navigator',js+';return show')(
+ document,localStorage,location,any,any,{},()=>{},()=>{},0,1000,{share:async d=>{sent.push(d.text)}})(data);
+(async()=>{for(const dataset of taps){const b={tagName:'BUTTON',dataset};on.click({target:{closest:s=>s==='a,button'?b:null}});await 0}
+console.log(JSON.stringify({...out,html:app.innerHTML}))})()
+"""
+drawing = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+
+
+def drawn(data, hash="", stored=None, taps=()):
+    """what site.js writes into a page: dict(html, stored, sent). stored: what the phone keeps. taps: the data of buttons, one after the other"""
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    ask = json.dumps(dict(js=js, data=data, hash=hash, stored=stored, taps=taps))
+    r = subprocess.run(["node", "-e", BROWSER], input=ask, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+@pytest.fixture
+def later(two):
+    """a site with the older service alone. The function adds the next one, where Anna and Cara are missing and Dan is new"""
+    home = two / "recordings site"
+    conf = home / "site.txt"
+    conf.write_text(re.sub(r"(?m)^next = .*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    assert tool("make_site.py", "--site", home).returncode == 0
+
+    def add():
+        r = tool("make_site.py", two / "next report", "--label", "next", "--site", home)
+        assert r.returncode == 0, r.stderr
+
+    return home, add
+
+
+def test_a_page_that_is_open_still_knows_who_is_who_after_the_next_service(later):
+    """a note for Anna was saved for Ben, because he was the first person now"""
+    home, add = later
+    mine = lambda: {n: [t["id"] for s in v["data"] if s["label"] == "week" for g in s["songs"] for t in g["tracks"]] for n, (_, v) in pages(home).items()}
+    before = mine()
+    with opened(home) as (_, ask, note):
+        add()
+        assert ask(note("Anna"))[0] == 200
+    assert {n: i for n, i in mine().items() if n != "Dan"} == before and len(pages(home)) == 4
+    assert {n: [q[1] for q in by_service(home, n).values() if q[1]] for n in pages(home)} == dict(Anna=[[(1, "Lovely")]], Ben=[], Cara=[], Dan=[])
+
+
+@drawing
+def test_answers_wait_on_the_phone_until_they_are_sent(later):
+    home, add = later
+    v = pages(home)["Ben"][1]
+    t = v["data"][0]["songs"][0]["tracks"][0]
+    at = [m[0] for m in t["marks"]]
+    tap = dict(wm=t["id"], at=str(at[0]))
+    page = drawn(v, stored="{}", taps=[tap])
+    line = f"week | Ben | 1 One | 0:{at[0]:04.1f} | this mark is wrong"
+    add()
+    v, here = pages(home)["Ben"][1], t["id"].rpartition("-")[0]
+    old = json.dumps(dict(wrong=[[f"{here}-p2", at[0]], [f"{here}-p3", at[0]]], sent=[]))  # tapped before people had ids that stay
+    for stored in (page["stored"], old):
+        assert "1 answer not sent yet" in drawn(v, stored=stored)["html"]
+        now = drawn(v, stored=stored, taps=[dict(out="")])
+        assert now["sent"] == [line] and "Sent to your leader" in drawn(v, stored=now["stored"])["html"]
+        assert json.loads(drawn(v, stored=stored, taps=[tap])["stored"])["wrong"] == []  # Undo
+    old = json.dumps(dict(wrong=[[f"{here}-p2", at[0]]], sent=[f"{here}-p2 {at[0]:g}"]))
+    assert "Sent to your leader" in drawn(v, stored=old)["html"]
