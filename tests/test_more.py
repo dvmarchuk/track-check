@@ -14,7 +14,7 @@ import soxr
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from trackcheck import fair, intune, meant, practice, practice_page, recording, second, setup_file, spots, together, website_page, words  # noqa: E402
+from trackcheck import answers, fair, intune, meant, one_step, overtime, parts, permission, practice, practice_page, recording, second, setup_file, spots, together, website_page, words  # noqa: E402
 from trackcheck.demo import RATE, VOWELS, sing  # noqa: E402
 from trackcheck.pitch import nsdf  # noqa: E402
 
@@ -380,3 +380,202 @@ def test_one_minute_before_the_service(tmp_path):
     assert list(got) == [("Dan", False)] and "electronic" in got["Dan", False]
     got, _ = run(Ann=None, Ben=wave["Ben"][:-24000])
     assert "missing" in got["Ann", False] and "3 seconds" in got["Ben", True] and len(got) == 2
+
+
+def part(who, tune, rng, shift=0, late=0.0, step=1.0, start=0.0):
+    """one singer on a tune: [(note, seconds)], with a little honest spread"""
+    t, out = start + late, []
+    for k, sec in tune:
+        out.append(dict(who=who, song=0, part="voices", a=t, b=t + 0.8 * sec * step, len=0.8 * sec * step, target=k + shift, off=float(rng.normal(0, 12)), state=0))
+        t += sec * step
+    return out
+
+
+def melody(seed, n=90):
+    rng = np.random.default_rng(seed)
+    return [(int(k), float(s)) for k, s in zip(rng.choice([60, 62, 64, 65, 67, 69, 71], n), rng.choice([0.75, 1.0, 1.5], n))]
+
+
+def test_parts_are_read_from_the_singing():
+    rng = np.random.default_rng(5)
+    tune = [(k, 1.0) for k, _ in melody(5, 60)]
+    third = {60: 57, 62: 59, 64: 60, 65: 62, 67: 64, 69: 65, 71: 67}
+    notes = part("Ann", tune, rng) + part("Ben", tune, rng, -12, 0.05) + part("Cleo", tune, rng, 0, 0.1)
+    notes += part("Dan", [(third[k], s) for k, s in tune], rng)
+    assert parts.groups(notes) == [["Ann", "Ben", "Cleo"], ["Dan"]] and parts.strays(notes) == []
+    height = parts.heights(notes, ["Ann", "Ben"])
+    assert height["Ann"] - height["Ben"] == 12
+    notes[20]["target"] += 1  # Ann, in tune and alone on the wrong note
+    notes[60 + 40]["off"] = -60.0  # Ben, out of tune: not this check's business
+    notes[120 + 50]["target"] += 4  # Cleo takes a harmony note
+    got = parts.strays(notes)
+    assert [(g["alone"], g["notes"], g["a"]) for g in got] == [("Ann", [["Ann"], ["Ben", "Cleo"]], 20.0)]
+    assert got[0]["keys"][0] - got[0]["keys"][1] == 1
+
+
+def test_the_same_song_at_another_service():
+    rng, tune = np.random.default_rng(3), melody(3)
+    long = sum(s for _, s in tune)
+    one, two = part("Ann", tune, rng), part("Ann", tune, rng, 2, step=1.15, start=500.0)  # a whole step higher and slower
+    spans = (0, long), (495, 500 + 1.15 * long)
+    one[10]["state"] = one[40]["state"] = two[10]["state"] = 1
+    one[10]["off"], two[10]["off"], one[40]["off"] = -50, -44, 60
+    f = overtime.same_song(one, spans[0], "First song", two, spans[1], "Another name")
+    assert f and f["moved"] == 2
+    for u, v in zip(one[5:-5], two[5:-5]):
+        assert abs(overtime.other_time(f["points"], u["a"]) - (v["a"] - 495)) < 0.8
+    m = overtime.both_times(one, 0, two, 495, f)
+    assert m["same"] >= 0.95 * m["of"] >= 75 and [(r[1], r[3]) for r in m["again"]] == [(-50, -44)]
+    for seed in range(20, 26):  # other songs, in the same key and with the same note lengths
+        other = part("Ann", melody(seed), rng)
+        assert overtime.same_song(one, spans[0], "Song 1", other, (0, other[-1]["b"]), "Song 1") is None
+    assert overtime.same_title("O Come (first try)", "o  come!") and not overtime.same_title("Song 1", "Song 1")
+
+
+def service():
+    """a site with one service, two people and one song, as website.write has it"""
+    dots = lambda *off: [[float(k), o, "C", 1.0, int(abs(o) >= 35), 60] for k, o in enumerate(off)]
+    track = lambda who, d: dict(id=f"s/1-{who}", who=who, sec=60.0, dots=d, held=len(d), marks=[q[:4] for q in d if q[4] == 1], again=[[1.0, 3.0]])
+    song = dict(id="s/1", title="First | song", tracks=[track("p1", dots(0, -50, 4, -60)), track("p2", dots(0, 3, 40, 2))])
+    fair_ = dict(people=dict(p1=dict(n=4, k=2, lo=1, hi=90), p2=dict(n=4, k=1, lo=1, hi=90)))
+    return [dict(id="s", label="Sunday, January 6", songs=[song], fair=fair_)], {"Ann": "p1", "Ben": "p2"}
+
+
+def test_answers_that_people_send(tmp_path):
+    data, ids = service()
+    head, mark = "Sunday, January 6 | Ann | ", "Sunday, January 6 | Ann | 1 First / song | 0:01.0 | this mark is wrong"
+    text = f"Hi! Here it is:\n{head}could hear themselves: a little\n{mark} | taken away\n"
+    assert answers.paste(tmp_path, data, ids, text) == 2 and answers.paste(tmp_path, data, ids, text) == 0  # twice is once
+    said = []
+    answers.put(tmp_path, data, ids, said.append)
+    t = data[0]["songs"][0]["tracks"][0]
+    assert said == [] and data[0]["heard"] == {"p1": "some"}
+    assert [w["state"] for w in t["wrong"]] == ["open"] and len(t["marks"]) == 2  # a message can't decide, only the leader
+    answers.settle(tmp_path, t["wrong"][0]["id"], keep=False)
+    data, _ = service()
+    answers.put(tmp_path, data, ids, said.append)
+    t = data[0]["songs"][0]["tracks"][0]
+    assert said == [] and t["dots"][1][4] == 2 and t["held"] == 3 and [m[0] for m in t["marks"]] == [3.0] and t["again"] == []
+    assert data[0]["fair"]["people"]["p1"]["k"] == 1 and data[0]["songs"][0]["tracks"][1]["held"] == 4
+    answers.settle(tmp_path, t["wrong"][0]["id"], keep=True)
+    data, _ = service()
+    answers.put(tmp_path, data, ids, said.append)
+    assert len(data[0]["songs"][0]["tracks"][0]["marks"]) == 2
+    for bad in ("hello", mark.replace("Ann", "Zoe"), mark.replace("0:01.0", "0:02.0"), mark.replace("January 6", "May 1"), head + "was great"):
+        with pytest.raises(ValueError):
+            answers.paste(tmp_path, data, ids, bad)
+
+
+def test_nothing_is_deleted_by_itself(tmp_path):
+    from datetime import date, timedelta
+
+    from trackcheck import website
+
+    for n in (1, 2):
+        (tmp_path / f"r{n}").mkdir()
+        (tmp_path / f"r{n}" / "results.json").write_text("{}")
+    s = website.Site(tmp_path / "site")
+    s.add(tmp_path / "r1", "One")
+    s.add(tmp_path / "r2", "Two")
+    s.added["One"] = date.today() - timedelta(85)
+    s.save()
+    s = website.Site(s.folder)
+    assert s.days is None and s.due(date.today() + timedelta(9999)) == ([], [])  # off unless asked for
+    s.conf.write_text(s.conf.read_text().replace("\n[site]\n", "\n[site]\ndelete after = 90 days\n", 1))
+    s = website.Site(s.folder)
+    now, soon = s.due()
+    assert s.days == 90 and now == [] and [a for a, _ in soon] == ["One"]
+    assert [a for a, _ in s.due(date.today() + timedelta(5))[0]] == ["One"]
+    s.add(tmp_path / "r1", "First")  # another name doesn't start the days again
+    assert s.added["First"] == date.today() - timedelta(85)
+    s.take_off(["First"])
+    s.save()
+    assert [a for a, _ in website.Site(s.folder).services] == ["Two"] and (tmp_path / "r1" / "results.json").exists()
+
+
+def test_a_site_needs_a_folder_of_its_own(tmp_path):
+    from trackcheck import website
+
+    for name in ("results.json", "upload", "cache"):
+        home = tmp_path / f"with {name}"
+        (home / name).mkdir(parents=True)
+        with pytest.raises(SystemExit, match="folder of its own"):
+            website.Site(home)
+        assert [p.name for p in home.iterdir()] == [name]
+
+
+def test_the_text_to_ask_people(tmp_path):
+    for days in (None, 90):
+        files = permission.write(tmp_path, "Our {recordings}", days)
+        assert len(files) == 2
+        for f in files:
+            text = f.read_text(encoding="utf-8")
+            assert "Our {recordings}" in text and ("90" in text) == bool(days) and "{where}" not in text and "{until}" not in text
+
+
+def test_names_come_from_the_service_before(tmp_path):
+    T = lambda *names: [setup_file.Track(Path(n), None, setup_file.guess_role(setup_file.pretty(Path(n).stem)), setup_file.pretty(Path(n).stem), n) for n in names]
+    (tmp_path / "setup.txt").write_text(
+        setup_file.HEAD + "\n[tracks]\n01 Vox A_20300106.wav = voice, Ann\n02 Vox B_20300106.wav = voice, Ben\n03 Mic.wav = voice, Cleo\n"
+        "04 Mic.wav = voice, Dan\n05 Key = Left.wav = keys, Piano\n\n[songs]\n0:10-3:00 Song = one\n", encoding="utf-8")
+    old = one_step.remembered(tmp_path / "setup.txt")
+    assert len(old) == 5 and old["05 Key = Left.wav"] == ("keys", "Piano")
+    now = T("02 Vox A_20300113.wav", "03 Vox B_20300113.wav", "03 Mic.wav", "05 Mic.wav", "09 Flute.wav")
+    new = one_step.carry(now, old)
+    # two files called Mic can't be told apart by name, so only the one with the very same file name is known
+    assert [t.name for t in now] == ["Ann", "Ben", "Cleo", "Mic", "Flute"] and new == ["05 Mic.wav", "09 Flute.wav"]
+
+
+def test_tracks_come_from_another_drive(tmp_path, monkeypatch):
+    usb, keep = tmp_path / "usb", tmp_path / "keep"
+    usb.mkdir()
+    for n in ("Ann.wav", "Ben.wav"):
+        sf.write(usb / n, np.zeros(4800), 48000)
+    (usb / "notes.docx").write_text("x")
+    said = []
+    assert one_step.bring(usb, keep, "Sunday, January 6", said.append) == usb and "already" in said[0]
+    monkeypatch.setattr(one_step, "_same_drive", lambda a, b: False)
+    to = one_step.bring(usb, keep, "Sunday: 1/6", said.append)
+    assert sorted(p.name for p in to.iterdir()) == ["Ann.wav", "Ben.wav"] and to.parent == keep and sorted(p.name for p in usb.iterdir())[0] == "Ann.wav"
+    (to / "Ben.wav").unlink()
+    (to / "Ben.wav.part").write_bytes(b"half")  # a copy that broke off is made again, the other one isn't
+    said.clear()
+    one_step.bring(usb, keep, "Sunday: 1/6", said.append)
+    assert [q for q in said if "Copying" in q] == ["  Copying 1 of 1: Ben.wav"] and one_step._same(usb / "Ben.wav", to / "Ben.wav")
+    # the evening service has the same file names and the same length: the morning's tracks are not written over
+    sf.write(usb / "Ben.wav", np.full(4800, 0.1), 48000)
+    was = (to / "Ben.wav").read_bytes()
+    with pytest.raises(SystemExit, match="Another recording"):
+        one_step.bring(usb, keep, "Sunday: 1/6", said.append)
+    assert (to / "Ben.wav").read_bytes() == was
+    assert one_step.bring(usb, keep, "06.01.2030", said.append).name == "06.01.2030"
+
+
+def test_parts_are_only_for_the_leader():
+    from trackcheck import website
+
+    data, _ = service()
+    data[0]["songs"][0].update(clock="0:10", dur=60.0, parts=[["p1", "p2"]], split=[[5.0, ["p1"], "C", ["p2"], "D"]])
+    data[0].update(heard=dict(p1="no", p2="yes"), until="2030-04-06")
+    for me in ("p1", "p2"):
+        got = website.only(data, me)
+        other = "p2" if me == "p1" else "p1"
+        assert got[0]["heard"] == {me: data[0]["heard"][me]} and got[0]["until"] and not {"parts", "split"} & set(got[0]["songs"][0])
+        assert f'"{other}"' not in json.dumps(got)
+
+
+def test_the_one_question(tmp_path):
+    for n in ("Ann.wav", "Ben.wav"):
+        sf.write(tmp_path / n, np.zeros(48000), 48000)
+    conf = tmp_path / "setup.txt"
+    conf.write_text("[tracks]\nAnn.wav = voice, Ann\nBen.wav = singer, Ben\n\n[songs]\n0:00-0:30 One\n", encoding="utf-8")
+    said, asked = [], []
+
+    def read(q):
+        asked.append(q)
+        assert len(asked) < 5
+        if len(asked) == 2:
+            conf.write_text(conf.read_text(encoding="utf-8").replace("singer", "voice"), encoding="utf-8")
+
+    one_step.ask(conf, tmp_path, read, said.append)
+    assert len(asked) == 2 and any("Fix that line" in q for q in said) and "Ben" in said[-1]

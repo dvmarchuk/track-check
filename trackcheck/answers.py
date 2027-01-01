@@ -1,0 +1,120 @@
+"""
+What singers and players send back: whether they could hear themselves, and marks they think are wrong. The site has no server, so their
+page writes the answer as a short text, they send it to the leader like any message, and the leader pastes it into answers.txt, next to
+site.txt (or on the People page of "make_site.py --notes"). One answer per line:
+
+    Sunday, January 6 | Maria | could hear themselves: a little
+    Sunday, January 6 | Maria | 2 Second song | 1:02.3 | this mark is wrong
+
+Only the leader takes a mark away: the same line with " | taken away" or " | kept" at the end.
+"""
+
+import hashlib
+import re
+from pathlib import Path
+
+from .leader_notes import _plain, _seconds
+
+HEARD, WRONG = {"yes": "yes", "a little": "some", "no": "no"}, "this mark is wrong"
+STATES = {"": "open", "taken away": "agree", "kept": "keep"}
+HEAD = """\
+# What people sent back. Paste it below: one answer per line, other lines are ignored.
+# Add " | taken away" or " | kept" to a mark that somebody says is wrong.
+#
+"""
+
+
+def _read(folder):
+    f = Path(folder) / "answers.txt"
+    return f.read_text(encoding="utf-8-sig").splitlines() if f.is_file() else []
+
+
+def _id(part):
+    return hashlib.sha256("|".join(part).encode()).hexdigest()[:16]
+
+
+def parse(line, data, ids):
+    """one line: None when it is no answer at all, or a dict, or a text that says what is wrong with it. data, ids: as in website.write"""
+    part = [re.sub(r"\s+", " ", q).strip() for q in line.split("|")]
+    if line.lstrip().startswith("#") or len(part) < 3:
+        return None
+    who = {_plain(n).casefold(): i for n, i in ids.items()}.get(part[1].casefold())
+    s = next((s for s in data if _plain(s["label"]).casefold() == part[0].casefold()), None)
+    if s is None:
+        return f"no service on the site is called {part[0]}"
+    if who is None:
+        return f"nobody on the site is called {part[1]}"
+    if len(part) == 3:
+        m = re.fullmatch(r"could hear themselves: (yes|a little|no)", part[2].casefold())
+        return dict(what="heard", service=s, who=who, value=HEARD[m[1]], key=part[:2]) if m else "it is not an answer this site knows"
+    state = STATES.get(part[5].casefold()) if len(part) == 6 else "open"
+    if len(part) not in (5, 6) or part[4].casefold() != WRONG or state is None:
+        return "it is not an answer this site knows"
+    n, sec = re.match(r"\d+", part[2]), _seconds(part[3])
+    g = s["songs"][int(n[0]) - 1] if n and 0 < int(n[0]) <= len(s["songs"]) else None
+    t = next((t for t in g["tracks"] if t["who"] == who), None) if g else None
+    d = next((d for d in (t or {}).get("dots", []) if sec is not None and abs(d[0] - sec) < 0.06 and d[4] == 1), None)
+    if not d:
+        return f"{part[1]} has no mark there"
+    return dict(what="wrong", service=s, who=who, track=t, dot=d, state=state, id=_id(part[:5]), key=part[:5])
+
+
+def put(folder, data, ids, say=print):
+    """puts every answer where the pages read it. A mark the leader took away becomes an unclear note: shown, not counted"""
+    found = []
+    for n, raw in enumerate(_read(folder), 1):  # all lines first, because a mark that is gone can't be found again
+        a = parse(raw, data, ids)
+        if isinstance(a, str):
+            say(f"  answers.txt line {n} is left out: {a}")
+        elif a:
+            found.append(a)
+    wrong = {a["id"]: a for a in found if a["what"] == "wrong"}  # the last line about a mark counts
+    for a in found:
+        if a["what"] == "heard":
+            a["service"].setdefault("heard", {})[a["who"]] = a["value"]
+    for a in wrong.values():
+        t, d = a["track"], a["dot"]
+        t.setdefault("wrong", []).append(dict(id=a["id"], t=d[0], state=a["state"]))
+        if a["state"] == "agree" and d[4] == 1:  # once, also when the song had another title in an earlier answer
+            t["marks"] = [m for m in t["marks"] if m[0] != d[0]]
+            t["held"] -= 1
+            d[4] = 2
+            t["again"] = [q for q in t.get("again", []) if d[0] not in q]
+            person = a["service"]["fair"]["people"].get(a["who"])
+            if person:
+                person.update(n=person["n"] - 1, k=person["k"] - 1)
+
+
+def paste(folder, data, ids, text):
+    """the leader pasted a message: writes the answers in it down. Returns how many; raises ValueError with what to tell the leader"""
+    good, bad = [], []
+    old = {tuple(re.sub(r"\s+", " ", q).strip() for q in line.split("|")[:5]) for line in _read(folder)}
+    for raw in str(text)[:20000].splitlines():
+        a = parse(raw, data, ids)
+        part = [re.sub(r"\s+", " ", q).strip() for q in raw.split("|")][:5]  # a decision is never taken from a message
+        if isinstance(a, str):
+            bad.append(a)
+        elif a and tuple(part) not in old:
+            old.add(tuple(part))
+            good.append(" | ".join(part))
+        elif a:
+            good.append(None)
+    if not good:
+        raise ValueError(f"Nothing was added: {bad[0]}." if bad else "There is no answer in this text. Paste the whole message.")
+    new = [g for g in good if g]
+    if new:
+        lines = _read(folder)
+        (Path(folder) / "answers.txt").write_text((("\n".join(lines) + "\n") if lines else HEAD) + "\n".join(new) + "\n", encoding="utf-8")
+    return len(new)
+
+
+def settle(folder, answer, keep):
+    """the leader decides about a mark. It can be changed again"""
+    lines, hit = _read(folder), False
+    for k, raw in enumerate(lines):
+        part = [re.sub(r"\s+", " ", q).strip() for q in raw.split("|")]
+        if len(part) in (5, 6) and not raw.lstrip().startswith("#") and _id(part[:5]) == answer:
+            lines[k], hit = " | ".join([*part[:5], "kept" if keep else "taken away"]), True
+    if not hit:
+        raise ValueError("This answer is gone already. Load the page again.")
+    (Path(folder) / "answers.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

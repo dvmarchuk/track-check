@@ -20,8 +20,11 @@ truth.json
 site.txt
 secret.txt
 notes.txt
+answers.txt
+Ask first*.txt
 venv/
 .venv/
 __pycache__/
 .pytest_cache/
 .DS_Store
+recordings site/

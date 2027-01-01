@@ -75,6 +75,18 @@ Then your own recording:
 **Run the same command again** and the three pages are written. Expect about a third of the length of the
 songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.
 
+### Every time after that: one step
+
+Once you have a first report, and a site if you want one (further down), a new service takes one command. Give it the folder on the USB drive:
+
+    venv/bin/python new_service.py "folder on the USB drive" --label "Sunday, January 13"
+
+It copies the tracks to your computer, says which microphone was broken or too loud, takes the names and roles from the service before, finds the
+songs, and stops **once** so you can look at the names and the songs. Then it checks every note and puts the service on your site. Press Enter
+when the list is right, or open `setup.txt` and fix it first. Nothing is deleted from the drive, an older recording on your computer is never
+written over, and nothing goes online by itself: add
+`--online` if you have the `vercel` program, or drop the `upload` folder on your host as before.
+
 ### Two things that make it better
 
 **Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment:
@@ -148,6 +160,30 @@ plain lines in `notes.txt`, so you can also write them there.
 **In Russian too.** Write `languages = English, Russian` into `site.txt` and run `make_site.py --site "recordings site"`. Every page then follows the
 language of the phone and has a button to switch. The reports of the leader stay in English.
 
+**What people send back.** The site has no server, so nothing a person taps goes anywhere by itself. Two questions on each person's page make a short
+text that they send you the way they always write to you:
+
+- **Could you hear yourself?** Yes, a little, no. Somebody who couldn't hear themselves needs a better monitor mix, not a talk about pitch.
+- **This mark is wrong**, under a note of theirs that was marked.
+
+Copy the text, open the site with `--notes` as above, and paste it under **What people sent you**. You then see who couldn't hear themselves, and you
+decide about each mark: take it away or keep it. Put the site online again and the person sees what you decided. It is all kept in `answers.txt`.
+
+**The same song at two services.** When a song comes back, it is found by its title or by the notes themselves, also in another key or a little slower.
+The singer can then play the same line from both days, one after the other, and sees which notes were off both times.
+
+**Who sang which part.** The singers' report and the leader's pages say who sang the same notes together and who had a part of their own, and list the moments when
+one singer of a group was alone on another note. That is read from the recording, so ask the singers before you trust it. Only the leader sees it.
+
+**Ask people first.** This writes a text you can send, in English and in Russian. It says what is recorded, who hears it and how to say no:
+
+    venv/bin/python make_site.py --site "recordings site" --permission
+
+**A day when recordings are deleted, if you want one.** Nothing is ever deleted unless you turn it on. Write `delete after = 90 days` under
+`[site]` in `site.txt`, and every service leaves the site that many days after it was added. The site shows the date, you are told two weeks before, and
+`make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. Because
+there is no server, it happens when you run it, not by itself, and the older deployments on your host have to be deleted there.
+
 **Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):
 
 1. Sign in or make a free account at [vercel.com](https://vercel.com), then go to [vercel.com/drop](https://vercel.com/drop).
@@ -163,7 +199,7 @@ delete the older deployments of the project:
     venv/bin/python make_site.py --site "recordings site" --new-link "Maria"
 
 The password is the only lock on the leader's page, and there is no limit on tries, so keep it long. Ask people before you put their
-voices online, even behind a link.
+voices online, even behind a link (**Ask people first**, above).
 
 ## Before you show it to the team
 
@@ -187,6 +223,8 @@ voices online, even behind a link.
 | Who stands apart | Singers are listed by the alphabet, each with the range their true share most likely lies in. Someone is named only when whole phrases, shuffled between the singers, almost never differ that much (under 5 in 100 for the team). Under 50 held notes there is no percentage |
 | The same spot every time | Places where the same tune comes back and the same note is off to the same side each time. Said only when that is unlikely to be luck |
 | Starting and ending together | Starts and ends that at least three singers share, and how far apart the first and the last were |
+| Who sang which part | Two singers are on one part when most of their notes that overlap are the same note, an octave apart counts too |
+| The same song again | The notes of the singers who were there both times are lined up at every key and speed. Under another title, most notes have to agree |
 | Notes of the instruments | basic-pitch by Spotify (included), and Transkun if you install it |
 | Bass and keys | A moment is listed when a note fits neither the key nor the chord and doesn't come back. Notes that return again and again are taken as meant |
 | Tempo | Read twice, from the drum hits alone and by following the beat. Only stretches where both agree are shown |
@@ -215,12 +253,13 @@ The limits are at the top of `trackcheck/check.py`.
   note, and no person's page held anything of someone else. Not tried: a real host, a real iPhone.
 - **The practice page:** a made-up singer's own line, played into the microphone of the browser, came back with the same notes marked. Nobody has sung
   into it on a real phone yet, and nobody has judged the in tune clips by ear.
+- **Questions, parts, the same song twice, one step, the deletion date:** tested with the demo band only, the pages in Chrome at phone size.
 - **The one minute check:** every planted fault in its test is named, and a clean recording gets no warning. Not tried in a real soundcheck.
 - Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
   be told apart.
 - Windows, Mac and Linux: installing, the demo and the tests all ran through on each. The real recording was read on Linux.
 
-Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take about a minute.
+Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take two to three minutes.
 
 ## Credits
 

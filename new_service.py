@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""
+One step for a new service: from the USB drive with the tracks to the finished pages. It copies the tracks to this computer, looks for broken
+microphones, takes the names and roles from the service before, asks you once whether they are right, checks every note and puts the
+service on your private site. Nothing goes online unless you add --online. See README.md.
+"""
+
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("tracks", help="the folder with one file per microphone or instrument, on the USB drive or on this computer")
+    p.add_argument("--label", help='what to call this service, such as "Sunday, January 6" (default: the day the files were made)')
+    p.add_argument("--site", help='the folder of your site (default: "recordings site" in the folder that keeps the recordings)')
+    p.add_argument("--keep", help='the folder on this computer that keeps the recordings (default: where the last one is, or "Recordings")')
+    p.add_argument("--stream", help="the finished mix of the same service, to see how loud everyone was in it")
+    p.add_argument("--practice", action="store_true", help="make practice pages too (done by itself when the last service had them)")
+    p.add_argument("--yes", action="store_true", help="setup.txt is right, don't ask. Without a look only when every track is known from last time")
+    p.add_argument("--online", action="store_true", help="put the site online at the end with the vercel program, if it is installed")
+    p.add_argument("--no-piano-model", action="store_true", help="skip the optional piano model even if it is installed")
+    a = p.parse_args()
+    from trackcheck import one_step, recording, setup_file, website
+
+    source = Path(a.tracks).expanduser().resolve()
+    if not source.exists():
+        p.error(f"not found: {source}")
+    setup_file.find_tracks(source)  # says right away when this is not a recording with separate tracks
+    last, keep, site = one_step.places(a.site, a.keep)
+    label = a.label or one_step.day(source)
+    say = lambda n, what: print(f"\n{n} of 5  {what}", flush=True)
+
+    say(1, "The tracks")
+    tracks = one_step.bring(source, keep, label)
+    for line in recording.text(*recording.check(setup_file.find_tracks(tracks), [])).splitlines():
+        print(f"  {line}")
+
+    say(2, "Who is on which track, and where the songs are")
+    report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
+    conf, looked = report / "setup.txt", (report / "setup.txt").exists()
+    new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream)
+    print(one_step.show(conf, tracks, new if last else ()))
+    if not (a.yes and (looked or not new)) and not (report / "results.json").exists():
+        if not sys.stdin.isatty():
+            print(f"\nLook at this file and fix what is wrong:\n  {conf}\nThen run the same command again with --yes.")
+            return 1
+        one_step.ask(conf, tracks)
+
+    say(3, "Every note, every singer. This takes about a third of the length of the songs")
+    more = (["--stream", a.stream] if a.stream else []) + ["--no-piano-model"] * a.no_piano_model
+    run("analyze.py", tracks, "--out", report, *more)
+    say(4, "The pages")
+    if a.practice or last and any((last / "practice").glob("*.html")):
+        run("make_practice.py", report)
+    run("make_site.py", report, "--label", label, "--site", site)
+    say(5, "Online")
+    up, vercel = website.Site(site).up, shutil.which("vercel")
+    if a.online and vercel:
+        return subprocess.run([vercel, "deploy", "--prod", "--yes"], cwd=up).returncode
+    if a.online:
+        print("  The vercel program is not installed, so this last step is yours.")
+    print(f"  Look at the pages first. Then drop this folder on your host (README, \"Put it online\"):\n  {up}")
+
+
+def run(script, *args):
+    r = subprocess.run([sys.executable, str(HERE / script), *map(str, args)], stdin=sys.stdin)
+    if r.returncode:
+        raise SystemExit(f"\n{script} stopped. Fix what it says and run the same command again: what is done already is kept.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -49,7 +49,7 @@ add('On (?:“(.+)”|the (.+) note) you were (.+) (high|low)\\.',m=>(m[1]?'На
 add('From (.+) breath',m=>'Вдох '+nth(m[1]));add('Your tries: (.*)',m=>'Ваши попытки: '+m[1].replace(/ of /g,' из '));
 const known=new Map(),missing=window.ruMissing=new Set();
 const one=s=>{if(same.has(s))return same.get(s);for(const[r,f]of rules){const m=r.exec(s);if(m){const x=f(m);if(x)return x}}return null};
-function words(s){if(known.has(s))return known.get(s);let r=one(s);if(r===null){const a=s.split(/(?<=[.?!]) (?=[A-Z“{\d])/);if(a.length>1){const b=a.map(one);if(b.some(x=>x!==null))r=b.map((x,i)=>x===null?a[i]:x).join(' ')}}
+function words(s){if(known.has(s))return known.get(s);let r=one(s);if(r===null){const a=s.split(/(?<=[.?!]) (?=[A-ZА-ЯЁ“{\d])/);if(a.length>1){const b=a.map(one);if(b.some(x=>x!==null))r=b.map((x,i)=>x===null?a[i]:x).join(' ')}}
  if(known.size>4000)known.clear();known.set(s,r);return r}
 const SKIP='script,style,svg,textarea,.ln p,.lg',A=['aria-label','placeholder','title','aria-valuetext'],put=s=>{const m=/^(\s*)([^]*?)(\s*)$/.exec(s),r=m[2]&&/[A-Za-z]/.test(m[2])?words(m[2]):null;if(r===null&&/[a-z]{2}/.test(s)&&!/[А-Яа-я]/.test(s))missing.add(m[2]);return r===null?null:m[1]+r+m[3]};
 function look(e){if(e.nodeType!==1||e.matches(SKIP))return;

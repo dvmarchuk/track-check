@@ -20,7 +20,7 @@ from trackcheck import setup_file  # noqa: E402
 
 
 def run(*args):
-    return subprocess.run([sys.executable, str(ROOT / "analyze.py"), *map(str, args)], capture_output=True, text=True)
+    return subprocess.run([sys.executable, str(ROOT / "analyze.py"), *map(str, args)], capture_output=True, text=True, encoding="utf-8")
 
 
 @pytest.fixture(scope="session")
@@ -183,7 +183,7 @@ def test_mistakes_in_setup_are_explained(tmp_path, bad, say):
 
 
 def site(d, *args):
-    r = subprocess.run([sys.executable, str(ROOT / "make_site.py"), *map(str, args)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(ROOT / "make_site.py"), *map(str, args)], capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
     up = d / "recordings site" / "upload"
     pages = {}
@@ -337,6 +337,73 @@ def test_notes_from_the_leader(demo):
     assert read()["Ben"] == [] and read()["Anna"]
     h.shutdown()
     f.unlink()
+
+
+def test_two_services_answers_and_the_deletion_date(demo, tmp_path):
+    import datetime
+    import shutil
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from trackcheck import leader_notes, website
+
+    d, _, _ = demo
+    shutil.copytree(d / "report", tmp_path / "second report")
+    home = tmp_path / "recordings site"
+    site(tmp_path, d / "report", "--label", "Sunday, January 6", "--site", home)
+    up, pages = site(tmp_path, tmp_path / "second report", "--label", "Sunday, January 13")
+    lead = lambda: json.loads(unlock(json.loads(re.search(r'id="l">(.*?)</script>', (up / "index.html").read_text(encoding="utf-8"), re.S)[1]), website.Site(home).password))
+    # the same songs, so every singer finds their own track of the other day, and nobody else's
+    for n in ("Anna", "Ben", "Cara"):
+        v = pages[n][1]
+        assert [q["label"] for q in v["data"]] == ["Sunday, January 13", "Sunday, January 6"] and not any(q["until"] for q in v["data"])
+        own = {t["id"] for q in v["data"] for g in q["songs"] for t in g["tracks"]}
+        then = [u for q in v["data"] for g in q["songs"] for t in g["tracks"] for u in t.get("then", [])]
+        assert len(own) == len(then) == 4 and {u["id"] for u in then} == own and all(u["same"][0] == u["same"][1] for u in then)
+        assert not any({"parts", "split"} & set(g) for q in v["data"] for g in q["songs"])
+
+    # Ben couldn't hear themselves and says that a mark is wrong: pasted in, then decided
+    ben = pages["Ben"][1]
+    g = next(g for g in ben["data"][0]["songs"] if g["tracks"][0]["marks"])
+    t = g["tracks"][0]["marks"][0][0]
+    was = len(g["tracks"][0]["marks"])
+    line = f"Sunday, January 13 | Ben | {g['id'].split('/')[1]} {g['title']} | {int(t // 60)}:{t % 60:04.1f} | this mark is wrong"
+    h = leader_notes.server(website.Site(home), website.write)
+    threading.Thread(target=h.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{h.server_port}"
+    key = json.loads(re.search(r'id="d">(.*?)</script>', urllib.request.urlopen(url).read().decode(), re.S)[1])["write"]
+
+    def post(**body):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url + "/notes", json.dumps(body).encode(), {"X-Key": key})).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    assert post(do="answers", text="hello") == 400
+    assert post(do="answers", text=f"Hi!\nSunday, January 13 | Ben | could hear themselves: no\n{line}") == 200
+    now = lead()["data"][0]
+    wrong = [w for q in now["songs"] for u in q["tracks"] for w in u.get("wrong", [])]
+    assert list(now["heard"].values()) == ["no"] and [w["state"] for w in wrong] == ["open"]
+    assert post(do="settle", id=wrong[0]["id"], keep=False) == 200 and post(do="settle", id="none", keep=False) == 400
+    h.shutdown()
+    page = lambda n: json.loads(re.search(r'id="d">(.*?)</script>', (up / "p" / pages[n][0] / "index.html").read_text(encoding="utf-8"), re.S)[1])
+    after = next(q for q in page("Ben")["data"][0]["songs"] if q["id"] == g["id"])["tracks"][0]
+    assert len(after["marks"]) == was - 1 and list(page("Ben")["data"][0]["heard"].values()) == ["no"]
+    assert not page("Anna")["data"][0]["heard"] and "wrong" not in json.dumps(page("Anna")["data"])
+
+    # a day to delete: said first, done only with a yes, and the report stays
+    conf = home / "site.txt"
+    old = datetime.date.today() - datetime.timedelta(91)
+    text = conf.read_text(encoding="utf-8").replace("\n[site]\n", "\n[site]\ndelete after = 90 days\n")
+    conf.write_text(re.sub(r"(?m)^(Sunday, January 6 = )\d{4}-.*$", rf"\g<1>{old}", text), encoding="utf-8")
+    _, pages = site(tmp_path, "--site", home)
+    assert [len(v["data"]) for _, v in pages.values()] == [2] * len(pages) and all(q["until"] for q in pages["Ben"][1]["data"])
+    sounds = {u["file"] for q in pages["Ben"][1]["data"][1:] for g in q["songs"] for u in g["tracks"]}
+    (up / "p" / ".DS_Store").write_bytes(b"")  # a Mac leaves this in every folder somebody opened
+    _, pages = site(tmp_path, "--site", home, "--delete-old")
+    assert [[q["label"] for q in v["data"]] for _, v in pages.values()] == [["Sunday, January 13"]] * len(pages)
+    assert sounds and not any((up / f).exists() for f in sounds) and (d / "report" / "results.json").exists()
 
 
 def unlock(box, password):

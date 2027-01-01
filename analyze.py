@@ -64,7 +64,7 @@ def main():
         source = Path(a.tracks).expanduser().resolve()
         if not source.exists():
             p.error(f"not found: {source}")
-        out = Path(a.out).expanduser().resolve() if a.out else source.parent / f"{source.stem} report"
+        out = Path(a.out).expanduser().resolve() if a.out else source.parent / f"{source.name if source.is_dir() else source.stem} report"
     if a.at:
         return moment(out, setup_file.seconds(a.at))
     out.mkdir(parents=True, exist_ok=True)

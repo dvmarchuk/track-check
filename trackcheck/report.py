@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, audio, fair, meant, note_name, spell
+from . import NOTE_NAMES, audio, fair, meant, note_name, parts, spell
 from .check import HELD, OFF, R24
 from .notes import has_piano_model
 from .setup_file import clock
@@ -429,12 +429,39 @@ def together_part(page, names):
     )
 
 
+def parts_part(page, names):
+    """who sings which part, and the moments where singers of one part had two notes at once, with their voices to play"""
+    h = ""
+    for i in range(len(page.setup.songs)):
+        N = [u for u in page.found["voice_notes"] if u["song"] == i]
+        if len({u["who"] for u in N}) < 2 or len(N) < 40:
+            continue
+        who, moments = parts.groups(N), parts.strays(N)
+        if len(who[0]) < 2:
+            continue  # everybody alone only means that the song was too short to tell
+        many = lambda who: escape(" and ".join(filter(None, [", ".join(who[:-1]), who[-1]])))
+        h += f'<div class="spot"><h3>{page.title(i)}</h3><p>' + "<br>".join(
+            (f"The same notes: {many(p)}" if len(p) > 1 else f"A part alone: {many(p)}") for p in who
+        ) + "</p>"
+        for q in moments:
+            a, b = max(0, q["a"] - 2.5), q["b"] + 1.5
+            x = sum(page.clean(i, n, a, b) for n in q["notes"][0] + q["notes"][1])
+            one, two = (f"{many(w)} sang {NOTE_NAMES[k % 12]}" for w, k in zip(q["notes"], q["keys"]))
+            h += f"<div class='row two'><div>{page.at(i, q['a'])}: {one}, {two}.</div>{page.button(x, 'Play')}</div>"
+        h += "</div>"
+    return h and (
+        "<section id='parts'><h2>Who sang which part</h2><p class='soft'>Read from the notes: singers who have the same note most of the time, "
+        "in any octave, are on one part. Moments where one of them had another note for once are listed. It was in tune, so no "
+        "other check finds it. It can be meant, so listen first.</p>" + h + "</section>"
+    )
+
+
 def singers(page, path):
     names = [t.name for t in page.src.voices]
-    parts, st, looks = [], {}, len(names) * len(page.setup.songs)
+    articles, st, looks = [], {}, len(names) * len(page.setup.songs)
     for n in names:
         h, st[n] = held_article(page, n, [u for u in page.found["voice_notes"] if u["who"] == n], looks, len(names))
-        parts.append(h)
+        articles.append(h)
     shown = sorted([n for n in names if st[n]["n"]], key=str.casefold)
     top = max([st[n]["share"]["high"] for n in shown if st[n]["share"]["percent"] is not None] + [1])
 
@@ -468,10 +495,10 @@ def singers(page, path):
         f"<p class='soft'>{CENTS}</p><p class='soft'>{RANGE}</p>"
         "<p class='key'><span><i class='f'></i>Flat</span><span><i class='s'></i>Sharp</span></p>" + rows + "</section>"
         "<section><h2>Singer by singer</h2><p class='soft'>In each clip the note comes about 2.5 seconds in.</p>"
-        + "".join(parts) + "</section>"
+        + "".join(articles) + "</section>"
     )
     h, t = together_part(page, names)
-    body, todo = body + h, todo + t
+    body, todo = body + h + parts_part(page, names), todo + t
     cols, lv = "", level_table(page, names)
     if lv is not None and len(names) > 1:
         ok = ~np.isnan(lv)

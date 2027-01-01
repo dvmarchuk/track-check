@@ -21,16 +21,19 @@ import secrets
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, audio, fair, leader_notes, practice_page, setup_file, website_page
+from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
 ALL, STREAM = "everyone", "stream"
+MANY = 40  # sung notes a song needs before it is compared or split into parts
+WARN = 14  # days before a service is due to be deleted from which it is said
 HEAD = """\
 # Change what you like here, then run make_site.py again.
 #
@@ -38,6 +41,11 @@ HEAD = """\
 #             languages = English, Russian   lets everyone read the pages in either one
 # [services]  what the service is called on the site = its report folder. The first one is shown first. Delete a line to take it off.
 # [links]     a person = a number. Raise the number to make that person's old link stop working.
+# [added]     the day a service was put on the site.
+#
+# Nothing is ever deleted unless you ask for it. To have every service taken off the site some time after it was added, write under [site]:
+#   delete after = 90 days
+# make_site.py and the site tell you two weeks before, and make_site.py asks before it deletes anything.
 """
 
 
@@ -48,10 +56,12 @@ class Site:
     def __init__(self, folder):
         self.folder, self.up = Path(folder), Path(folder) / "upload"
         self.title, self.password = "Our recordings", "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(3))
-        self.services, self.links, self.languages = [], {}, "English"
+        self.services, self.links, self.languages, self.added, self.days = [], {}, "English", {}, None
         self.conf = self.folder / "site.txt"
         if self.conf.exists():
             self.load()
+        elif self.up.exists() or any((self.folder / f).exists() for f in ("results.json", "setup.txt", "cache")):
+            raise SystemExit(f"{self.folder} holds something else already. Give the site a folder of its own, because it deletes old pages in it.")
         f = self.folder / "secret.txt"
         if not f.exists():
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -73,6 +83,16 @@ class Site:
                 raise SystemExit(f"site.txt line {n}: write it as: something = something")
             if part == "site" and left in ("title", "password", "languages"):
                 setattr(self, left, right)
+            elif part == "site" and left == "delete after":
+                m = re.fullmatch(r"(\d+)( days?)?", right)
+                if not m or int(m[1]) < 1:
+                    raise SystemExit(f"site.txt line {n}: write it as: delete after = 90 days")
+                self.days = int(m[1])
+            elif part == "added":
+                try:
+                    self.added[left] = date.fromisoformat(right)
+                except ValueError:
+                    raise SystemExit(f"site.txt line {n}: write the day as 2030-01-06") from None
             elif part == "services":
                 self.services.append((left, Path(right).expanduser()))
             elif part == "links" and right.isdigit():
@@ -88,8 +108,10 @@ class Site:
             raise SystemExit("site.txt: two services have the same name. Give each its own.")
 
     def save(self):
-        rows = [HEAD, "[site]", f"title = {self.title}", f"password = {self.password}", f"languages = {self.languages}", "", "[services]"]
+        rows = [HEAD, "[site]", f"title = {self.title}", f"password = {self.password}", f"languages = {self.languages}"]
+        rows += [f"delete after = {self.days} days"] * bool(self.days) + ["", "[services]"]
         rows += [f"{a} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{a} = {b}" for a, b in self.links.items()]
+        rows += ["", "[added]"] + [f"{a} = {self.added.setdefault(a, date.today())}" for a, _ in self.services]
         self.conf.write_text("\n".join(rows) + "\n", encoding="utf-8")
         os.chmod(self.conf, 0o600)
 
@@ -111,13 +133,31 @@ class Site:
         at = next((i for i, (_, r) in enumerate(self.services) if r == report), None)
         label = re.sub(r"\s+", " ", label).strip() if label else None
         if at is not None:
-            self.services[at] = (label or self.services[at][0], report)
+            was = self.services[at][0]
+            self.services[at] = (label or was, report)
+            if was in self.added:
+                self.added[label or was] = self.added[was]  # a new name doesn't start the days again
             return
         label = label or re.sub(r"\s*report$", "", report.name) or "Recording"
         taken, name, n = {a for a, _ in self.services}, label, 2
         while name in taken:
             name, n = f"{label} ({n})", n + 1
         self.services.insert(0, (name, report))
+        self.added[name] = date.today()
+
+    def until(self, label):
+        """the day a service is due to be deleted, None when nothing is"""
+        return self.added.get(label, date.today()) + timedelta(self.days) if self.days else None
+
+    def due(self, today=None):
+        """[(label, day)] of what should be deleted by now, and of what comes up within two weeks"""
+        today, rows = today or date.today(), [(a, self.until(a)) for a, _ in self.services] if self.days else []
+        return [q for q in rows if q[1] <= today], [q for q in rows if today < q[1] <= today + timedelta(WARN)]
+
+    def take_off(self, labels):
+        """the next build deletes their sounds and pages from the upload folder. The reports and the tracks are not touched"""
+        self.services = [q for q in self.services if q[0] not in labels]
+        self.added = {a: d for a, d in self.added.items() if a not in labels}
 
 
 # ---- sound ----------------------------------------------------------------------------------------------------------------
@@ -244,7 +284,15 @@ def read_service(site, label, report, say):
         if st and st["offsets"][i] is not None and Path(st["file"]).is_file():
             o = st["offsets"][i]
             tracks.insert(0, track(STREAM, lambda: even(audio.read(st["file"], s.start + o, s.end + o, R48))))
-        return dict(title=s.title, clock=setup_file.clock(s.start), dur=round(s.end - s.start, 1), tracks=tracks)
+        sung = [u for u in found["voice_notes"] if u["song"] == i]
+        g = dict(title=s.title, clock=setup_file.clock(s.start), dur=round(s.end - s.start, 1), tracks=tracks)
+        if len({u["who"] for u in sung}) > 1 and len(sung) >= MANY:  # for the leader: who sings which part, and two notes at once
+            note = lambda k: NOTE_NAMES[k % 12]
+            who = parts.groups(sung)
+            if len(who[0]) > 1:  # everybody alone only means that the song was too short to tell
+                g["parts"] = who
+            g["split"] = [[round(q["a"] - s.start, 1), q["notes"][0], note(q["keys"][0]), q["notes"][1], note(q["keys"][1])] for q in parts.strays(sung)]
+        return g
 
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         songs = list(pool.map(song, range(len(setup.songs))))
@@ -270,7 +318,7 @@ def read_service(site, label, report, say):
     old = bool(made) and max(f.stat().st_mtime for f in made) < (report / "results.json").stat().st_mtime
     return dict(
         old=old, id=site.key("service", str(report))[:8], label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
-    ), names, notes
+    ), names, notes, [dict(title=s.title, span=(s.start, s.end), notes=[u for u in found["voice_notes"] if u["song"] == i]) for i, s in enumerate(setup.songs)]
 
 
 # ---- pages ----------------------------------------------------------------------------------------------------------------
@@ -282,21 +330,67 @@ def with_ids(service, ids):
     F = service["fair"]
     for k, g in enumerate(service["songs"], 1):
         g["id"] = f"{service['id']}/{k}"
+        if "parts" in g:
+            g["parts"] = [[who(n) for n in p] for p in g["parts"]]
+        if "split" in g:
+            g["split"] = [[t, [who(n) for n in a], x, [who(n) for n in b], y] for t, a, x, b, y in g["split"]]
         for t in g["tracks"]:
             t["who"] = who(t["who"])
             t["id"] = f"{g['id']}-{t['who']}"
     return dict(service, fair={k: {who(n): v for n, v in F[k].items()} for k in F})
 
 
+def pair(folder, songs):
+    """overtime.same_song for two songs, kept in the cache: with a year of services there are thousands of pairs"""
+    a, b = songs
+    notes = [[[u["who"], u["a"], u["b"], u["target"], round(u["off"], 1), u["len"], u["song"]] for u in s["notes"]] for s in songs]
+    key = hashlib.sha256(json.dumps([overtime.VERSION, [(s["title"], s["span"]) for s in songs], notes]).encode()).hexdigest()[:24]
+    f = folder / f"{key}.pair"
+    if not f.exists():
+        f.write_text(json.dumps(overtime.same_song(a["notes"], a["span"], a["title"], b["notes"], b["span"], b["title"])), encoding="utf-8")
+    return json.loads(f.read_text(encoding="utf-8")), f
+
+
+def then(data, sung, cache):
+    """the same song at two services: track["then"] = [{id, map: [[second here, second there], ...], same: [of, notes], again}]"""
+    flip, used = lambda rows: [[b, a] for a, b in rows], set()
+    for i, one in enumerate(data):
+        for j in range(i + 1, len(data)):
+            for g, a in zip(one["songs"], sung[i]):
+                for h, b in zip(data[j]["songs"], sung[j]):
+                    if min(len(a["notes"]), len(b["notes"])) < MANY:
+                        continue
+                    f, kept = pair(cache, (a, b))
+                    used.add(kept)
+                    if not f:
+                        continue
+                    for t in g["tracks"]:
+                        u = next((u for u in h["tracks"] if u["who"] == t["who"] != STREAM), None)
+                        if not u:
+                            continue
+                        x, y = dict(id=u["id"], map=f["points"]), dict(id=t["id"], map=flip(f["points"]))
+                        p, q = ([n for n in s["notes"] if s["ids"].get(n["who"]) == t["who"]] for s in (a, b))
+                        if p and q:
+                            m = overtime.both_times(p, a["span"][0], q, b["span"][0], f)
+                            x.update(same=[m["same"], m["of"]], again=m["again"])
+                            y.update(same=[m["same"], m["of"]], again=[r[2:] + r[:2] for r in m["again"]])
+                        t.setdefault("then", []).append(x)
+                        u.setdefault("then", []).append(y)
+    for p in cache.glob("*.pair"):
+        if p not in used:
+            p.unlink()
+
+
 def only(data, me):
     """what one person may see: their own tracks, and only the songs they are in"""
     out = []
     for s in data:
-        songs = [dict(g, tracks=[t for t in g["tracks"] if t["who"] == me]) for g in s["songs"]]
+        songs = [dict(id=g["id"], title=g["title"], clock=g["clock"], dur=g["dur"], tracks=[t for t in g["tracks"] if t["who"] == me]) for g in s["songs"]]
         songs = [g for g in songs if g["tracks"]]
         if songs:
             own = {me: s["fair"]["people"][me]} if me in s["fair"]["people"] else {}
-            out.append(dict(id=s["id"], label=s["label"], songs=songs, fair=dict(people=own)))
+            said = {me: s["heard"][me]} if me in s.get("heard", {}) else {}
+            out.append(dict(id=s["id"], label=s["label"], until=s.get("until"), songs=songs, fair=dict(people=own), heard=said))
     return out
 
 
@@ -317,10 +411,11 @@ def build(site, say=print):
     for d in ("a", "c", "p", "r"):
         (site.up / d).mkdir(parents=True, exist_ok=True)
     (site.folder / "cache").mkdir(exist_ok=True)
-    data, people, notes = [], [], []
+    data, people, notes, sung = [], [], [], []
     for label, report in site.services:  # the newest service comes first
-        service, names, held = read_service(site, label, report, say)
+        service, names, held, songs = read_service(site, label, report, say)
         data.append(service)
+        sung.append(songs)
         notes.append(held)
         people += [n for n in names if n not in people]
     for s, now, before in zip(data, notes, notes[1:]):
@@ -330,10 +425,22 @@ def build(site, say=print):
     on = {t["who"] for s in data for g in s["songs"] for t in g["tracks"]}
     people = [n for n in people if n in on]
     ids = {n: f"p{k}" for k, n in enumerate(people, 1)}
-    state = dict(people=people, low=low, data=[with_ids(s, ids) for s in data])
+    data = [with_ids(s, ids) for s in data]
+    for s in (s for songs in sung for s in songs):
+        s["ids"] = ids
+    then(data, sung, site.folder / "cache")
+    state = dict(people=people, low=low, data=data)
     (site.folder / "cache" / "state").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     write(site, say)
     return people
+
+
+def empty(site):
+    """the last service is off the site: nothing of it may stay in the upload folder"""
+    for d in ("a", "c", "p", "r"):
+        shutil.rmtree(site.up / d, ignore_errors=True)
+    for f in (site.up / "index.html", site.folder / "Open on this computer.html", *(site.folder / "cache").glob("*")):
+        f.unlink(missing_ok=True)
 
 
 def write(site, say=print):
@@ -342,6 +449,10 @@ def write(site, say=print):
     people, low, data = state["people"], state["low"], state["data"]
     ids = {n: f"p{k}" for k, n in enumerate(people, 1)}
     leader_notes.put(site.folder, data, ids, say)
+    answers.put(site.folder, data, ids, say)
+    for s in data:
+        day = site.until(s["label"])
+        s["until"] = day.isoformat() if day else None
     pages = {n: f"p/{site.person(n)}/index.html" for n in people}
     old = [s["label"] for s in data if s.pop("old")]
     if old:
@@ -380,5 +491,5 @@ def write(site, say=print):
     for d, used in (("p", {f.split("/")[1] for f in pages.values()}), ("r", {r["file"].split("/")[1] for s in data for r in s["reports"]})):
         for p in (site.up / d).iterdir():
             if p.name not in used:
-                shutil.rmtree(p)
+                shutil.rmtree(p) if p.is_dir() else p.unlink()  # a Mac leaves files of its own in folders
     return lead

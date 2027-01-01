@@ -27,6 +27,9 @@ write code. Explain in plain words, not in cents and decibels alone.
    - Many misses of two singers at the same moments can mean one mic hears the other.
 7. Give them the paths of the pages and a short summary: the one or two things to work on per page, and what you are not sure of.
 
+From the second service on, `new_service.py "FOLDER ON THE DRIVE" --label "..."` does all of this in one step. Without a terminal it stops after
+writing `setup.txt`: go through it with them, then run the same command with `--yes`.
+
 ## Before a service
 
 `venv/bin/python check_recording.py "FOLDER"` on one minute of soundcheck names silent, clipping, cutting out, doubled and missing tracks. Offer it
@@ -40,14 +43,16 @@ in every service. Show them `Open on this computer.html` before anything goes on
 folder, and on their own account. Vercel Drop needs no tools; with the Vercel CLI, run `vercel deploy --prod` inside `upload`, in the same
 project every time. Notes to people: `make_site.py --site "SITE FOLDER" --notes` opens the site on their computer with a button to write them, or add lines to `notes.txt`. Write only
 what the leader says, in their words. Russian pages: `languages = English, Russian` in `site.txt`. Practice pages: `make_practice.py "REPORT FOLDER"`, then `make_site.py` again. Add `--words` only with lyrics they give you, and `--with` only
-when the leader asks for it: it puts other people's voices on a singer's page. Never show or send the password or a personal link to anyone but the person you work for.
+when the leader asks for it: it puts other people's voices on a singer's page. What a person sends back (could they hear themselves, a wrong mark) is pasted in on the `--notes` page or added to `answers.txt`; whether
+a mark goes is the leader's call, not yours. `--permission` writes a text to ask people first: offer it before the first upload, in any case. Turn on `delete after`
+only when they ask, and never add `--delete-old` by yourself. Who sings which part is read from the recording: ask, don't tell. Never show or send the password or a personal link to anyone but the person you work for.
 
 ## Rules
 
 - Recordings, reports, names and results stay on their computer. Don't commit, upload or publish them unless they ask. The singers' page
   names people: remind them to think about who sees it.
 - Don't assume pronouns for the singers.
-- After changing code, run `venv/bin/python -m pytest tests` (about a minute). The demo has planted mistakes with known answers.
+- After changing code, run `venv/bin/python -m pytest tests` (two to three minutes). The demo has planted mistakes with known answers.
 
 ## Code map
 
@@ -57,5 +62,6 @@ early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.
 `meant.py` whether a far note was another note that was meant. `second.py` the second look at every note
 that seems off. `fair.py` what the numbers may say: who stands apart, the range of a percentage, what misses have in common, when it isn't luck. `spots.py`
 the same spot off every time a part comes back. `together.py` starts and ends that singers share. `report.py` the pages. `make_site.py` and
-`website.py` the private site, `website_page.py`, `site.css` and `site.js` what it looks like. `russian.js` puts the pages into Russian with the sentences of `russian.txt`: after changing a text on a page, add its line there. `leader_notes.py` notes pinned to a moment. `intune.py` an off note again in tune. `practice_page.py`, `practice.py` and `words.py` the practice page, its mixes and the words on the notes (`make_practice.py`). `recording.py` the one minute check (`check_recording.py`). `demo.py` the made-up recording. Times inside are seconds in the
+`website.py` the private site, `website_page.py`, `site.css` and `site.js` what it looks like. `russian.js` puts the pages into Russian with the sentences of `russian.txt`: after changing a text on a page, add its line there. `leader_notes.py` notes pinned to a moment. `answers.py` what people send back. `overtime.py` the same song at two services.
+`parts.py` who sings which part. `permission.py` the text to ask people. `one_step.py` what `new_service.py` needs: copying, names from last time. `intune.py` an off note again in tune. `practice_page.py`, `practice.py` and `words.py` the practice page, its mixes and the words on the notes (`make_practice.py`). `recording.py` the one minute check (`check_recording.py`). `demo.py` the made-up recording. Times inside are seconds in the
 recording; pages show stream time when there is one.

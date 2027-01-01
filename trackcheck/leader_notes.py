@@ -178,6 +178,15 @@ def server(site, write, port=0):
                         add(folder, state, q.get("track"), q.get("t"), q.get("text", ""))
                     elif q.get("do") == "delete":
                         remove(folder, q.get("id"))
+                    elif q.get("do") == "answers":
+                        from . import answers  # it needs this module first
+
+                        state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
+                        answers.paste(folder, state["data"], {n: f"p{k}" for k, n in enumerate(state["people"], 1)}, q.get("text", ""))
+                    elif q.get("do") == "settle":
+                        from . import answers
+
+                        answers.settle(folder, q.get("id"), bool(q.get("keep")))
                     else:
                         raise ValueError("Not understood.")
                     d = write(site, quiet)
