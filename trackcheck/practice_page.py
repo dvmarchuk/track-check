@@ -13,7 +13,7 @@ from html import escape
 import numpy as np
 
 from . import audio, intune, words
-from .check import OFF, R24
+from .check import HELD, OFF, R24
 
 ROOM = 0.4  # seconds kept before and after a line
 
@@ -22,10 +22,34 @@ def _wrong(u):
     return u["state"] == 1 if "state" in u else abs(u["off"]) >= OFF
 
 
+def _in(u, line):
+    return line[0] - 0.3 <= (u["a"] + u["b"]) / 2 <= line[1] + 0.3
+
+
+def _reach(notes, line):
+    """from where to where the notes of a line sound: the speech model often ends a long word before the singer does"""
+    N = [u for u in notes if _in(u, line)]
+    return min([line[0]] + [u["a"] for u in N]), max([line[1]] + [u["b"] for u in N])
+
+
 def find_lines(notes, heard=None, longest=12.0):
-    """[start, end, text] of every line this singer sang. Without words the lines are the phrases between two breaths."""
+    """
+    [start, end, text] of every line this singer sang. Without words the lines are the phrases between two breaths. What isn't on the song
+    sheet, or wasn't understood, gets such lines too, without a text.
+    """
     if heard:
-        return [l for l in words.lines(heard) if sum(l[0] - 0.3 <= (u["a"] + u["b"]) / 2 <= l[1] + 0.3 for u in notes) >= 2]
+        out = [l for l in words.lines(heard) if sum(_in(u, l) for u in notes) >= 2]
+        rest = [u for u in notes if not any(_in(u, l) for l in out)]
+        out += [l for l in find_lines(rest) if sum(_in(u, l) for u in rest) >= 2]
+        for u in rest:
+            if any(_in(u, l) for l in out):
+                continue
+            # a note alone, such as a long last one, belongs to the line beside it
+            far = [max(a - u["b"], u["a"] - b) for a, b in (_reach(notes, l) for l in out)]
+            if far and min(far) <= 1.0:
+                near = out[far.index(min(far))]
+                near[:2] = min(near[0], u["a"]), max(near[1], u["b"])
+        return sorted(out, key=lambda l: l[0])
     out = []
     for u in sorted(notes, key=lambda u: u["a"]):
         if not out or u["a"] - out[-1][1] > 1.0 or u["b"] - out[-1][0] > longest:
@@ -34,25 +58,28 @@ def find_lines(notes, heard=None, longest=12.0):
     return [l for l in out if l[1] - l[0] > 1.0]
 
 
-def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None):
+def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None, zero=None):
     """
     voice: the cleaned voice of this singer, from `start` seconds on, at 24 kHz. notes: all voice notes of the song. heard: the song's
     words (words.fit or words.agree), or None. others: a mix without this singer (practice.mix), same start, or None: then the page holds
-    nothing but the singer's own voice.
+    nothing but the singer's own voice. zero: where the song starts in the recording, if that isn't `start`.
     """
-    mine = [dict(u) for u in notes if u["who"] == who]
+    zero = start if zero is None else zero
+    # the second look reads only held notes again, so nobody knows if a shorter one was really off
+    mine = [dict(u, state=2) if u["len"] < HELD and _wrong(u) else dict(u) for u in notes if u["who"] == who]
     if heard:
         words.on_notes(heard, mine)
     out = []
     for a, b, text in find_lines(mine, heard):
-        N = [u for u in mine if a - 0.3 <= (u["a"] + u["b"]) / 2 <= b + 0.3]
-        a, b = min([a] + [u["a"] for u in N]) - ROOM, max([b] + [u["b"] for u in N]) + ROOM
+        N = [u for u in mine if _in(u, (a, b))]
+        a, b = _reach(mine, (a, b))
+        a, b = a - ROOM, b + ROOM
         i, j = max(0, int((a - start) * R24)), int((b - start) * R24)
         x = np.asarray(voice[i:j], np.float32)
         if len(x) < R24 or len(N) < 2:
             continue
         off = [u for u in N if _wrong(u) and abs(u["off"]) <= intune.MOST]
-        line = dict(text=text, at=round(a, 2), len=round(b - a, 2), mine=audio.clip(x, R24),
+        line = dict(text=text, at=round(min(u["a"] for u in N) - zero, 2), begin=round(a, 2), len=round(b - a, 2), mine=audio.clip(x, R24),
                     notes=[[round(u["a"] - a, 2), round(u["b"] - a, 2), int(u["target"]), round(u["off"]), 2 if u.get("state") == 2 else int(_wrong(u)), u.get("word", "")] for u in N])
         if off:
             line["good"] = audio.clip(intune.phrase(x, R24, a, off, tuning), R24)
@@ -78,14 +105,14 @@ def _json(s):
 
 def take_away(file, times):
     """Marks that the leader took away are unclear notes on the page too. times: where they are in the recording. "away" in a line keeps which
-    ones, so that a mark can be put back. Pages from before don't know where their lines are ("at"), so they stay as they are"""
+    ones, so that a mark can be put back. Pages from before don't know where their lines begin, so they stay as they are"""
     html = file.read_text(encoding="utf-8")
     m = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
     s = json.loads(m[1])
-    for l in (l for l in s["lines"] if "at" in l):
+    for l in (l for l in s["lines"] if "begin" in l):
         for i in l.pop("away", []):
             l["notes"][i][4] = 1
-        if gone := [i for i, n in enumerate(l["notes"]) if n[4] == 1 and any(abs(l["at"] + n[0] - t) < 0.07 for t in times)]:
+        if gone := [i for i, n in enumerate(l["notes"]) if n[4] == 1 and any(abs(l["begin"] + n[0] - t) < 0.07 for t in times)]:
             l["away"] = gone
         for i in gone:
             l["notes"][i][4] = 2
@@ -117,7 +144,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--up);outline-offset:
 .key i.up{background:var(--up)}.key i.down{background:var(--down)}.key i.o{background:none;border:2px solid var(--soft)}.key i.b{border-radius:0;background:var(--zone);width:22px}
 @media(prefers-reduced-motion:no-preference){.dot{transition:cy .25s ease-out}}
 </style></head><body><main>
-<!--BACK--><h1>__TITLE__</h1><p>__WHO__, one line at a time. Listen first, then sing it alone, without the music.</p>
+<!--BACK--><h1 translate="no">__TITLE__</h1><p>__WHO__, one line at a time. Listen first, then sing it alone, without the music.</p>
 <p class="soft">Your singing stays on this phone. Nothing is sent or saved.</p>
 <div class="key"><span><i class="b"></i>where the note is</span><span><i></i>you, on the note</span><span><i class="up"></i>high</span><span><i class="down"></i>low</span><span><i class="o"></i>not clear</span></div>
 <div id="list"></div></main>
@@ -163,7 +190,8 @@ function compare(notes,P){
   if(P.length<10)return{heard:false};
   const whole=[-12,0,12].map(fit).sort((a,b)=>b.score-a.score);let m=whole[0];
   if(m.score<.75){const other=[];for(let k=-19;k<=19;k++)if(k%12)other.push(fit(k));other.sort((a,b)=>b.score-a.score);
-    const o=other[0];if(o.score>.65&&o.score>m.score+.2){const k=((o.move+18)%12+12)%12-6;return{heard:true,wrongKey:k}}
+    const o=other[0];if(o.score>.65&&o.score>m.score+.2){const k=Math.abs(o.move)>9?o.move-12*Math.sign(o.move):o.move; // from 10 on: another octave, which is fine, and a little off
+      return{heard:true,wrongKey:k}}
     if(m.score<.25)return{heard:true,lost:true}}
   const off=notes.map(n=>{let best=null; // every note may come a little early or late by itself
     for(let d=-.16;d<=.161;d+=.04){const r=inside(n,m.lag+d,m.st,.15);if(r.o.length<.4*r.want)continue;
@@ -218,6 +246,7 @@ function wav(x,rate){const b=new ArrayBuffer(44+x.length*2),v=new DataView(b),s=
 /* ---- saying it ---- */
 const far=c=>{c=Math.abs(c);return c<60?'about a quarter step':c<85?'more than a quarter step':c<130?'about a half step':'more than a half step'};
 const nth=i=>['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'][i]||'number '+(i+1);
+const clock=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}; // as the player on the site shows it
 function say(line,r){
   if(!r.heard)return'I heard nothing. Hold the phone a hand away from your mouth and try again.';
   if(r.wrongKey){const k=Math.abs(r.wrongKey);return'That was the right tune, but it started '+(k===1?'a half step':k===2?'a whole step':k+' half steps')+' too '+(r.wrongKey>0?'high':'low')+'. Listen once more and catch the first note.'}
@@ -236,7 +265,7 @@ function add(line,into){
   const B=(t,c)=>{const b=el('button',{type:'button','aria-pressed':'false'},t);if(c)b.className=c;return b};
   const hear=B(line.good?'Listen: you, in tune':'Listen: you that day','go'),sing=B('Sing it alone'),day=line.good?B('You that day'):null,others=line.others?B('The rest, without you'):null,mine=B('Your last try');
   const src=k=>'data:audio/mpeg;base64,'+line[k];let last=null,n=[];mine.hidden=true;
-  box.append(el('h3',{},line.text||'From the '+nth(all.length)+' breath'),svg,hear,sing);if(day)box.append(day);if(others)box.append(others);box.append(mine,said,tries);into.append(box);
+  box.append(el('h3',{},line.text||'At '+clock(line.at)+' in the song'),svg,hear,sing);if(day)box.append(day);if(others)box.append(others);box.append(mine,said,tries);into.append(box);
   svg._off=line.notes.map(q=>q[3]);svg._fine=line.notes.map(q=>q[4]);svg._draw();
   const tog=(b,f)=>b.addEventListener('click',()=>{if(busy)return;if(pressed===b)return quiet();f()});
   tog(hear,()=>{svg._show(line.notes.map(()=>0));play(src(line.good?'good':'mine'),hear,line,svg)});

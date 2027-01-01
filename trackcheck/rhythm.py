@@ -64,6 +64,13 @@ def tempo(hits, curve, a, z):
         return None
     near = (grid > bpm * 0.87) & (grid < bpm * 1.15)
     loc = np.array([(t, grid[near][h[near].argmax()]) for t, h in W])
+    if bpm >= 120:
+        # eighths on the hi-hat make a slow beat look twice as fast: then every second "beat" is only half as strong (0.35 to 0.55).
+        # In a fast beat of nothing but kick and snare the kick is the weaker one, but not by that much (0.6)
+        top = np.array([x[max(0, i - 8) : i + 8].max() for i in _beats(x, bpm)])
+        one, two = top[::2].mean(), top[1::2].mean()
+        if min(one, two) < 0.57 * max(one, two):
+            bpm, loc[:, 1] = bpm / 2, loc[:, 1] / 2
     b = a + _beats(x, bpm) * STEP
     d = np.abs(b[:, None] - inside[:, 0])
     snap = np.where(d.min(1) < 0.045, inside[d.argmin(1), 0], b)

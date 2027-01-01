@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, takes, unchanged, website_page
+from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, spell, takes, unchanged, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
@@ -237,11 +237,17 @@ def dots(found, who, song):
     start = found["songs"][song]["start"]
     Q = [u for u in found["voice_notes"] + found["melody_notes"] if u["who"] == who and u["song"] == song and u["len"] >= HELD]
     at = lambda t: round(t - start, 1)
-    D = [[at(u["a"]), round(u["off"]), NOTE_NAMES[u["target"] % 12], round(u["len"], 1), u["state"], u["target"]] for u in Q]
+    D = [[at(u["a"]), round(u["off"]), spell(NOTE_NAMES[u["target"] % 12], u.get("key")), round(u["len"], 1), u["state"], u["target"]] for u in Q]
     again = [[at(t[0]) for t in q["times"]] for q in found["places"] if q["who"] == who and q["song"] == song]
     out = dict(dots=D, held=len(fair.clear(Q)), marks=[d[:4] for d in D if d[4] == 1])
     tune = {n: u["clips"] for n, u in enumerate(Q) if u.get("clips")}
     return dict(out, **({"again": again} if again else {}), **({"tune": tune} if tune else {}))
+
+
+def split(sung, start):
+    """two notes at once in one part: [seconds into the song, names, their note, other names, their note]"""
+    note = lambda q, n: spell(NOTE_NAMES[q["keys"][n] % 12], q["key"])
+    return [[round(q["a"] - start, 1), q["notes"][0], note(q, 0), q["notes"][1], note(q, 1)] for q in parts.strays(sung)]
 
 
 def ready(label, report):
@@ -341,11 +347,10 @@ def read_service(site, label, report, say):
         sung = [u for u in found["voice_notes"] if u["song"] == i]
         g = dict(title=s.title, span=[s.start, s.end], clock=setup_file.clock(s.start), dur=round(s.end - s.start, 1), tracks=tracks)
         if len({u["who"] for u in sung}) > 1 and len(sung) >= MANY:  # for the leader: who sings which part, and two notes at once
-            note = lambda k: NOTE_NAMES[k % 12]
             who = parts.groups(sung)
             if len(who[0]) > 1:  # everybody alone only means that the song was too short to tell
                 g["parts"] = who
-            g["split"] = [[round(q["a"] - s.start, 1), q["notes"][0], note(q["keys"][0]), q["notes"][1], note(q["keys"][1])] for q in parts.strays(sung)]
+            g["split"] = split(sung, s.start)
         return g
 
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:

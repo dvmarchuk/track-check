@@ -101,7 +101,7 @@ class Page:
     # ---- times and names
 
     def at(self, song, t):
-        """what the page calls this moment: stream time when there is a stream"""
+        """what the page calls this moment: stream time when the song is in the stream"""
         return clock(t + (self.offsets[song] or 0 if self.stream else 0))
 
     def title(self, i):
@@ -113,10 +113,11 @@ class Page:
     # ---- sound
 
     def clean(self, song, name, a, b):
-        """a singer or melody instrument with the neighbors taken out"""
+        """a singer or melody instrument with the neighbors taken out. Silence before the first sound, so that it fits what else is played"""
         s, j = self.songs[song], self.src.names.index(name)
         i = int((a - s["start"]) * R24)
-        return s["clean"][j][max(0, i) : int((b - s["start"]) * R24)].astype(np.float32) / 32767
+        x = s["clean"][j][max(0, i) : int((b - s["start"]) * R24)].astype(np.float32) / 32767
+        return np.r_[np.zeros(max(0, -i), np.float32), x]
 
     def band(self, tracks, a, b):
         return sum(audio.level(self.src.one(t, a, b, R24), 0.1) for t in tracks)
@@ -146,9 +147,9 @@ class Page:
         return f'<button data-c="{len(self.clips) - 1}" aria-pressed="false">{escape(text)}</button>'
 
     def stream_button(self, song, a, b):
-        if not self.stream:
-            return ""
         o = self.offsets[song]
+        if not self.stream or o is None:
+            return ""
         return self.button(audio.read(self.stream, a + o, b + o, R24), "Play the stream")
 
     # ---- the file
@@ -170,6 +171,9 @@ class Page:
     def lead(self):
         n = len(self.setup.songs)
         s = "Times are times in the stream." if self.stream else "Times are times in the recording."
+        lost = [self.title(i) for i in range(n) if self.stream and self.offsets[i] is None]
+        if lost:
+            s += f" Not found in the stream: {', '.join(lost)}. Times in {'that song' if len(lost) == 1 else 'those songs'} are times in the recording."
         return f"{plural(n, 'song')}: {', '.join(self.title(i) for i in range(n))}. {s}"
 
 
@@ -459,7 +463,7 @@ def parts_part(page, names):
         for q in moments:
             a, b = max(0, q["a"] - 2.5), q["b"] + 1.5
             x = sum(page.clean(i, n, a, b) for n in q["notes"][0] + q["notes"][1])
-            one, two = (f"{many(w)} sang {NOTE_NAMES[k % 12]}" for w, k in zip(q["notes"], q["keys"]))
+            one, two = (f"{many(w)} sang {spell(NOTE_NAMES[k % 12], q['key'])}" for w, k in zip(q["notes"], q["keys"]))
             h += f"<div class='row two'><div>{page.at(i, q['a'])}: {one}, {two}.</div>{page.button(x, 'Play')}</div>"
         h += "</div>"
     return h and (
@@ -686,12 +690,9 @@ def suspect_article(page, tracks, checks, kind):
             h += f"<p>The bass is {say}</p>"
             todo.append(f"The bass is {say}")
     else:
-        usual = {(i, p) for i, c in enumerate(checks) for p in c["usual"]}
+        usual = {i: dict.fromkeys(spell(NOTE_NAMES[p], k) for p, k in c["usual"]) for i, c in enumerate(checks) if c["usual"]}
         if usual:
-            w = "; ".join(
-                f"{page.title(i)}: {', '.join(spell(NOTE_NAMES[p], page.found['songs'][i]['keys'][0]) for k, p in sorted(usual) if k == i)}"
-                for i in sorted({i for i, _ in usual})
-            )
+            w = "; ".join(f"{page.title(i)}: {', '.join(names)}" for i, names in usual.items())
             h += f"<p class='soft'>Notes outside the key that come back again and again are left out, they are meant: {w}.</p>"
     for q in S:
         i, n = q["song"], note_name(q["note"], q["key"])
@@ -795,11 +796,10 @@ def charts(page, path):
         L = page.found["chords"][i]
         if not L:
             continue
-        key = song["keys"][0]
         d, beat = bar_lines(song, L)
 
         def word(c):
-            n = escape(spell(c["name"], key))
+            n = escape(spell(c["name"], c.get("key")))
             if c["walk"]:
                 return f'<span class="w">{n}</span>'
             return f'<span class="c{" pass" if c["e"] - c["s"] < 1.25 * beat else ""}">{n}</span>'

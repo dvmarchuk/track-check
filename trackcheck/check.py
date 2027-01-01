@@ -110,8 +110,8 @@ def analyze_song(src, song, L, cache, stream, offset, piano):
     path = cache / f"song-{_key(ids, song.start, song.end, st, piano and notes.has_piano_model(), L.round(4).tolist())}.pkl"
 
     def make():
-        top = {t.name: audio.clipped(t.path, song.start, song.end, t.channel) for t in src.single + src.drums}
-        out = dict(start=a, clipped={k: v for k, v in top.items() if v}, voices=[], melody=[], keys=[], guitar=[], bass=[], drums=None)
+        top = [audio.clipped(t.path, song.start, song.end, t.channel) for t in src.single + src.drums]  # no names: they can change later
+        out = dict(start=a, clipped=top, voices=[], melody=[], keys=[], guitar=[], bass=[], drums=None)
         X = src.all(a, b)
         sung = len(src.voices) + len(src.melody)
         C = bleed.clean(X, L, range(sung)) if len(X) > 1 else X[:sung].copy()
@@ -167,8 +167,26 @@ def _job(args):
     return analyze_song(*args)
 
 
+def _in_stream(rough, song, stream, off):
+    """
+    what to add to a time in this song to get the time in the stream: near off, or wherever the song is found on its own, because
+    the recorder can have stopped between two songs while the stream ran on. None when the stream doesn't have this song
+    """
+    a, b = song.start, song.end
+    places = [(a, b), (a, min(b, a + 20)), (max(a, b - 20), b)]  # the middle first: the stream may hold only one end of the song
+
+    def near(off):
+        found = (audio.refine(rough, *p, stream, off) for p in places) if off is not None else ()
+        return next((o for o in found if o is not None), None)
+
+    # one moment is enough, near() checks it: of a short song, or one that is only half in the stream, no two can be found
+    tries = (near(audio.align(rough, [t], stream)) for t in ((a + b) / 2 - 10, a, b - 20))
+    o = near(off)
+    return next((o for o in tries if o is not None), None) if o is None else o
+
+
 def analyze(setup, cache, workers, piano=True, say=print):
-    """all songs. Returns (sources, list of song readings, list of stream offsets)"""
+    """all songs. Returns (sources, list of song readings, list of stream offsets, the stream)"""
     src = Sources(setup)
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
@@ -186,13 +204,18 @@ def analyze(setup, cache, workers, piano=True, say=print):
         times = sorted((s.start + s.end) / 2 - 10 for s in long)
         times += [s.start + 5 for s in long[: max(0, 3 - len(long))]]
         o = audio.align(rough, times, stream)
-        if o is None:
+        offs = [_in_stream(rough, s, stream, o) for s in setup.songs]
+        found = [o for o in offs if o is not None]
+        if not found:
             say("  The stream doesn't match these tracks, so the levels in the mix are left out.")
             stream = None
+        elif len(found) == len(offs) and max(found) - min(found) < 1:
+            say(f"  Track time plus {np.median(found):.1f} seconds is stream time.")
         else:
-            offs = [audio.refine(rough, s.start, s.end, stream, o) for s in setup.songs]
-            say(f"  Track time plus {o:.1f} seconds is stream time.")
-    jobs = [(src, s, L, cache, stream, o, piano) for s, o in zip(setup.songs, offs)]
+            for s, o in zip(setup.songs, offs):
+                lost = "not found in the stream, so its levels in the mix are left out."
+                say(f"  {s.title}: {lost if o is None else f'track time plus {o:.1f} seconds is stream time.'}")
+    jobs = [(src, s, L, cache, None if o is None else stream, o, piano) for s, o in zip(setup.songs, offs)]
     out = [None] * len(jobs)
     if workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(min(workers, len(jobs))) as ex:
@@ -234,7 +257,14 @@ def find_keys(events, a, b, step=4.0):
     for bk in back[::-1]:
         k = int(bk[k])
         path.append(k)
-    return np.array(path[::-1]), step
+    path = np.array(path[::-1])
+    # a whole step up changes only two notes of the key, so one last change that lasts to the end of the song may be less clear
+    last = int(np.nonzero(np.diff(path, prepend=-1))[0][-1]) + 1
+    more = np.cumsum((E - E[np.arange(n), path][:, None])[::-1], 0)[::-1][last:-2]  # what each key wins from here to the end
+    if len(more) and more.max() > 1.5:
+        t, k = np.argwhere(more == more.max())[0]
+        path[last + t :] = k
+    return path, step
 
 
 # ---- judging ------------------------------------------------------------------------------------------------------------
@@ -281,10 +311,16 @@ def judge(setup, src, songs, cache=None):
         for u in V:
             out["voice_notes" if u["part"] == "voices" else "melody_notes"].append(u)
         CH = chords.read(KN, BN, a, b) if len(KN) > 10 else []
+        for c in CH:
+            c["key"] = key_at(c["s"])
         keys = [int(path[0])] + [int(q) for p, q in zip(path, path[1:]) if p != q]
         beat = r["drums"]["tempo"] if r["drums"] else None
+        top = {}
+        for t, times in zip(src.single + src.drums, r["clipped"]):
+            if times:  # two drum tracks can have one name
+                top[t.name] = sorted({*top.get(t.name, []), *times})
         out["songs"].append(
-            dict(title=song.title, start=a, end=b, keys=keys, beats=song.beats, tempo=_tempo_facts(beat), clipped=r["clipped"])
+            dict(title=song.title, start=a, end=b, keys=keys, beats=song.beats, tempo=_tempo_facts(beat), clipped=top)
         )
         out["chords"].append(CH)
         out["bass"].append(_bass_check(BN, KN, CH, key_at, i))
@@ -498,7 +534,9 @@ def _bass_check(BN, KN, CH, key_at, song):
             P[int(q[2]) % 12] = max(P[int(q[2]) % 12], min(1, q[3]) * min(1, (min(e, q[1]) - max(s, q[0])) / d * 1.5))
         out_key = not IN_KEY[key_at(s)][p]
         rub = max(P[(p + 1) % 12], P[(p - 1) % 12])
-        clash = P[p] < 0.15 and rub > 0.45
+        # the keys leave the root of a maj7 chord to the bass (Em over C): what they hold a half step below is its seventh
+        seventh = P[(p + 1) % 12] <= 0.45 and min(P[(p + 4) % 12], P[(p + 7) % 12]) > 0.3
+        clash = P[p] < 0.15 and rub > 0.45 and not seventh
         if P[p] >= 0.3 or not (out_key or clash) or (out_key and (p, around(s, d)) in usual and not clash):
             continue
         near = [round(BN[k, 2]) - round(m) for k in (n - 1, n + 1) if 0 <= k < len(BN) and abs(BN[k, 0] - s) < 1.5]
@@ -530,7 +568,7 @@ def _keys_check(KN, over, CH, key_at, song):
     ]
     what = lambda u: (int(u[2]) % 12, (_chord_at(CH, u[0] + 0.05) or dict(r=-1))["r"])
     usual = _recurring([(u[0], what(u)) for u, _ in outside])
-    out["usual"] = sorted({p for p, _ in usual})
+    out["usual"] = sorted({(int(u[2]) % 12, key_at(u[0])) for u, _ in outside if what(u) in usual})  # with the key, for the names
     group = []
     for u, o in outside:
         p = int(u[2]) % 12
@@ -560,15 +598,16 @@ def _timing(src, r, a, b):
     if not r["drums"] or len(r["drums"]["hits"]) < 30:
         return []
     hits, out = r["drums"]["hits"], []
+    luck = lambda n: 1 + 9 / np.sqrt(n)  # how clear it gets by chance, with notes that have nothing to do with the drums
     for part in ("bass", "keys", "guitar"):
         for t, q in zip(getattr(src, part), r[part]):
             ms, clear, n = rhythm.against_drums(q["attacks"], hits, a, b)
-            if n < 20 or clear < 1.4:
+            if n < 20 or clear < luck(n):
                 continue
             parts = []
             for s in np.arange(a, b - 19, 10):
                 x, c, k = rhythm.against_drums(q["attacks"], hits, s, s + 20)
-                if c > 1.5 and k >= 15:
+                if k >= 15 and c > luck(k):
                     parts.append((float(s), x))
             out.append(dict(who=t.name, part=part, ms=ms, parts=parts))
     return out
@@ -588,9 +627,9 @@ def _voice_timing(src, songs):
 
 
 def mix_levels(src, songs):
-    """dB of every track in the stream against all voices together, per song; None without a stream"""
-    if not songs or "mix" not in songs[0]:
+    """dB of every track in the stream against all voices together, per song (nan for a song that isn't in it); None without a stream"""
+    if not any("mix" in s for s in songs):
         return None
     J = len(src.names)
     loud = np.array([np.percentile(np.concatenate([(s["bands"][j] * levels.K).sum(1) for s in songs]), 95) for j in range(J)])
-    return [levels.levels(s["mix"], s["bands"], len(src.voices), loud).round(1).tolist() for s in songs]
+    return [levels.levels(s["mix"], s["bands"], len(src.voices), loud).round(1).tolist() if "mix" in s else [np.nan] * J for s in songs]

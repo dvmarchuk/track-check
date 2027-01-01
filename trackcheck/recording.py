@@ -10,6 +10,8 @@ SOUNDS = 4  # seconds of sound make a microphone that was on, also in a long rec
 CUT = 0.003  # a sound this strong that stops dead on exact zeros was cut off; a gate on the console fades out instead
 ZEROS = 64
 SAME = 0.995
+LEFT, RIGHT = r"l|left|л|лев|лев(?:ый|ая|ое|ые)|слева", r"r|right|п|прав|прав(?:ый|ая|ое|ые)|справа"
+SIDE = re.compile(rf"(.*\S)(?:[\s_\-]+|\s*[(\[]\s*)(?:({LEFT})|({RIGHT}))\s*[)\]]?", re.I)
 
 
 def measure(track, every=8):
@@ -74,6 +76,12 @@ def nameless(name):
     return bool(re.fullmatch(r"(track|audio|channel|ch|input|in|tr)?[\s_\-]*\d*", name.strip(), flags=re.I))
 
 
+def stereo(f, g):
+    """are these the left and the right of one instrument, such as Drums L and Drums R? Guitar 1 and Guitar 2 are two players"""
+    a, b = (SIDE.fullmatch(x["name"].strip()) for x in (f, g))
+    return bool(a and b and "voice" not in (f["role"], g["role"]) and a[1].casefold() == b[1].casefold() and bool(a[2]) != bool(b[2]))
+
+
 def check(tracks, last=()):
     """(facts about every track, what is wrong in plain words: [{name, bad, text, also}]). last: the names of the tracks in an earlier recording"""
     tracks = [t for t in tracks if t.role != "skip"]
@@ -116,7 +124,10 @@ def check(tracks, last=()):
             a, b = a[:k], b[:k]
             if k and abs(a @ b) / np.sqrt((a @ a) * (b @ b) + 1e-20) > SAME:
                 n, m = facts[i]["name"], facts[j]["name"]
-                say(n, True, f"is the same sound as {m}. One of the two is on the wrong channel.", m)
+                if stereo(facts[i], facts[j]):  # drums and keys in stereo can be nearly the same on both sides
+                    say(n, False, f"is the same sound as {m}. That is fine if the two are one instrument in stereo.", m)
+                else:
+                    say(n, True, f"is the same sound as {m}. One of the two is on the wrong channel.", m)
     names = {f["name"].casefold() for f in facts}
     for n in last:
         if n.casefold() not in names:

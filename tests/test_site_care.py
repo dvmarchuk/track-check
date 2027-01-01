@@ -1090,10 +1090,10 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
     assert shown() == before and lines() == [int(k in off) for k in range(32)]  # the leader put them back
 
     old = tmp_path / "old.html"
-    old.write_text(re.sub(r'"at": [\d.]+, ', "", made.read_text(encoding="utf-8")), encoding="utf-8")
+    old.write_text(re.sub(r'"begin": [\d.]+, ', "", made.read_text(encoding="utf-8")), encoding="utf-8")
     was = old.read_bytes()
     practice_page.take_away(old, [100.0 + k for k in range(54)])
-    assert old.read_bytes() == was and b'"at"' not in was
+    assert old.read_bytes() == was and b'"begin"' not in was
 
     # services that leave before the site is made again, also on a site from before, which has nothing to count with
     (s.folder / "sent").rename(s.folder / "answers.txt")
