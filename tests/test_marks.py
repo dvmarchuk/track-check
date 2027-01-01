@@ -9,7 +9,7 @@ import pytest
 import soundfile as sf
 
 from helpers import run
-from trackcheck import check, pitch, second, setup_file
+from trackcheck import check, meant, pitch, second, setup_file
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -191,3 +191,25 @@ def test_without_keys_the_guitar_says_how_the_band_is_tuned(with_guitar):
     for text in (said, singers, instruments):
         assert re.search(r"measured against the guitar, about 3[456] cents below standard tuning\.", text)
     assert re.search(r"The bass is tuned about 2[3-7] cents above the guitar\.", instruments)
+
+
+def held(who, a, b, m):
+    return dict(who=who, part="voices", a=a, b=b, cents=(m - 69) * 100.0)
+
+
+def judged(V, *played):
+    """[(target, cents, state)] of made-up held notes in the key of C. played: start, end, MIDI number on the keys"""
+    K = np.array([[a, b, m, 1.0, 3] for a, b, m in played], float)
+    check._targets(V, K, np.zeros((0, 5)), lambda t: 0)
+    check._states(V, [*K])
+    return [(u["target"], round(u["off"]), u["state"]) for u in V]
+
+
+def test_two_voices_far_off_are_no_proof_for_each_other():
+    chord = [(0, 4, m) for m in (48, 55, 60, 64, 67)]
+    # both nearly on F sharp, which is not in the key, while two others and the piano hold G
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.22), held("Cara", 0, 4, 67), held("Dan", 0, 4, 55)], *chord)[:2] == [
+        (67, -80, 1), (67, -78, 1)]
+    # both a little low on F, which is in the key, while the others hold E: another part, not a miss
+    assert judged([held("Anna", 0.5, 3.5, 64.72), held("Ben", 0.5, 3.5, 64.7), held("Cara", 0, 4, 64.02), held("Dan", 0, 4, 52)], *chord)[:2] == [
+        (65, -28, 0), (65, -30, 0)]
