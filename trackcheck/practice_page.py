@@ -25,6 +25,12 @@ def _in(u, line):
     return line[0] - 0.3 <= (u["a"] + u["b"]) / 2 <= line[1] + 0.3
 
 
+def _reach(notes, line):
+    """from where to where the notes of a line sound: the speech model often ends a long word before the singer does"""
+    N = [u for u in notes if _in(u, line)]
+    return min([line[0]] + [u["a"] for u in N]), max([line[1]] + [u["b"] for u in N])
+
+
 def find_lines(notes, heard=None, longest=12.0):
     """
     [start, end, text] of every line this singer sang. Without words the lines are the phrases between two breaths. What isn't on the song
@@ -38,8 +44,9 @@ def find_lines(notes, heard=None, longest=12.0):
             if any(_in(u, l) for l in out):
                 continue
             # a note alone, such as a long last one, belongs to the line beside it
-            near = min(out, key=lambda l: max(l[0] - u["b"], u["a"] - l[1]), default=None)
-            if near and max(near[0] - u["b"], u["a"] - near[1]) <= 1.0:
+            far = [max(a - u["b"], u["a"] - b) for a, b in (_reach(notes, l) for l in out)]
+            if far and min(far) <= 1.0:
+                near = out[far.index(min(far))]
                 near[:2] = min(near[0], u["a"]), max(near[1], u["b"])
         return sorted(out, key=lambda l: l[0])
     out = []
@@ -64,7 +71,8 @@ def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None, z
     out = []
     for a, b, text in find_lines(mine, heard):
         N = [u for u in mine if _in(u, (a, b))]
-        a, b = min([a] + [u["a"] for u in N]) - ROOM, max([b] + [u["b"] for u in N]) + ROOM
+        a, b = _reach(mine, (a, b))
+        a, b = a - ROOM, b + ROOM
         i, j = max(0, int((a - start) * R24)), int((b - start) * R24)
         x = np.asarray(voice[i:j], np.float32)
         if len(x) < R24 or len(N) < 2:

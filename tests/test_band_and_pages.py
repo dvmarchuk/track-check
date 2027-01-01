@@ -357,6 +357,14 @@ def test_what_is_not_on_the_song_sheet_stays_on_the_practice_page(tmp_path, monk
     assert [n[4] for n in lines[1]["notes"]] == [0, 0, 1, 0, 0]
 
 
+def test_one_note_after_a_long_last_word_stays_on_the_practice_page():
+    """the speech model ends the long word at 3.25, the singer at 3.8. The last note is on no sheet, and off"""
+    _, notes = sung((1, 0.5, 0), (1.6, 0.5, 0), (2.2, 0.5, 0), (2.8, 1, 0), (4.4, 0.8, 60))
+    heard = [dict(word=w, start=a, end=b, line=0, at=k) for k, (w, a, b) in
+             enumerate([("Shine", 1, 1.5), ("on", 1.6, 2.1), ("us", 2.2, 2.7), ("now", 2.8, 3.25)])]
+    assert practice_page.find_lines(notes) == [[1, 5.2, ""]] and practice_page.find_lines(notes, heard) == [[1, 5.2, "Shine on us now"]]
+
+
 def test_a_line_sung_three_times_in_a_row_is_three_lines():
     sheet, said = "Shine on us now\nAnd morning comes again\n", []
     for k, line in enumerate(["Shine on us now"] * 3 + ["And morning comes again"]):
