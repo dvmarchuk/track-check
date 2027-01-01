@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, website_page
+from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, unchanged, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
@@ -202,8 +202,8 @@ def dots(found, who, song):
     return dict(out, **({"again": again} if again else {}), **({"tune": tune} if tune else {}))
 
 
-def read_service(site, label, report, say):
-    """cuts every track into its songs; returns what the leader's page needs to know"""
+def ready(label, report):
+    """(what was found, setup.txt) of one service, or a stop when they don't belong together any more"""
     if not (report / "results.json").is_file():
         raise SystemExit(f"site.txt: the report of \"{label}\" is not there: {report}")
     found = json.loads((report / "results.json").read_text(encoding="utf-8"))
@@ -212,17 +212,20 @@ def read_service(site, label, report, say):
     source = Path(found["source"])
     if not source.exists():
         raise SystemExit(f"The tracks of \"{label}\" are not where they were: {source}")
-    setup = setup_file.load(report / "setup.txt", source)
+    setup = unchanged.load(found, report, source, label)
     now = [(round(s.start, 1), round(s.end, 1), s.title) for s in setup.songs]
     if now != [(round(s["start"], 1), round(s["end"], 1), s["title"]) for s in found["songs"]]:
         raise SystemExit(f"setup.txt of \"{label}\" was changed after the check. Run analyze.py again, then this.")
+    if {ALL, STREAM} & {n.lower() for n in Sources(setup).names}:
+        raise SystemExit(f"setup.txt of \"{label}\": call the track something other than \"Everyone\" or \"Stream\".")
+    return found, setup
+
+
+def read_service(site, label, report, say):
+    """cuts every track into its songs; returns what the leader's page needs to know"""
+    found, setup = ready(label, report)
     src = Sources(setup)
     names = src.names
-    if {ALL, STREAM} & {n.lower() for n in names}:
-        raise SystemExit(f"setup.txt of \"{label}\": call the track something other than \"Everyone\" or \"Stream\".")
-    gone = {u["who"] for u in found["voice_notes"] + found["melody_notes"]} - set(names)
-    if gone:
-        raise SystemExit(f"The names in setup.txt of \"{label}\" were changed after the check. Run analyze.py again, then this.")
     stamp = [[*audio.identity(t.path), t.channel] for t in src.single + src.drums]
 
     stamp_of = lambda f: [f.stat().st_size, int(f.stat().st_mtime)]

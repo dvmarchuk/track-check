@@ -25,7 +25,7 @@ def main():
     p.add_argument("--language", help="the language of the songs, such as en or ru. Better given: close languages get mixed up")
     p.add_argument("--model", default="small", help="the faster-whisper model, its name or folder (default: small)")
     a = p.parse_args()
-    from trackcheck import check, practice, practice_page, setup_file, words
+    from trackcheck import check, practice, practice_page, unchanged, words
     from trackcheck.check import R24
 
     report = Path(a.report).expanduser().resolve()
@@ -34,7 +34,7 @@ def main():
     found = check.json.loads((report / "results.json").read_text(encoding="utf-8"))
     if a.notes:
         found["voice_notes"] = check.json.loads(Path(a.notes).read_text(encoding="utf-8"))
-    setup = setup_file.load(report / "setup.txt", Path(found["source"]))
+    setup = unchanged.load(found, report, Path(found["source"]), report.name)
     setup.stream = Path(found["stream"]["file"]) if found.get("stream") else None  # as it was in the check, so that its cache fits
     src, songs, _, _ = check.analyze(setup, report / "cache", 1, found.get("piano", True))
     singers = [t.name for t in src.voices]

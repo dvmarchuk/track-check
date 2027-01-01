@@ -65,6 +65,8 @@ def main():
     if a.new_link:
         site.links[a.new_link] = site.links.get(a.new_link, 1) + 1
     gone = take_off(site, a.delete_old)
+    for service in site.services:  # all of them before anything is written, so that a stop leaves the site as it was
+        website.ready(*service)
     site.save()
     if not site.services:
         website.empty(site)

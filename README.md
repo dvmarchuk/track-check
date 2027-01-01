@@ -77,6 +77,7 @@ together into one recording, and channels where nothing came in are left out.
 
 **Run the same command again** and the three pages are written. Expect about a third of the length of the
 songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.
+Do that after every change in `setup.txt`: the site and the practice pages (further down) are only made from names that were checked.
 
 ### Every time after that: one step
 
