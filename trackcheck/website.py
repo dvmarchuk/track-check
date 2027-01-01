@@ -223,8 +223,7 @@ def read_service(site, label, report, say):
     gone = {u["who"] for u in found["voice_notes"] + found["melody_notes"]} - set(names)
     if gone:
         raise SystemExit(f"The names in setup.txt of \"{label}\" were changed after the check. Run analyze.py again, then this.")
-    files = [t.path for t in src.single + src.drums]
-    stamp = [(str(p), p.stat().st_size, int(p.stat().st_mtime)) for p in files]
+    stamp = [[*audio.identity(t.path), t.channel] for t in src.single + src.drums]
 
     stamp_of = lambda f: [f.stat().st_size, int(f.stat().st_mtime)]
 
@@ -246,11 +245,11 @@ def read_service(site, label, report, say):
         s, tracks, mix = setup.songs[i], [], 0
         say(f"  {label}: {s.title}")
         own = [k for k in range(len(names)) if level[k] is not None and (L[i][k] > level[k] - 25).sum() >= 4]
-        place = lambda who: site.key("sound", str(report), stamp, names, i, s.start, s.end, who, site.links.get(who, 1))
+        place = lambda who, of=stamp: site.key("sound", str(report), of, names, i, s.start, s.end, who, site.links.get(who, 1))
         made = lambda f: (site.up / "a" / f"{f}.m4a").exists() and (site.folder / "cache" / f"{f}.json").exists()
 
-        def track(who, x):
-            f = place(who)
+        def track(who, x, of=stamp):
+            f = place(who, of)
             side = site.folder / "cache" / f"{f}.json"
             if not made(f):
                 x = x()
@@ -283,7 +282,7 @@ def read_service(site, label, report, say):
             tracks.insert(0, track(ALL, lambda: even(mix)))
         if st and st["offsets"][i] is not None and Path(st["file"]).is_file():
             o = st["offsets"][i]
-            tracks.insert(0, track(STREAM, lambda: even(audio.read(st["file"], s.start + o, s.end + o, R48))))
+            tracks.insert(0, track(STREAM, lambda: even(audio.read(st["file"], s.start + o, s.end + o, R48)), [*audio.identity(st["file"]), round(o, 2)]))
         sung = [u for u in found["voice_notes"] if u["song"] == i]
         g = dict(title=s.title, clock=setup_file.clock(s.start), dur=round(s.end - s.start, 1), tracks=tracks)
         if len({u["who"] for u in sung}) > 1 and len(sung) >= MANY:  # for the leader: who sings which part, and two notes at once

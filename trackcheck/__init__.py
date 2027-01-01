@@ -2,7 +2,7 @@
 
 import sys
 
-VERSION = "1.1"
+VERSION = "1.2"
 for _s in (sys.stdout, sys.stderr):  # on Windows a name in another alphabet stops the program when its output goes to a file or to Claude
     if hasattr(_s, "reconfigure") and not _s.isatty():
         _s.reconfigure(encoding="utf-8", errors="replace")

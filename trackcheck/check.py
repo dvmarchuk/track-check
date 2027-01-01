@@ -53,8 +53,7 @@ class Sources:
 
 
 def file_id(t):
-    st = t.path.stat()
-    return [str(t.path), t.channel, t.role, st.st_size, int(st.st_mtime)]
+    return [*audio.identity(t.path), t.channel, t.role]
 
 
 def _key(*what):
@@ -98,7 +97,7 @@ def analyze_song(src, song, L, cache, stream, offset, piano):
     """everything that takes time, for one song. All times in the result are times in the recording."""
     a, b = song.start - PAD, song.end + PAD
     ids = [file_id(t) for t in src.single + src.drums]
-    st = [str(stream), stream.stat().st_size, round(offset, 3)] if stream else None
+    st = [*audio.identity(stream), round(offset, 3)] if stream else None
     path = cache / f"song-{_key(ids, song.start, song.end, st, piano and notes.has_piano_model(), L.round(4).tolist())}.pkl"
 
     def make():
