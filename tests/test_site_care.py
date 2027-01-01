@@ -649,6 +649,24 @@ def test_notes_and_decisions_stay_with_their_moment(tmp_path):
         assert "0:12.6 | at 12.6" in (s.folder / "notes.txt.before").read_text(encoding="utf-8")
 
 
+def test_songs_that_overlap_keep_their_own_notes():
+    """a title was corrected in the third song, and a mark at the end of the first one went to the second"""
+    songs = lambda *rows: [dict(title=t, span=[a, b]) for t, a, b in rows]
+    old = songs(("One", 0, 100), ("Two", 95, 200), ("Thre", 210, 300), ("Four", 300.5, 400))
+    note, mark = "Sunday | {} | Ben | {} | Breathe", "Sunday | Ben | {} | {} | this mark is wrong | taken away"
+    at = lambda new, n, time: (leader_notes.move(note.format(old[n - 1]["title"], time), old, new), answers.move(mark.format(f"{n} {old[n - 1]['title']}", time), old, new))
+    there = lambda title, n, time: (note.format(title, time), mark.format(f"{n} {title}", time))
+
+    new = songs(("One", 0, 100), ("Two", 95, 200), ("Three", 210, 300), ("Four", 300.5, 400))
+    for n, time in ((1, "1:37.0"), (1, "1:40.8"), (2, "0:02.0"), (4, "0:03.0")):
+        assert at(new, n, time) == there(old[n - 1]["title"], n, time)
+    assert at(new, 3, "1:30.8") == there("Three", 3, "1:30.8")  # a second after its end, where the next one has begun
+    assert at(new[1:], 2, "0:02.0") == there("Two", 1, "0:02.0") and at(new[1:], 1, "1:37.0") == there("Two", 1, "0:02.0")
+    assert at(songs(("One", 3, 100), ("Two", 95, 200)), 1, "1:37.0") == there("One", 1, "1:34.0")  # it starts later
+    assert at(songs(("One", 0, 96), ("Two", 95, 200)), 1, "1:36.5") == there("Two", 2, "0:01.5")  # it ends before that now
+    assert at(songs(("Two", 0, 100), ("One", 95, 200)), 1, "1:37.0") == there("Two", 1, "1:37.0")  # the two titles were swapped
+
+
 def test_a_song_that_starts_later_after_all(week):
     """the same with the real programs"""
     home, conf = week / "recordings site", week / "week report" / "setup.txt"

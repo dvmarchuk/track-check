@@ -64,9 +64,12 @@ def _find(songs, name):
 
 def now_at(old, k, sec, new):
     """(song, time in it) of a moment, now that songs in setup.txt were moved, renamed or deleted. None when no song holds it any more"""
-    here = [[round(old[k]["span"][0] + sec - t, 1) for t in g["span"]] for g in new]
-    late = lambda by: ((j, abs(a)) for j, (a, b) in reversed([*enumerate(here)]) if a >= 0 and b <= by)
-    return next(late(0), None) or next(late(1), None)  # put() allows a second after the end too
+    a, b = old[k]["span"]
+    here, every = [[round(a + sec - t, 1) for t in g["span"]] for g in new], [*reversed(range(len(new)))]
+    within = lambda some, by: next(((j, abs(here[j][0])) for j in some if here[j][0] >= 0 and here[j][1] <= by), None)
+    # songs may overlap, so the song it was about comes first: the one with the same times, then the one with the same title
+    own = [j for j in every if new[j]["span"] == [a, b]] + sorted((j for j in every if new[j]["title"] == old[k]["title"]), key=lambda j: j != k)
+    return within(own, int(sec > round(b - a, 1))) or within(every, 0) or within(every, 1)  # put() allows a second after the end too
 
 
 def move(line, old, new):
