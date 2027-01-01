@@ -146,6 +146,7 @@ It writes a folder called `recordings site` and prints the leader's password. Op
 Title, password and the order of the services are in `site.txt`. The one on top counts as the latest, and "more than the service before" is said from
 top to bottom: if you add an older service later, move its line down. You can also give a service another name there. What was written about it
 goes along, and `notes.txt.before` and `answers.txt.before` hold these files as they were before the last such change.
+Lines about an earlier service that had this name get a `#` in front, and the program says so.
 
 **Practice pages, if you want them.** One page for each singer and song, line by line: hear yourself in tune, sing the line alone into the phone,
 and see where your notes landed. What is sung into the phone stays there.

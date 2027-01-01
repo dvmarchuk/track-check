@@ -586,6 +586,31 @@ def test_notes_answers_and_the_day_go_along_with_a_new_name(two):
     assert "# next | One | Ben | 0:02.0 | For week | and more" in (home / "notes.txt").read_text(encoding="utf-8")
 
 
+def test_a_service_that_gets_the_name_of_one_that_left(two):
+    """it got the old one's private notes, answers and decisions, when the old one had left before"""
+    home = two / "recordings site"
+    conf, marks = home / "site.txt", write_to_ben(home)
+    conf.write_text(re.sub(r"(?m)^week = /.*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    mine = (marks["next"] - 1, [(2, "For next | and more")], ["no"])
+
+    r = tool("make_site.py", two / "next report", "--label", "week", "--site", home)  # both in one run
+    now = by_service(home)
+    assert r.returncode == 0 and [*now] == ["week"] and now["week"][:3] == mine, r.stdout + r.stderr
+    assert "hold 3 line(s) from before about another service called week" in r.stdout
+
+    for name in ("notes.txt", "answers.txt"):  # a service that left long ago: nothing but its lines is known
+        text = (home / name).read_text(encoding="utf-8")
+        (home / name).write_text(text.replace("# week |", "Easter |"), encoding="utf-8")
+    assert by_service(home) == now
+    by_hand(home, week="Easter")
+    r = tool("make_site.py", "--site", home)
+    now = by_service(home)
+    assert r.returncode == 0 and [*now] == ["Easter"] and now["Easter"][:3] == mine and "another service called Easter" in r.stdout, r.stdout + r.stderr
+    assert "# Easter | One | Ben | 0:02.0 | For week | and more\n" in (home / "notes.txt").read_text(encoding="utf-8")
+    r = tool("make_site.py", "--site", home)
+    assert "another service" not in r.stdout and by_service(home) == now
+
+
 def test_a_new_name_is_kept_when_the_site_stops(two):
     """the names were traded, and the tracks of one service are away: nothing may be traded back at the next run"""
     home = two / "recordings site"

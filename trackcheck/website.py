@@ -544,7 +544,7 @@ def follow(site, new=None, say=print):
     now = {site.id(r): a for a, r in site.services}
     names = {s["label"]: now[s["id"]] for s in old["data"] if s["id"] in now}
     other = {a: b for a, b in names.items() if a != b}
-    taken = {s["label"] for s in old["data"] if s["id"] not in now} & set(other.values())  # its service is gone, and another one has the name now
+    taken = set(other.values()) - set(names)  # lines with such a name are about a service that has left, now or long ago: this one had another name
     if not new and not other:
         return False
     days = {b: site.added.pop(a) for a, b in other.items() if a in site.added}
@@ -553,6 +553,7 @@ def follow(site, new=None, say=print):
     found, same = {s["id"]: s["songs"] for s in (new or old)["data"]}, lambda songs: [(g["title"], g.get("span")) for g in songs]
     songs = {s["label"]: (s["songs"], found[s["id"]]) for s in old["data"] if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
     songs = {a: q for a, q in songs.items() if all("span" in g for g in q[0])}  # sites from before don't know where a song was
+    alien = Counter()
     ids, off = {s["label"]: s["id"] for s in old["data"]}, []  # off: lines whose moment is in no song, with the songs they were written for
 
     def change(line, key, move):
@@ -564,7 +565,8 @@ def follow(site, new=None, say=print):
                 off.append(q)
             return f"{leader_notes._service(now[q['id']])} |{back.partition('|')[2]}" if back else line
         was = next((a for a in [*names, *taken] if key(leader_notes._service(a)) == key(label)), None)
-        if was in taken and was not in names:
+        if was in taken:
+            alien[was] += 1
             return f"# {line}"
         there = f"{leader_notes._service(other[was])} |{rest}" if was in other else line
         there = move(there, *songs[was]) if was in songs else there
@@ -573,6 +575,9 @@ def follow(site, new=None, say=print):
         return there
 
     rewrite(site, change, say)
+    for a, n in alien.items():
+        say(f"  notes.txt and answers.txt hold {n} line(s) from before about another service called {a}. They have a # in front now and are not shown.")
+        say("  Take the # away if they are about this one.")
     for s in old["data"]:
         s["label"] = now.get(s["id"], s["label"])
     replace(f, json.dumps(dict(new or old, off=off), ensure_ascii=False))
