@@ -89,7 +89,7 @@ def main():
     t = time.time()
     src, songs, offsets, stream = check.analyze(setup, out / "cache", a.workers, not a.no_piano_model)
     print("Judging the notes and writing the report")
-    found = check.judge(setup, src, songs)
+    found = check.judge(setup, src, songs, out / "cache")
     found["levels"], found["tracks"] = check.mix_levels(src, songs), src.names
     found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets} if stream else None
     pages = report.write_all(out, setup, src, songs, offsets, stream, found)

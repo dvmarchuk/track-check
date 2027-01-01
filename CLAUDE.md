@@ -20,6 +20,10 @@ write code. Explain in plain words, not in cents and decibels alone.
    - A walk-up, a slide, a color note (flat five, sharp nine) or a borrowed chord is not a mistake. Say "worth a listen", not "wrong".
    - One singer off nearly all the time by the same amount: suspect the track (wrong speed, pitch effect) before the person.
    - Under about 15 held notes, don't judge a singer.
+   - A computer picked the marks and nobody has listened. Say so, and have them play a note before anyone is told. Hollow dots are notes it
+     couldn't call: they aren't counted, so don't report them as off.
+   - Don't rank the singers. The page says who really stands apart, if anyone does.
+   - Don't add a "worst note" or "worst song" of your own: picked from a few misses, it is nearly always luck. The pages say it when it is real.
    - Many misses of two singers at the same moments can mean one mic hears the other.
 7. Give them the paths of the pages and a short summary: the one or two things to work on per page, and what you are not sure of.
 
@@ -43,5 +47,8 @@ project every time. Never show or send the password or a personal link to anyone
 `analyze.py` command line. `trackcheck/setup_file.py` tracks, roles, songs. `audio.py` reading, clips, lining up the stream. `bleed.py` other
 sources out of each mic. `pitch.py` held notes of one voice. `notes.py` notes of instruments and their exact start. `rhythm.py` tempo, beat,
 early or late. `chords.py` chord names. `levels.py` loudness in the mix. `check.py` runs all of it per song with a cache, then judges.
-`report.py` the pages. `make_site.py` and
-`website.py` the private site, `website_page.py` what it looks like. `demo.py` the made-up recording. Times inside are seconds in the recording; pages show stream time when there is one.
+`meant.py` whether a far note was another note that was meant. `second.py` the second look at every note
+that seems off. `fair.py` what the numbers may say: who stands apart, the range of a percentage, what misses have in common, when it isn't luck. `spots.py`
+the same spot off every time a part comes back. `together.py` starts and ends that singers share. `report.py` the pages. `make_site.py` and
+`website.py` the private site, `website_page.py`, `site.css` and `site.js` what it looks like. `demo.py` the made-up recording. Times inside are seconds in the
+recording; pages show stream time when there is one.

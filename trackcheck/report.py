@@ -7,10 +7,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, audio, note_name, spell
+from . import NOTE_NAMES, audio, fair, meant, note_name, spell
 from .check import HELD, OFF, R24
 from .notes import has_piano_model
 from .setup_file import clock
+from .together import LOOSE
 
 CSS = """
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0f0f0e);--ink:light-dark(#111,#f3f2ee);--soft:light-dark(#5b5a56,#aeaca4);
@@ -26,7 +27,8 @@ section{border-top:4px solid var(--ink);margin-top:44px;padding-top:18px}
 .todo{border-top:4px solid var(--ink);padding-top:14px}.todo ol{margin:10px 0 0;padding-left:1.3em}li{margin:8px 0;max-width:72ch}
 .row{display:grid;grid-template-columns:8em minmax(0,1fr) 3.4em;gap:14px;align-items:center;padding:9px 0;
 border-bottom:1px solid var(--line)}.row.two{grid-template-columns:minmax(0,1fr) auto}
-.bar{display:flex;gap:2px}.bar b{display:block;height:16px}.f{background:var(--down)}.s{background:var(--up)}
+.bar{display:flex;gap:2px;position:relative;height:26px;align-items:center}.bar b{display:block;height:14px;position:relative}
+.bar i{position:absolute;top:0;bottom:0;background:var(--line);border-radius:3px}.f{background:var(--down)}.s{background:var(--up)}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .key{display:flex;flex-wrap:wrap;gap:6px 24px;margin:12px 0 4px}.key i.f,.key i.s{display:inline-block;width:12px;height:12px;margin-right:7px}
 article{border-top:1px solid var(--line);padding:26px 0 18px}article:first-of-type{border-top:0}article h2{font-size:32px}
@@ -37,7 +39,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--up);outline-offset:
 svg{display:block;width:100%;height:132px;margin:12px 0 2px;overflow:visible}
 svg path{stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;fill:none}
 .z{fill:var(--zone)}.m{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
-path.ok{stroke:var(--soft);stroke-width:5.5;opacity:.55}path.sharp{stroke:var(--up);stroke-width:9}
+path.open{stroke:var(--soft);stroke-width:8}path.hole{stroke:var(--bg);stroke-width:4}path.ok{stroke:var(--soft);stroke-width:5.5;opacity:.55}path.sharp{stroke:var(--up);stroke-width:9}
 path.flat{stroke:var(--down);stroke-width:9}svg[data-v]{cursor:pointer;touch-action:manipulation}path.ring{stroke:var(--ink);stroke-width:17}button[data-step]{margin-bottom:14px}path.tempo{stroke:var(--up);stroke-width:2.5}path.hit{stroke:transparent;stroke-width:12}
 .tip{min-height:1.6em;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
 .names{display:flex;gap:1.4%;font-size:13px;color:var(--soft)}
@@ -172,13 +174,16 @@ class Page:
 # ---- singers and melody instruments: held notes --------------------------------------------------------------------------
 
 
-def stats(notes):
-    L = [u for u in notes if u["len"] >= HELD]
-    off = [u for u in L if abs(u["off"]) >= OFF]
-    pct = lambda Q: 100 * np.mean([abs(u["off"]) >= OFF for u in Q]) if Q else 0.0
+def stats(notes, looks=None):
+    every = [u for u in notes if u["len"] >= HELD]
+    L = fair.clear(every)
+    off = [u for u in L if fair.is_off(u)]
+    pct = lambda Q: 100 * np.mean([fair.is_off(u) for u in Q]) if Q else 0.0
     return dict(
+        every=every,
         held=L,
         n=len(L),
+        unclear=len(every) - len(L),
         off=len(off),
         flat=sum(u["off"] < 0 for u in off),
         sharp=sum(u["off"] > 0 for u in off),
@@ -188,50 +193,55 @@ def stats(notes):
         shorts=sum(u["len"] < 0.8 for u in L),
         longs=sum(u["len"] > 1.2 for u in L),
         misses=off,
+        parts=fair.range_parts([u["target"] for u in L], [fair.is_off(u) for u in L]),
+        songs=fair.hard_songs(L, looks=looks),
+        share=fair.share(L),
     )
 
 
-def sentences(s):
-    """what the numbers say about one singer, in words"""
+def range_line(s):
+    """the low, middle and high part of a singer's own range"""
+    if not s["parts"]:
+        return ""
+    k = s["held"][0]["key"]
+    cell = lambda name, p: f"<b>{name}</b> ({note_name(p[0], k)} to {note_name(p[1], k)}): {p[3]} of {p[2]} off"
+    return f"<p class='soft'>{'. '.join(cell(n.capitalize(), p) for n, p in zip(fair.PARTS, s['parts']))}.</p>"
+
+
+def sentences(s, title, people=1):
+    """what the numbers say about one of so many people, in words; title(i) is the name of a song"""
     if s["n"] < 15:
         return f"Only {plural(s['n'], 'held note')} could be read, too few to say much."
     if s["off"] <= 2 or s["pct"] < 4:
         return "Nearly every held note was in tune."
-    out = []
-    if s["flat"] >= 2 * max(1, s["sharp"]):
-        out.append("The misses are mostly flat.")
-    elif s["sharp"] >= 2 * max(1, s["flat"]):
-        out.append("The misses are mostly sharp.")
-    else:
+    way = fair.side(s["flat"], s["sharp"])
+    out = [f"The misses are mostly {way}."] if way else []
+    if not way and max(s["flat"], s["sharp"]) < 2 * min(s["flat"], s["sharp"]):
         out.append("The misses go both ways.")
-    if s["shorts"] >= 10 and s["longs"] >= 10 and s["short"] > s["long"] + 12:
+    if s["shorts"] >= 10 and s["longs"] >= 10 and s["short"] > s["long"]:
+        k, j = round(s["short"] * s["shorts"] / 100), round(s["long"] * s["longs"] / 100)
+        if fair.differ(k, s["shorts"], j, s["longs"]) * people < fair.SURE:
+            out.append(
+                f"Short notes are the weak spot: {s['short']:.0f} percent of those were off, against {s['long']:.0f} percent of "
+                "the long ones."
+            )
+    if weak := fair.weak_part(s["parts"], people):
+        k, n = (s["parts"][i] for i in ((0, 2) if weak == "low" else (2, 0)))
         out.append(
-            f"Short notes are the weak spot: {s['short']:.0f} percent of those were off, against {s['long']:.0f} percent of the "
-            "long ones."
+            f"The {weak} notes slip more: {100 * k[3] / k[2]:.0f} percent of them were off, against {100 * n[3] / n[2]:.0f} percent "
+            f"of the {'high' if weak == 'low' else 'low'} ones."
         )
-    if s["off"] >= 6:
-        m = sorted(u["target"] for u in s["held"])
-        lo, hi = m[len(m) // 3], m[2 * len(m) // 3]
-        low = np.mean([u["target"] <= lo for u in s["misses"]]) - np.mean([x <= lo for x in m])
-        high = np.mean([u["target"] >= hi for u in s["misses"]]) - np.mean([x >= hi for x in m])
-        if max(low, high) > 0.2:
-            out.append(f"Most of them are on the {'low' if low > high else 'high'} notes.")
-    worst = None
-    for t in {u["target"] for u in s["held"]}:
-        q = [u for u in s["held"] if u["target"] == t]
-        k = sum(abs(u["off"]) >= OFF for u in q)
-        if len(q) >= 8 and k / len(q) >= max(0.3, s["pct"] / 100 * 1.6) and (worst is None or k / len(q) > worst[0]):
-            worst = (k / len(q), f"The weakest note is {note_name(t, q[0]['key'])}: off {k} of {len(q)} times.")
-    if worst:
-        out.append(worst[1])
-    return " ".join(out)
+    for i in s["songs"]:
+        k, n = sum(u["song"] == i for u in s["misses"]), sum(u["song"] == i for u in s["held"])
+        out.append(f"\"{title(i)}\" went worse than the other songs: {k} of {n} notes off, against {s['off'] - k} of {s['n'] - n}.")
+    return " ".join(out) or "No pattern in the misses: nothing that is more than chance."
 
 
 def spots(notes, most=4):
     """the clearest misses, spread over the recording"""
     c = [
         u for u in notes
-        if u["len"] >= 0.55 and OFF <= abs(u["off"]) <= 68 and u["spread"] <= 24 and u["db"] > -14
+        if u["len"] >= 0.55 and fair.is_off(u) and abs(u["off"]) <= 68 and u["spread"] <= 24 and u["db"] > -14
     ]
     c.sort(key=lambda u: -min(u["len"], 2.5) * (abs(u["off"]) - 15) * 10 ** (u["db"] / 40))
     out = []
@@ -253,33 +263,66 @@ def note_chart(page, notes, name):
         w = (s.end - s.start) * k
         out.append(f'<rect x="{x0:.1f}" y="{y(OFF):.0f}" width="{w:.1f}" height="{y(-OFF) - y(OFF):.0f}" class="z"/>')
         out.append(f'<line x1="{x0:.1f}" x2="{x0 + w:.1f}" y1="66" y2="66" class="m"/>')
+        marked = [], []
         for u in notes:
             if u["song"] != i:
                 continue
             a, b = x0 + (u["a"] - s.start) * k, x0 + (u["b"] - s.start) * k
-            kind = "ok" if abs(u["off"]) < OFF else "sharp" if u["off"] > 0 else "flat"
+            kind = "open" if u["state"] == 2 else "ok" if not u["state"] else "sharp" if u["off"] > 0 else "flat"
             what = f"{abs(u['off']):.0f} cents {'sharp' if u['off'] > 0 else 'flat'}"
+            if u["state"] == 2:
+                what = "too unclear to call"
+            elif u["state"] and abs(u["off"]) >= meant.FAR:
+                what += ", landed between two notes"
             tip = f"{page.at(i, u['a'])}: {note_name(u['target'], u['key'])}, {what}, {u['len']:.1f} seconds"
-            out.append(
-                f'<path d="M{a:.1f} {y(u["off"]):.1f}H{b:.1f}" class="{kind}" data-x="{(a + b) / 2:.1f}" '
+            at = f'd="M{(a + b) / 2:.1f} {y(u["off"]):.1f}h.01"'
+            if kind == "open":
+                out.append(f'<path {at} class="open"/>')
+            marked[kind in ("sharp", "flat")].append(
+                f'<path {at} class="{"hole" if kind == "open" else kind}" data-x="{(a + b) / 2:.1f}" '
                 f'data-y="{y(u["off"]):.1f}" data-p="{where[id(u)][0]},{where[id(u)][1]}" data-t="{tip}"/>'
             )
+        out += marked[0] + marked[1]  # the marked ones on top
         names += f'<span style="flex:{s.end - s.start:.0f}">{page.title(i)}</span>'
         x0 += w + gap
     return (
         f'<div><svg data-v="{strip}" viewBox="0 0 1000 132" preserveAspectRatio="none" role="img" aria-label="Held notes of {escape(name)}">'
-        f'{"".join(out)}</svg><div class="names">{names}</div><p class="tip" aria-live="polite">Each dash is a held note, '
-        "sharp above the middle, flat below. The gray band counts as in tune. Tap a dash to hear that note.</p>"
+        f'{"".join(out)}</svg><div class="names">{names}</div><p class="tip" aria-live="polite">Each dot is a held note, '
+        "sharp above the middle, flat below. The gray band counts as in tune. A hollow dot is too unclear to call and not counted. "
+        "Tap a dot to hear that note.</p>"
         '<button data-step="-1">Previous</button><button data-step="0">Play again</button><button data-step="1">Next</button></div>'
     )
 
 
-def held_article(page, name, notes):
-    s = stats(notes)
+def place_block(page, name):
+    """places in a song that were off the same way every time they came back: the best thing to practice"""
+    h = ""
+    for q in page.found["places"]:
+        if q["who"] != name:
+            continue
+        i, way = q["song"], "sharp" if q["usual"] > 0 else "flat"
+        n = len(q["times"])
+        note = note_name(q["target"], q["key"])
+        into = "after a breath" if q["step"] is None else (
+            "sung again" if q["step"] == 0 else f"coming {'up' if q['step'] > 0 else 'down'} from {note_name(q['target'] - q['step'], q['key'])}"
+        )
+        h += (
+            f'<div class="spot"><h3>The same spot, {way} all {n} times</h3><p>{page.title(i)}: the {note}, {into}. Usually about '
+            f"{round(abs(q['usual']) / 5) * 5} cents {way}. Practice this one first.</p>"
+        )
+        for a, b, off in q["times"]:
+            h += page.button(page.clean(i, name, max(0, a - 1.5), b + 0.5), f"{page.at(i, a)}, {abs(off)} {way}")
+        h += "</div>"
+    return h
+
+
+def held_article(page, name, notes, looks=None, people=1):
+    s = stats(notes, looks)
     h = f'<article id="{anchor(name)}"><h2>{escape(name)}</h2>'
     h += f'<p class="big"><b>{s["off"]} of {s["n"]}</b> held notes off'
-    h += f' <span class="soft">({s["sharp"]} sharp, {s["flat"]} flat)</span></p>' if s["off"] else "</p>"
-    h += f"<p>{sentences(s)}</p>" + (note_chart(page, s["held"], name) if s["n"] else "")
+    h += f' <span class="soft">({s["sharp"]} sharp, {s["flat"]} flat)</span>' if s["off"] else ""
+    h += f' <span class="soft">{s["unclear"]} more were too unclear to call.</span></p>' if s["unclear"] else "</p>"
+    h += f"<p>{sentences(s, page.title, people)}</p>" + range_line(s) + place_block(page, name) + (note_chart(page, s["every"], name) if s["every"] else "")
     keys = page.src.keys or page.src.guitar
     for u in spots(s["held"]):
         a, b = max(0, u["a"] - 2.5), u["b"] + 1.5
@@ -333,32 +376,102 @@ def level_table(page, names):
     return np.array([[row[k] for k in j] for row in lv], float)
 
 
+RANGE = (
+    "The light band is the range the true share most likely lies in: a few unlucky phrases can move a singer that far. When two bands "
+    "overlap a lot, the two singers did about the same. The order is the alphabet, not a ranking."
+)
+
+
+def apart_line(apart, shares):
+    """one sentence on whether the differences between singers mean anything"""
+    if sum(s["percent"] is not None for s in shares) < 2:
+        return "There are too few notes to compare singers."
+    if not apart:
+        return "No real difference between singers: what you see here can be luck."
+    line = lambda way, many: " and ".join(escape(n) for n in sorted(apart) if apart[n] == way) + f" {many} off clearly {way} often than the others."
+    out = []
+    for way in ("more", "less"):
+        if k := sum(v == way for v in apart.values()):
+            out.append(line(way, "was" if k == 1 else "were"))
+    rest = sum(s["percent"] is not None for s in shares) - len(apart)
+    return " ".join(out) + (" Between the rest there is no real difference." if rest > 1 else "")
+
+
+def together_part(page, names):
+    """do the singers start and end a phrase together: the loosest endings of every song, with all voices to play"""
+    h, todo, ends = "", [], []
+    for i, q in enumerate(page.found["together"]):
+        E, S = q["ends"], q["starts"]
+        if len(E["moments"]) < 5:
+            continue
+        ends += E["moments"]
+        start = f"Starts were usually {S['usual']} ms apart from the first to the last singer, endings " if len(S["moments"]) >= 5 else "Endings were usually "
+        h += f'<div class="spot"><h3>{page.title(i)}</h3><p>{start}{E["usual"]} ms{"" if len(S["moments"]) >= 5 else " apart from the first to the last singer"}.</p>'
+        loose = sorted([m for m in E["moments"] if m["spread"] > LOOSE and m["t"] > page.setup.songs[i].start], key=lambda m: -m["spread"])[:3]
+        for m in sorted(loose, key=lambda m: m["t"]):
+            first, last = m["who"][0][0], m["who"][-1][0]
+            a, b = max(0, m["t"] - 2.5), m["t"] + 2
+            x = sum(page.clean(i, n, a, b) for n in names)
+            h += (
+                f"<div class='row two'><div>{page.at(i, m['t'])}: {escape(first)} let go first, {escape(last)} last, "
+                f"{m['spread'] / 1000:.1f} seconds later.</div>{page.button(x, 'Play')}</div>"
+            )
+        h += "</div>"
+    if not h:
+        return "", []
+    late = sum(m["spread"] > LOOSE for m in ends)
+    if len(ends) >= 10 and late >= 0.3 * len(ends):
+        todo.append(f'<a href="#together">Ending together</a>: {late} of {len(ends)} endings were more than {LOOSE} ms apart.')
+    return (
+        "<section id='together'><h2>Starting and ending together</h2><p class='soft'>Only starts and ends that at least three singers "
+        f"share. 1,000 ms is one second. In a listening test, people noticed it when starts were about 40 ms looser. "
+        f"Endings more than {LOOSE} ms apart are listed, each with all voices to play. A harmony that holds on while the others stop can be meant.</p>" + h + "</section>", todo
+    )
+
+
 def singers(page, path):
     names = [t.name for t in page.src.voices]
-    parts, st = [], {}
+    parts, st, looks = [], {}, len(names) * len(page.setup.songs)
     for n in names:
-        h, st[n] = held_article(page, n, [u for u in page.found["voice_notes"] if u["who"] == n])
+        h, st[n] = held_article(page, n, [u for u in page.found["voice_notes"] if u["who"] == n], looks, len(names))
         parts.append(h)
-    ranked = sorted([n for n in names if st[n]["n"]], key=lambda n: -st[n]["pct"])
-    top = max([st[n]["pct"] for n in ranked] + [1])
-    rows = "".join(
-        f'<div class="row"><div><a href="#{anchor(n)}">{escape(n)}</a></div><div class="bar">'
-        f'<b class="f" style="width:{100 * st[n]["flat"] / st[n]["n"] / top * 100:.1f}%"></b>'
-        f'<b class="s" style="width:{100 * st[n]["sharp"] / st[n]["n"] / top * 100:.1f}%"></b></div>'
-        f'<div class="num">{st[n]["pct"]:.0f}%</div></div>'
-        for n in ranked
-    )
-    todo = []
-    for n in ranked[:2]:
+    shown = sorted([n for n in names if st[n]["n"]], key=str.casefold)
+    top = max([st[n]["share"]["high"] for n in shown if st[n]["share"]["percent"] is not None] + [1])
+
+    def row(n):
         s = st[n]
-        if s["n"] >= 15 and s["pct"] >= 8:
-            todo.append(f'<a href="#{anchor(n)}">{escape(n)}</a>: {s["off"]} of {s["n"]} held notes were off. {sentences(s)}')
+        q, w = s["share"], lambda v: f"{100 * v / top:.1f}%"
+        bar, num = "", f"{s['off']} of {s['n']}"
+        if q["percent"] is not None:
+            bar = (
+                f'<i style="left:{w(q["low"])};width:{w(q["high"] - q["low"])}"></i><b class="f" style="width:{w(100 * s["flat"] / s["n"])}">'
+                f'</b><b class="s" style="width:{w(100 * s["sharp"] / s["n"])}"></b>'
+            )
+            num = f"{s['pct']:.0f}%"
+        return f'<div class="row"><div><a href="#{anchor(n)}">{escape(n)}</a></div><div class="bar">{bar}</div><div class="num">{num}</div></div>'
+
+    rows = "".join(row(n) for n in shown)
+    todo = []
+    for q in page.found["places"]:
+        if q["who"] in names:
+            way = "sharp" if q["usual"] > 0 else "flat"
+            todo.append(
+                f'<a href="#{anchor(q["who"])}">{escape(q["who"])}</a>: one spot in {page.title(q["song"])} was {way} all '
+                f"{len(q['times'])} times."
+            )
+    for n in shown:
+        if page.found["apart"].get(n) == "more":
+            s = st[n]
+            todo.append(f'<a href="#{anchor(n)}">{escape(n)}</a>: {s["off"]} of {s["n"]} held notes were off. {sentences(s, page.title, len(names))}')
     body = (
-        f"<section><h2>How often each singer was off</h2><p class='soft'>{CENTS}</p>"
+        f"<section><h2>How often each singer was off</h2><p><b>{apart_line(page.found['apart'], [st[n]['share'] for n in shown])}</b></p>"
+        f"<p class='soft'>{CENTS}</p><p class='soft'>{RANGE}</p>"
         "<p class='key'><span><i class='f'></i>Flat</span><span><i class='s'></i>Sharp</span></p>" + rows + "</section>"
         "<section><h2>Singer by singer</h2><p class='soft'>In each clip the note comes about 2.5 seconds in.</p>"
         + "".join(parts) + "</section>"
     )
+    h, t = together_part(page, names)
+    body, todo = body + h, todo + t
     cols, lv = "", level_table(page, names)
     if lv is not None and len(names) > 1:
         ok = ~np.isnan(lv)
@@ -401,9 +514,11 @@ def singers(page, path):
     todo += clip_text(clip_list(page, page.src.voices))
     body += f"<div class='cols'>{cols}</div>" if cols else ""
     body += """<section><h2>How far to trust this</h2><ul>
-<li>With notes detuned on purpose in a real recording of six singers, 78 of 84 were found on the right microphone, and 4 of 517
-untouched notes were wrongly marked. That test was done with the scripts this tool was made from.</li>
-<li>Slides and expressive singing can count as off. Play the clip before you bring it up with anyone.</li>
+<li>Every note that seemed off was read three more times in other ways. Where those didn't agree, or the note wasn't off all the way
+through, its dot is hollow and it isn't counted.</li>
+<li>In the demo recording with planted mistakes, 24 of 28 were found, 2 more were called unclear, and none of 245 good notes was marked.
+Real voices are harder, and nobody checked these notes by ear: play a note before you bring it up with anyone.</li>
+<li>Slides and expressive singing can count as off.</li>
 <li>A steady note that belongs to another chord is not counted as wrong. Only being between two keys counts.</li>
 <li>Two singers on one microphone can't be told apart.</li>
 <li>Compare a singer with their own last recording rather than with the singer next to them: parts are not equally hard.</li>

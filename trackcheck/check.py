@@ -7,6 +7,7 @@ judge()        -> what was off, for all songs together
 
 import hashlib
 import json
+import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfilt
 
-from . import MAJOR, VERSION, audio, bleed, chords, levels, notes, pitch, rhythm
+from . import MAJOR, VERSION, audio, bleed, chords, fair, levels, meant, notes, pitch, rhythm, second, spots, together
 from .setup_file import loudness
 
 R24 = 24000
@@ -231,7 +232,7 @@ def find_keys(events, a, b, step=4.0):
 # ---- judging ------------------------------------------------------------------------------------------------------------
 
 
-def judge(setup, src, songs):
+def judge(setup, src, songs, cache=None):
     """dict with voices, melody, bass, keys, guitar, drums, chords: only plain numbers and lists"""
     tune = _band_tuning(songs)
     refs = {}
@@ -264,6 +265,7 @@ def judge(setup, src, songs):
         path, step = find_keys(ev, a, b)
         key_at = lambda t: int(path[min(len(path) - 1, max(0, int((t - a) / step)))])
         _targets(V, KN, BN, key_at)
+        _states(V, [*KN, *BN])
         for u in V:
             out["voice_notes" if u["part"] == "voices" else "melody_notes"].append(u)
         CH = chords.read(KN, BN, a, b) if len(KN) > 10 else []
@@ -276,7 +278,15 @@ def judge(setup, src, songs):
         out["bass"].append(_bass_check(BN, KN, CH, key_at, i))
         out["keys"].append(_keys_check(KN, over, CH, key_at, i))
         out["timing"].append(_timing(src, r, a, b))
+    _second_look(src, songs, out["voice_notes"] + out["melody_notes"], tune, cache)
     out["voice_timing"] = _voice_timing(src, songs)
+    nv, names = len(src.voices), [t.name for t in src.voices]
+    out["together"] = [
+        together.check(s["clean"][:nv].astype(np.float32) / 32767, R24, names, s["start"]) for s in songs
+    ] if nv >= together.SINGERS else []
+    held = [u for u in out["voice_notes"] if u["len"] >= HELD]
+    out["apart"] = fair.stand_apart(held)
+    out["places"] = spots.find(out["voice_notes"] + out["melody_notes"])
     return out
 
 
@@ -312,6 +322,48 @@ def _targets(V, KN, BN, key_at):
         c = [(support(lo) - d / 50, lo, d), (support(lo + 1) - (100 - d) / 50, lo + 1, d - 100)]
         _, s, off = max(c)
         u.update(target=int(s), off=float(off), key=key_at(u["a"]), len=u["b"] - u["a"])
+
+
+def _states(V, played):
+    """state: 0 fine, 1 off, 2 too unclear to call. A note far from its target is looked at again: was another note meant?"""
+    new = []
+    for u in V:
+        u["state"] = int(abs(u["off"]) >= OFF)
+        far = meant.check(u, V, played)
+        if far == "meant":
+            new.append(u)
+        elif far == "alone":
+            u["state"] = 2
+    for u in new:  # after all were looked at, so that the order doesn't matter
+        way = 1 if u["off"] > 0 else -1
+        u.update(target=u["target"] + way, off=u["off"] - 100 * way, state=0)
+
+
+def _second_look(src, songs, every, tune, cache):
+    """reads every held note that seems off again in other ways (second.py); what is known already comes from the cache"""
+    tracks = {t.name: (j, t) for j, t in enumerate(src.voices + src.melody)}
+    ids = {n: file_id(t) for n, (_, t) in tracks.items()}
+    todo = [u for u in every if u["state"] == 1 and u["len"] >= HELD]
+    name = lambda u: _key(ids[u["who"]], u["a"], u["b"], u["target"], u["off"], tune)
+    path = cache / "second.json" if cache else None
+    known = json.loads(path.read_text(encoding="ascii")) if path and path.exists() else {}
+
+    def sound(u):
+        j, t = tracks[u["who"]]
+        s, a, b = songs[u["song"]], max(0, u["a"] - 0.1), u["b"] + 0.1
+        i, n = int((a - s["start"]) * R24), int((u["len"] + 0.2) * R24)
+        miss = np.zeros(int((0.1 - (u["a"] - a)) * R24), np.float32)  # a note right at the start of the recording
+        return np.r_[miss, src.one(t, a, b, R24)], np.r_[miss, s["clean"][j][i : i + n].astype(np.float32) / 32767], R24
+
+    new = [u for u in todo if name(u) not in known]
+    if new:
+        keys = [name(u) for u in new]
+        known.update(zip(keys, second.check(new, sound, tune, os.cpu_count() or 1)))
+        if path:
+            path.write_text(json.dumps(known), encoding="ascii")
+    for u in todo:
+        u["first"] = u["off"]
+        u["state"], u["off"] = known[name(u)]
 
 
 def _tempo_facts(t):

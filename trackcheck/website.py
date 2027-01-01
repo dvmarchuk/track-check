@@ -19,13 +19,12 @@ import secrets
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from html import escape
 from pathlib import Path
 
 import numpy as np
 
-from . import audio, note_name, setup_file, website_page
-from .check import HELD, OFF, R48, Sources
+from . import NOTE_NAMES, audio, fair, setup_file, website_page
+from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -141,11 +140,16 @@ def wave(x, n=240):
 # ---- one service ----------------------------------------------------------------------------------------------------------
 
 
-def marks(found, who, a, b):
-    """held notes counted, and [seconds into the song, cents off, note, length] of each one that is off"""
-    Q = [u for u in found["voice_notes"] + found["melody_notes"] if u["who"] == who and u["len"] >= HELD and a <= u["a"] < b]
-    off = [u for u in Q if abs(u["off"]) >= OFF]
-    return len(Q), [[round(u["a"] - a, 1), round(u["off"]), note_name(u["target"], u["key"]), round(u["len"], 1)] for u in off]
+def dots(found, who, song):
+    """every held note of one person in one song, as the chart needs it, the times of places that go wrong every time, and how many
+    notes count: [seconds into the song, cents off, note, length, state, key number]. The unclear ones don't count"""
+    start = found["songs"][song]["start"]
+    Q = [u for u in found["voice_notes"] + found["melody_notes"] if u["who"] == who and u["song"] == song and u["len"] >= HELD]
+    at = lambda t: round(t - start, 1)
+    D = [[at(u["a"]), round(u["off"]), NOTE_NAMES[u["target"] % 12], round(u["len"], 1), u["state"], u["target"]] for u in Q]
+    again = [[at(t[0]) for t in q["times"]] for q in found["places"] if q["who"] == who and q["song"] == song]
+    out = dict(dots=D, held=len(fair.clear(Q)), marks=[d[:4] for d in D if d[4] == 1])
+    return dict(out, again=again) if again else out
 
 
 def read_service(site, label, report, say):
@@ -153,7 +157,7 @@ def read_service(site, label, report, say):
     if not (report / "results.json").is_file():
         raise SystemExit(f"site.txt: the report of \"{label}\" is not there: {report}")
     found = json.loads((report / "results.json").read_text(encoding="utf-8"))
-    if "source" not in found:
+    if "places" not in found:
         raise SystemExit(f"\"{label}\" was checked with an older version. Run analyze.py on its tracks again (it takes seconds), then this.")
     source = Path(found["source"])
     if not source.exists():
@@ -210,9 +214,9 @@ def read_service(site, label, report, say):
                 x = sound(k, s) * 10 ** ((-20 - level[k]) / 20)
                 mix = mix + x
             t = track(names[k], lambda: x)
-            n, m = marks(found, names[k], s.start, s.end)
-            if n:
-                t["held"], t["marks"] = n, m
+            d = dots(found, names[k], i)
+            if d["dots"]:
+                t.update(d)
             tracks.append(t)
         if own:
             tracks.insert(0, track(ALL, lambda: even(mix)))
@@ -223,27 +227,53 @@ def read_service(site, label, report, say):
 
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         songs = list(pool.map(song, range(len(setup.songs))))
+    held = {n: [u for u in found["voice_notes"] + found["melody_notes"] if u["who"] == n and u["len"] >= HELD] for n in names}
+    sings, people = {t.name for t in src.voices}, {}
+    for n in names:
+        if held[n]:
+            q = fair.share(held[n])
+            people[n] = dict(n=q["n"], k=q["k"], lo=q["low"], hi=q["high"], sings=n in sings)
     reports, r = [], site.key("reports", str(report))
-    for f, title in (("singers.html", "The singers"), ("instruments.html", "The instruments"), ("chords.html", "The chords")):
+    for f, title, note in (
+        ("singers.html", "The singers", "What to work on, starting and ending together, and who was heard in the mix"),
+        ("instruments.html", "The instruments", "Tempo, timing and notes that don't fit"),
+        ("chords.html", "The chords", "What was played, bar by bar"),
+    ):
         if (report / f).is_file():
             (site.up / "r" / r).mkdir(parents=True, exist_ok=True)
             page = (report / f).read_text(encoding="utf-8").replace("<head>", "<head>" + website_page.PRIVATE, 1)
             (site.up / "r" / r / f).write_text(page, encoding="utf-8")
-            reports.append(dict(title=title, file=f"r/{r}/{f}"))
-    return dict(id=site.key("service", str(report))[:8], label=label, songs=songs, reports=reports), names
+            reports.append(dict(title=title, note=note, file=f"r/{r}/{f}"))
+    notes = [u for n in names for u in held[n]]
+    return dict(
+        id=site.key("service", str(report))[:8], label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
+    ), names, notes
 
 
 # ---- pages ----------------------------------------------------------------------------------------------------------------
 
 
-def only(data, name):
+def with_ids(service, ids):
+    """the page calls people p1, p2 and so on, and tracks by service, song and person"""
+    who = lambda n: ids.get(n, n)  # everyone and stream stay as they are
+    F = service["fair"]
+    for k, g in enumerate(service["songs"], 1):
+        g["id"] = f"{service['id']}/{k}"
+        for t in g["tracks"]:
+            t["who"] = who(t["who"])
+            t["id"] = f"{g['id']}-{t['who']}"
+    return dict(service, fair={k: {who(n): v for n, v in F[k].items()} for k in F})
+
+
+def only(data, me):
     """what one person may see: their own tracks, and only the songs they are in"""
     out = []
     for s in data:
-        songs = [dict(g, tracks=[t for t in g["tracks"] if t["who"] == name]) for g in s["songs"]]
+        songs = [dict(g, tracks=[t for t in g["tracks"] if t["who"] == me]) for g in s["songs"]]
         songs = [g for g in songs if g["tracks"]]
         if songs:
-            out.append(dict(id=s["id"], label=s["label"], songs=songs))
+            own = {me: s["fair"]["people"][me]} if me in s["fair"]["people"] else {}
+            out.append(dict(id=s["id"], label=s["label"], songs=songs, fair=dict(people=own)))
     return out
 
 
@@ -264,25 +294,32 @@ def build(site, say=print):
     for d in ("a", "p", "r"):
         (site.up / d).mkdir(parents=True, exist_ok=True)
     (site.folder / "cache").mkdir(exist_ok=True)
-    data, people = [], []
-    for label, report in site.services:
-        service, names = read_service(site, label, report, say)
+    data, people, notes = [], [], []
+    for label, report in site.services:  # the newest service comes first
+        service, names, held = read_service(site, label, report, say)
         data.append(service)
+        notes.append(held)
         people += [n for n in names if n not in people]
+    for s, now, before in zip(data, notes, notes[1:]):
+        for n, way in fair.changes(before, now).items():
+            s["fair"]["people"][n]["than"] = way
+    low = fair.low_and_high([[u for u in q if u["part"] == "voices"] for q in notes]) if len(data) > 1 else None
     on = {t["who"] for s in data for g in s["songs"] for t in g["tracks"]}
     people = [n for n in people if n in on]
+    ids = {n: f"p{k}" for k, n in enumerate(people, 1)}
+    data = [with_ids(s, ids) for s in data]
     pages = {n: f"p/{site.person(n)}/index.html" for n in people}
     for name, f in pages.items():
         (site.up / f).parent.mkdir(exist_ok=True)
-        d = dict(lead=False, me=name, base="../../", data=only(data, name))
-        (site.up / f).write_text(website_page.member(escape(name), d), encoding="utf-8")
-    d = dict(lead=True, title=site.title, people=people, pages=pages, data=data, base="")
-    (site.up / "index.html").write_text(
-        website_page.locked(escape(site.title), lock(site, json.dumps(d, ensure_ascii=False))), encoding="utf-8"
-    )
-    (site.up / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="ascii")
+        d = dict(lead=False, title=site.title, me=ids[name], names={ids[name]: name}, base="../../", data=only(data, ids[name]))
+        (site.up / f).write_text(website_page.open_page(d), encoding="utf-8")
+    shown = sorted(people, key=str.casefold)
+    d = dict(lead=True, title=site.title, names={ids[n]: n for n in shown}, pages={ids[n]: pages[n] for n in shown}, data=data, base="")
+    d["low"] = low["times"][0] if low and low["real"] else None
+    (site.up / "index.html").write_text(website_page.locked(site.title, lock(site, json.dumps(d, ensure_ascii=False))), encoding="utf-8")
     here = site.folder / "Open on this computer.html"
-    here.write_text(website_page.leader(escape(site.title), dict(d, base="upload/", here=True)), encoding="utf-8")
+    here.write_text(website_page.open_page(dict(d, base="upload/", here=True)), encoding="utf-8")
+    (site.up / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="ascii")
     # nothing stays online that no page points to any more: old links, songs that were taken off
     keep = {t["file"] for s in data for g in s["songs"] for t in g["tracks"]}
     for p in (site.up / "a").iterdir():

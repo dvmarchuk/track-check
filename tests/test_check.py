@@ -47,20 +47,21 @@ def test_songs_are_found(demo):
 def test_off_notes(demo, who):
     _, truth, found = demo
     notes = [u for u in found["voice_notes"] + found["melody_notes"] if u["who"] == who]
-    planted = missed = false = clean = 0
+    planted = missed = unclear = false = clean = 0
     for p in truth["pitch"]:
         if p["who"] != who:
             continue
         u = next((u for u in notes if overlap(u, p)), None)
         if abs(p["off"]) >= 40:
             planted += 1
-            missed += u is None or abs(u["off"]) < 30
+            missed += u is None or u["state"] == 0
+            unclear += u is not None and u["state"] == 2
         else:
             clean += 1
-            false += u is not None and abs(u["off"]) >= 35
+            false += u is not None and u["state"] == 1
     assert clean > 30
     assert (planted > 0) == (who != "Cara")
-    assert missed <= max(1, 0.15 * planted)
+    assert missed <= max(1, 0.15 * planted) and unclear <= max(1, 0.15 * planted)
     assert false <= 0.03 * clean
 
 
@@ -103,6 +104,8 @@ def test_pages(demo):
     d, _, _ = demo
     for name in ("singers", "instruments", "chords"):
         assert "How far to trust this" in (d / "report" / f"{name}.html").read_text(encoding="utf-8")
+    page = (d / "report" / "singers.html").read_text(encoding="utf-8")
+    assert "The order is the alphabet, not a ranking" in page and "weakest note" not in page
 
 
 def test_every_note_in_the_chart_has_its_own_sound(demo):
@@ -115,7 +118,7 @@ def test_every_note_in_the_chart_has_its_own_sound(demo):
         strip = strips[int(re.search(r'data-v="(\d+)"', chart)[1])]
         who = re.search(r'aria-label="Held notes of (\w+)"', chart)[1]
         notes = [u for u in found["voice_notes"] if u["who"] == who and u["len"] >= 0.5]
-        cut = re.findall(r'data-p="(\d+),(\d+)"', chart)
+        cut = sorted(re.findall(r'data-p="(\d+),(\d+)"', chart), key=lambda c: int(c[0]))  # in the strip they are in order
         assert len(cut) == chart.count("data-t=") == len(notes)
         for (a, n), u in list(zip(cut, notes))[::9]:
             x, rate = sf.read(io.BytesIO(base64.b64decode(strip[int(a) : int(a) + int(n)])))
@@ -185,7 +188,7 @@ def site(d, *args):
     pages = {}
     for f in (up / "p").glob("*/index.html"):
         v = json.loads(re.search(r'id="d">(.*?)</script>', f.read_text(encoding="utf-8"), re.S)[1])
-        pages[v["me"]] = (f.parent.name, v)
+        pages[v["names"][v["me"]]] = (f.parent.name, v)
     return up, pages
 
 
@@ -199,13 +202,15 @@ def test_the_site_shows_each_person_only_their_own(demo):
     assert set(pages) == {"Anna", "Ben", "Cara", "Violin", "Piano", "Bass", "Drums"}
     files = {n: {t["file"] for s in v["data"] for g in s["songs"] for t in g["tracks"]} for n, (_, v) in pages.items()}
     for name, (_, v) in pages.items():
-        assert {t["who"] for s in v["data"] for g in s["songs"] for t in g["tracks"]} == {name}
-        assert set(v) == {"lead", "me", "base", "data"} and not v["lead"] and len(files[name]) == 2
+        assert {t["who"] for s in v["data"] for g in s["songs"] for t in g["tracks"]} == {v["me"]}
+        assert set(v) == {"lead", "title", "me", "names", "base", "data"} and not v["lead"] and len(files[name]) == 2
+        assert list(v["names"].values()) == [name]
         text = json.dumps(v, ensure_ascii=False)
         assert not any(f'"{n}"' in text or any(f in text for f in files[n]) for n in pages if n != name)
         assert all((up / f).stat().st_size > 50000 for f in files[name])
+        assert all(set(s["fair"]) == {"people"} and set(s["fair"]["people"]) <= {v["me"]} for s in v["data"])
     marked = sum(len(t["marks"]) for s in pages["Ben"][1]["data"] for g in s["songs"] for t in g["tracks"])
-    assert marked == sum(u["who"] == "Ben" and u["len"] >= 0.5 and abs(u["off"]) >= 35 for u in found["voice_notes"])
+    assert marked == sum(u["who"] == "Ben" and u["len"] >= 0.5 and u["state"] == 1 for u in found["voice_notes"])
 
     # the front page names nobody; the password opens it, another one doesn't
     front = (up / "index.html").read_text(encoding="utf-8")
@@ -214,8 +219,10 @@ def test_the_site_shows_each_person_only_their_own(demo):
     assert not any(w in front.replace(box["text"], "") for w in everything)
     s = website.Site(up.parent)
     lead = json.loads(unlock(box, s.password))
-    assert lead["lead"] and lead["people"] == found["tracks"] and lead["pages"]["Ben"].split("/")[1] == pages["Ben"][0]
-    assert {t["who"] for t in lead["data"][0]["songs"][0]["tracks"]} == {*pages, "everyone", "stream"}
+    assert lead["lead"] and sorted(lead["names"].values()) == sorted(found["tracks"])
+    ids = {n: i for i, n in lead["names"].items()}
+    assert lead["pages"][ids["Ben"]].split("/")[1] == pages["Ben"][0]
+    assert {t["who"] for t in lead["data"][0]["songs"][0]["tracks"]} == {*ids.values(), "everyone", "stream"}
     with pytest.raises(InvalidTag):
         unlock(box, "something-else")
     # the secrets stay out of the folder that goes online

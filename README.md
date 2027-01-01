@@ -5,7 +5,7 @@ singer and every player on their own and writes three pages you open in a browse
 
 | Page | What it tells you |
 |---|---|
-| `singers.html` | How often each singer was off pitch, flat or sharp, on which notes, a chart where you tap any note to hear it, the clearest spots to listen to, how loud each voice was in the mix, and who was early or late |
+| `singers.html` | How often each singer was off pitch, flat or sharp, on which notes, a dot for every held note, tap it to hear that note, spots that go off the same way every time the part comes back, the clearest spots to listen to, endings where the singers let go apart, how loud each voice was in the mix, and who was early or late |
 | `instruments.html` | Drums: does the tempo hold. Bass and keys: moments that don't fit the song, early or late against the drums, tuning. Violin and other melody instruments: tuning, note by note. How loud each one was in the mix |
 | `chords.html` | Every chord the keys and bass played, bar by bar, passing chords included |
 
@@ -95,9 +95,13 @@ prints every note and chord that was read around that time in the recording.
 
 From finished reports it can make a small website:
 
-- **The leader** signs in with a password and sees every service and every person: each voice and instrument on its own or all together,
-  how often each person was off, the spots to hear first, and the reports.
-- **Everyone else** gets a personal link. It opens only their own recordings, with their own off notes marked.
+- **The leader** signs in with a password and sees every service and every person: a dot for every held note that plays
+  when tapped, each voice and instrument on its own or all together, who really stands apart, and the reports.
+- **Everyone else** gets a personal link. It opens only their own recordings: their own dots, the spots that go off every time,
+  three notes to start with, and every song.
+
+Blue is sharp, red is flat, hollow is too unclear to call. With two or more services, a change since the last one is said only when it is
+too big for luck.
 
 Make it from a report, and run it again for every new service:
 
@@ -138,7 +142,12 @@ voices online, even behind a link.
 |---|---|
 | Neighbors out of each mic | Every mic also hears the others. How much is measured per frequency band and filtered out (after Prätzlich and others, 2015) |
 | Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off |
-| Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it |
+| Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it. A note 65 cents or more off is a miss only when nobody else has the note that was really sung |
+| Second look | Every held note that seems off is read three more times: CREPE, a small neural network made for pitch, on the microphone and on the cleaned voice, and YIN on the microphone. It is marked only when they agree and it was off all the way through. Otherwise its dot is hollow, and it isn't counted |
+| What the misses have in common | Mostly flat, short notes, low notes or one song: said only when a test shows it is unlikely to be luck (under 5 in 100). With a few misses there is always a "worst note", so none is named |
+| Who stands apart | Singers are listed by the alphabet, each with the range their true share most likely lies in. Someone is named only when whole phrases, shuffled between the singers, almost never differ that much (under 5 in 100 for the team). Under 50 held notes there is no percentage |
+| The same spot every time | Places where the same tune comes back and the same note is off to the same side each time. Said only when that is unlikely to be luck |
+| Starting and ending together | Starts and ends that at least three singers share, and how far apart the first and the last were |
 | Notes of the instruments | basic-pitch by Spotify (included), and Transkun if you install it |
 | Bass and keys | A moment is listed when a note fits neither the key nor the chord and doesn't come back. Notes that return again and again are taken as meant |
 | Tempo | Read twice, from the drum hits alone and by following the beat. Only stretches where both agree are shown |
@@ -149,18 +158,22 @@ The limits are at the top of `trackcheck/check.py`.
 
 ## How far it is tested
 
-- **This tool, on the demo recording** (computer-made sound, 3 singers, 2 songs): 26 of 28 off notes found with 1 false mark in 245,
-  all 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass player who was 30 ms late (read as 28)
+- **This tool, on the demo recording** (computer-made sound, 3 singers, a violin, 2 songs): 24 of 28 off notes found, 2 more shown as too
+  unclear, and none of 245 good notes marked. All 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass
+  player who was 30 ms late (read as 28).
+- **Nobody has checked its marks on a real recording by ear.** Made-up mistakes are cleaner than real ones. A computer picked the notes:
+  play one before you believe it.
 - **The older scripts it was made from, on one real recording** (six singers, violin, bass, electric piano, drums, four songs, with notes
-  detuned on purpose): 78 of 84 sung notes found with 4 false marks in 517, and 39 of 40 on violin.
+  detuned on purpose): 78 of 84 sung notes found, and 39 of 40 on violin. Of 517 notes left alone, 4 got a mark they
+  didn't have before.
 - **This tool on that same real recording, start to finish** (17 minutes of music, read in 5 and a half minutes on 4 processor cores):
   the singers came out as in the earlier check, with the same verdict on at least 98 percent of the notes both had read. Tempo and
   levels matched too.
 - **Wrong notes on bass and piano are the weak side.** Half steps put into two of its songs on purpose, five per song at a time:
   19 of 30 found on bass, 16 of 30 on piano (without the optional piano model). With nothing put in, it listed 1 place on bass and 8 on piano in the whole
   recording. A wrong note that comes back three times is taken as meant, so a mistake someone makes every time can slip past.
-- **The private site:** tested with the demo band in Chrome at phone size. Every recording played, and no person's page held anything of
-  someone else. Not tried: a real host, a real iPhone.
+- **The private site:** tested with the demo band in Chrome at phone size. Every recording played, the dots that were tapped played their own
+  note, and no person's page held anything of someone else. Not tried: a real host, a real iPhone.
 - Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
   be told apart.
 - Windows, Mac and Linux: installing, the demo and the tests all ran through on each. The real recording was read on Linux.
@@ -170,8 +183,10 @@ Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytes
 ## Credits
 
 - [basic-pitch](https://github.com/spotify/basic-pitch) by Spotify, Apache 2.0. The model file is in `trackcheck/models` with its license.
+- [CREPE](https://github.com/marl/crepe) by Jong Wook Kim and others, MIT, in the small size, as
+  [onnxcrepe](https://github.com/yqzhishen/onnxcrepe) converted it. The model file is in `trackcheck/models` with its license.
 - [Transkun](https://github.com/Yujia-Yan/Transkun) by Yujia Yan, MIT, optional, installed separately.
 
 ## License
 
-[MIT](LICENSE): use it, change it and share it. The basic-pitch model in `trackcheck/models` keeps its own Apache 2.0 license.
+[MIT](LICENSE): use it, change it and share it. The two models in `trackcheck/models` keep their own licenses.
