@@ -476,7 +476,7 @@ def tuned_by(found):
     return {
         "keys": "",
         "guitar": f"There were no keys to compare with, so notes were measured against the guitar{where}.",
-        "voices": f"There were no keys or guitar to compare with, so notes were measured against the middle of what all singers held{where}.",
+        "voices": f"There were no keys or guitar to compare with, so notes were measured against what most singers held{where}.",
         "": "There were no keys or guitar to compare with, so notes were measured against standard tuning (A is 440 Hz). If the whole group "
         "was tuned higher or lower, good notes can be marked.",
     }[found["tuned_by"]]

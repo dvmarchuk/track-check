@@ -408,3 +408,39 @@ def test_one_late_singer_does_not_make_another_one_early():
     assert told(late(A), B, C, np.zeros(len(A))) == [50, 0, 0, None]  # who sang with nobody gets no number
     start = np.arange(len(A)) < len(A) / 2
     assert told(A * start, B * start, late(C) * ~start, A * ~start) == [0, 0, 50, -50]  # two pairs who never sang together
+
+
+def sung_by(monkeypatch, melody=(), **who):
+    """{name: how many of its notes are marked}, the tuning and what said so. who: cents beside the key and how many notes, all in C, no keys or guitar"""
+    def readings(name, cents, notes):
+        k = pitch.KINDS["melody" if name in melody else "voice"]
+        on = np.arange(int(200 / k["hop"])) * k["hop"]
+        f = 440 * 2 ** ((np.array([60, 64, 67, 72])[on.astype(int) % 4] - 69 + cents / 100) / 12)
+        good = ((on % 1 > 0.1) & (on < notes)).astype(float)
+        return dict(kind="melody" if name in melody else "voice", first=0.0, s=good, q=good, e=-60 + 40 * good, f1=f, f2=f, share=None, curve=np.zeros(9))
+
+    R = {n: readings(n, *q) for n, q in who.items()}
+    of = lambda m: [SimpleNamespace(name=n) for n in who if (n in melody) == m]
+    song = dict(start=0.0, clean=np.zeros((len(R), 9), np.int16), voices=[R[t.name] for t in of(False)], melody=[R[t.name] for t in of(True)],
+                keys=[], guitar=[], bass=[], drums=None, clipped={})
+    monkeypatch.setattr(check, "file_id", lambda t: t.name)
+    monkeypatch.setattr(second, "check", lambda notes, *_: [(1, u["off"]) for u in notes])
+    monkeypatch.setattr(together, "check", lambda *_: None)
+    src = SimpleNamespace(voices=of(False), melody=of(True), keys=[], guitar=[], bass=[])
+    found = check.judge(SimpleNamespace(songs=[SimpleNamespace(title="Song", start=0.0, end=200.0, beats=4)]), src, [song])
+    N = found["voice_notes"] + found["melody_notes"]
+    assert all(sum(u["who"] == n for u in N) == q[1] for n, q in who.items())
+    return {n: sum(u["who"] == n and u["state"] == 1 for u in N) for n in who}, round(found["tuning"]), found["tuned_by"]
+
+
+def test_one_singer_does_not_set_the_tuning_for_the_others(monkeypatch):
+    sung = lambda **who: sung_by(monkeypatch, **who)
+    for notes in (40, 28):  # Anna leads and sings most of the notes, all of them flat
+        assert sung(Anna=(-42, 192), Ben=(0, notes), Cara=(0, notes)) == (dict(Anna=192, Ben=0, Cara=0), 0, "")
+    assert sung(Anna=(-40, 192), Ben=(-36, 40), Cara=(-44, 40)) == (dict(Anna=0, Ben=0, Cara=0), -40, "voices")
+    assert sung(Anna=(0, 192), Ben=(-38, 40), Cara=(-40, 40), Dan=(-42, 40)) == (dict(Anna=192, Ben=0, Cara=0, Dan=0), -40, "voices")
+    # two of five are flat: that is no reason to move the line towards them
+    assert sung(Anna=(0, 40), Ben=(0, 40), Cara=(0, 40), Dan=(-42, 190), Hanna=(-42, 190)) == (
+        dict(Anna=0, Ben=0, Cara=0, Dan=190, Hanna=190), 0, "")
+    # half of them here, half there: nobody can say who is right
+    assert sung(Anna=(-42, 40), Ben=(-42, 40), Cara=(-42, 40), Dan=(0, 40), Hanna=(0, 40), Zoe=(0, 40))[1:] == (0, "")

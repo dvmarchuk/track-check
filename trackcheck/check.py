@@ -28,9 +28,10 @@ PLAYED = 10  # notes or strums a track needs in a song before it says how the ba
 QUIET = 30  # dB under its loudest song a track only hums
 # dB under a singer's own loud level from which a song holds only the others in that microphone. Songs that were sung are up to 8 dB under it
 SILENT = 12
-# the singers say how the group is tuned only together: how many of them, with how many held notes, and how well these agree (0 to 1).
-# Real singers reach 0.4 to 0.55. Under 10 cents it is no more than the usual leaning of voices
+# the singers say how the group is tuned only together: how many of them, with how many held notes, and how well the notes of each agree
+# (0 to 1). Real singers mostly reach 0.35 to 0.7. Under 10 cents it is no more than the usual leaning of voices
 SINGERS, NOTES, AGREE, LEAST = 3, 100, 0.25, 10
+SAME = 20  # cents within which singers are tuned alike
 
 
 class Sources:
@@ -302,7 +303,8 @@ def _band_tuning(src, songs, sung):
     """
     (cents the group sits from A440, what says so: "keys", "guitar", "voices" or "" for nothing). Electric keys are at 0, a real piano may
     not be. Hum is at a clear pitch too, so a song counts only when the keys or the guitar were played in it. sung: the held notes of
-    every singer in every song. They count only when nothing else does: one or two singers who are always flat would excuse themselves
+    every singer in every song. They count only when nothing else does, and one singer as much as another: who sings most of the notes and
+    is always flat would be excused, and the others marked
     """
     first = len(src.voices) + len(src.melody)
     for part, hits in (("keys", "notes"), ("guitar", "attacks")):
@@ -315,12 +317,20 @@ def _band_tuning(src, songs, sung):
         T = [(c, w) for c, w, n in T if n >= PLAYED] or [(c, w) for c, w, _ in T]
         if T:
             return pitch.middle(*zip(*T))[0], part
-    L = [[u["cents"] for q in of for u in q if u["b"] - u["a"] >= HELD] for of in sung]
-    if sum(len(c) >= PLAYED for c in L) >= SINGERS and sum(map(len, L)) >= NOTES:
-        tune, clear = pitch.middle(sum(L, []))
-        if clear >= AGREE and abs(tune) > LEAST:
+    each, apart = _usual(sung), lambda a, b: abs(pitch.off_grid(a, b))
+    if each:
+        center = min((m for m, _ in each), key=lambda m: (sum(apart(d, m) for d, _ in each), abs(m)))
+        alike = [(m, n) for m, n in each if apart(m, center) < SAME]
+        tune = pitch.middle([m for m, _ in alike])[0]
+        if len(alike) >= SINGERS and 2 * len(alike) > len(each) and sum(n for _, n in alike) >= NOTES and abs(tune) > LEAST:
             return tune, "voices"
     return 0.0, ""
+
+
+def _usual(tracks):
+    """[(cents from the nearest key, notes)] of every track with enough held notes that mostly sit at the same distance"""
+    L = [[u["cents"] for q in of for u in q if u["b"] - u["a"] >= HELD] for of in tracks]
+    return [(pitch.middle(c)[0], len(c)) for c in L if len(c) >= PLAYED and pitch.middle(c)[1] >= AGREE]
 
 
 def _two_fine(u, tune):
