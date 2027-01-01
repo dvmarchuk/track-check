@@ -267,9 +267,10 @@ def sung(*notes):
     """a voice at 24 kHz and its notes from (start, length, cents off)"""
     x, N = np.zeros(int((max(a + d for a, d, _ in notes) + 1) * check.R24), np.float32), []
     for k, (a, d, off) in enumerate(notes):
-        N.append(dict(who="Anna", song=0, a=a, b=a + d, len=d, target=60 + k % 5, off=float(off), state=int(abs(off) >= 35)))
+        m = (60, 64, 62, 67, 65)[k % 5]
+        N.append(dict(who="Anna", song=0, a=a, b=a + d, len=d, target=m, off=float(off), state=int(abs(off) >= 35)))
         t = np.arange(int(d * check.R24)) / check.R24
-        x[int(a * check.R24) :][: len(t)] = 0.2 * np.sin(2 * np.pi * 440 * 2 ** ((60 + k % 5 + off / 100 - 69) / 12) * t)
+        x[int(a * check.R24) :][: len(t)] = 0.2 * np.sin(2 * np.pi * 440 * 2 ** ((m + off / 100 - 69) / 12) * t)
     return x, N
 
 
@@ -319,3 +320,20 @@ def test_a_line_without_words_says_where_it_is_in_the_song(tmp_path, monkeypatch
     english, other = json.loads(r.stdout)
     assert english == ["At 1:04 in the song", "At 1:08 in the song", "At 0:01 in the song"]
     assert all(re.match(r"\d:\d\d ", o) and not re.search("[A-Za-z]", o) for o in other)
+
+
+HALF_STEPS = {-11: 1, -10: 2, -9: -9, -7: -7, -6: -6, -2: -2, 5: 5, 6: 6, 7: 7, 9: 9, 10: -2}  # how far off somebody sang, what the page says
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_a_line_started_too_high_is_not_called_too_low(tmp_path):
+    """a line sung k half steps away from its notes. An octave away is fine, so from 10 half steps on the other octave is meant"""
+    x, N = sung((0.5, 0.8, 0), (1.4, 0.8, 0), (2.3, 0.8, 0), (3.2, 0.8, 0))
+    (tmp_path / "voice").write_bytes(x.astype("<f4").tobytes())
+    js = practice_page.HTML
+    js = js[js.index("/* ---- hearing") : js.index("/* ---- the chart")]
+    (tmp_path / "run.cjs").write_text(f"""const S={{tuning:0}},b=require('fs').readFileSync({json.dumps(str(tmp_path / "voice"))});{js}
+    const N={json.dumps([[u["a"], u["b"], u["target"]] for u in N])},P=curve(new Float32Array(b.buffer.slice(b.byteOffset,b.byteOffset+b.length)),24000);
+    console.log(JSON.stringify({{{",".join(f"'{k}':compare(N.map(n=>[n[0],n[1],n[2]-({k})]),P).wrongKey" for k in HALF_STEPS)}}}))""", encoding="utf-8")
+    got = json.loads(subprocess.run(["node", str(tmp_path / "run.cjs")], capture_output=True, text=True, check=True).stdout)
+    assert {int(k): v for k, v in got.items()} == HALF_STEPS

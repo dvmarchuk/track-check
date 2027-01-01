@@ -143,7 +143,8 @@ function compare(notes,P){
   if(P.length<10)return{heard:false};
   const whole=[-12,0,12].map(fit).sort((a,b)=>b.score-a.score);let m=whole[0];
   if(m.score<.75){const other=[];for(let k=-19;k<=19;k++)if(k%12)other.push(fit(k));other.sort((a,b)=>b.score-a.score);
-    const o=other[0];if(o.score>.65&&o.score>m.score+.2){const k=((o.move+18)%12+12)%12-6;return{heard:true,wrongKey:k}}
+    const o=other[0];if(o.score>.65&&o.score>m.score+.2){const k=Math.abs(o.move)>9?o.move-12*Math.sign(o.move):o.move; // from 10 on: another octave, which is fine, and a little off
+      return{heard:true,wrongKey:k}}
     if(m.score<.25)return{heard:true,lost:true}}
   const off=notes.map(n=>{let best=null; // every note may come a little early or late by itself
     for(let d=-.16;d<=.161;d+=.04){const r=inside(n,m.lag+d,m.st,.15);if(r.o.length<.4*r.want)continue;
