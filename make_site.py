@@ -129,6 +129,9 @@ def main():
     print(f"  The leader's password: {site.password}   (change it in site.txt)")
     if first:
         print(f'  Ask everyone first:    make_site.py --site "{folder}" --permission   writes a text for that')
+    if fresh and len(site.services) > 1:
+        print(f"  Latest service:        {fresh}. It is new and on top, and the pages compare it with the one under it.")
+        print("                         If it is older, move its line down under [services] in site.txt and run make_site.py again.")
     if before:
         print(f"  Written before:        notes.txt and answers.txt hold {before} line(s) for {fresh} from before. They are shown again.")
         print("                         Put # in front of them if they are about another service.")

@@ -655,3 +655,31 @@ def test_what_was_written_about_the_last_service(week):
     due(home, "week")
     assert tool("make_site.py", "--site", home, "--delete-old").returncode == 0
     assert (home / "notes.txt").read_text(encoding="utf-8") == "# week | One | Ben | 0:02 | Breathe\n"
+
+
+def test_an_older_service_that_is_added_later(two):
+    """the new one goes on top and counts as the latest, so a page said that it got worse when it got better"""
+    home = two / "recordings site"
+    conf = home / "site.txt"
+    for name, state in (("week", 1), ("next", 0)):  # Ben: a bad day, then a good one
+        f = two / f"{name} report" / "results.json"
+        found = json.loads(f.read_text(encoding="utf-8"))
+        note = next(u for u in found["voice_notes"] if u["who"] == "Ben")
+        found["voice_notes"] += [dict(note, a=3 * k, b=3 * k + 1, len=1.0, state=state, off=-60 * state) for k in range(60)]
+        f.write_text(json.dumps(found), encoding="utf-8")
+    conf.write_text(re.sub(r"(?m)^week = .*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+
+    def make(*args):
+        r = tool("make_site.py", *args, "--site", home)
+        assert r.returncode == 0, r.stderr
+        v = pages(home)["Ben"][1]
+        return {s["label"]: s["fair"]["people"][v["me"]].get("than") for s in v["data"]}, "Latest service:" in r.stdout, r.stdout
+
+    than, hint, said = make(two / "week report")
+    assert than == {"week": "more", "next": None} and hint and "Latest service:        week." in said and "move its line down under [services]" in said
+    text = conf.read_text(encoding="utf-8")
+    line = re.search(r"(?m)^week = /.*\n", text)[0]
+    conf.write_text(text.replace(line, "").replace("\n\n[links]", f"\n{line}\n[links]"), encoding="utf-8")
+    assert make(two / "week report")[:2] == ({"next": "less", "week": None}, False)  # and it stays there
+    assert "counts as the latest" in conf.read_text(encoding="utf-8")
+    assert "Latest service" not in tool("make_site.py", two / "week report", "--site", two / "a new site").stdout

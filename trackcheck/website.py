@@ -40,6 +40,7 @@ HEAD = """\
 # [site]      title, and the leader's password (12 characters or more: anyone who finds the address can try passwords on it)
 #             languages = English, Russian   lets everyone read the pages in either one
 # [services]  what the service is called on the site = its report folder. The first one is shown first. Delete a line to take it off.
+#             The first one counts as the latest: pages say "more than the service before" from top to bottom. An older one belongs further down.
 # [links]     a person = a number. Everyone starts at 1. Raise the number to make that person's old link stop working.
 # [added]     the day a service was put on the site.
 # A line that starts with # does nothing. A name that starts with # has a \\ in front of it here: \\#2 Youth night
