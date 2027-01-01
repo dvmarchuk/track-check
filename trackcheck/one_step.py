@@ -174,18 +174,65 @@ def answer(conf, track, yes):
     Path(conf).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _yes(read, question):
+    said = ""
+    while said not in ("y", "n"):
+        said = read(f"{question} y or n: ").strip().lower()[:1]
+    return said == "y"
+
+
+def part_songs(conf, read):
+    """asks at every rest whether a new song starts there, and writes the songs down that way. Returns how often it asked"""
+    lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
+    begin = next((i for i, line in enumerate(lines) if line.strip().lower() == "[songs]"), len(lines)) + 1
+    until = next((i for i in range(begin, len(lines)) if re.match(r"\s*\[\w+\]\s*$", lines[i])), len(lines))
+    out, doubt, asked = [], "", 0
+    for line in lines[begin:until]:
+        song = re.match(r"\s*([\d:.]+)\s*[-–]\s*([\d:.]+)(.*)", line)
+        if line.startswith(setup_file.ASK):
+            doubt = line[len(setup_file.ASK) :]
+            continue
+        if not song or not doubt:
+            out.append(line)
+            continue
+        start, end, title = song.groups()
+        rests = re.findall(r"stops? from ([\d:]+) to ([\d:]+)\. Are these two songs\?", doubt)
+        new = re.search(r"[^.?]* stops? from [^.]*\. Is this a new song\?", doubt)
+        rest = re.sub(r"\s*[^.?]* stops? from [^.]*\. (Are these two songs|Is this a new song)\?", "", doubt).strip()
+        asked += len(rests) + bool(new)
+        before = next((i for i in range(len(out) - 1, -1, -1) if re.match(r"\s*[\d:.]+\s*[-–]", out[i])), None)
+        if new and before is not None and not _yes(read, f"{title.strip()} at {start}. {new[0].strip()}"):
+            out[before] = re.sub(r"([-–]\s*)[\d:.]+", lambda m: m[1] + end, out[before], count=1)
+            doubt = ""
+            continue
+        out += [setup_file.ASK + rest] if rest else []
+        for stop, go in rests:
+            if _yes(read, f"{title.strip()}: nobody sings, no bass and no drums from {stop} to {go}. Does a new song start at {go}?"):
+                out.append(f"{start}-{stop}{title}")
+                start = go
+        out.append(f"{start}-{end}{title}")
+        doubt = ""
+    k = 0
+    for i, line in enumerate(out):  # Song 1, Song 2, ... in order again; a title somebody wrote stays
+        if re.match(r"\s*[\d:.]+\s*[-–]", line):
+            k += 1
+            out[i] = re.sub(r"^(\s*[\d:.]+\s*[-–]\s*[\d:.]+\s+)Song \d+(?=\s*(\{\d+\})?\s*$)", lambda m: f"{m[1]}Song {k}", line)
+    if asked:
+        Path(conf).write_text("\n".join(lines[:begin] + out + lines[until:]) + "\n", encoding="utf-8")
+    return asked
+
+
 def ask(conf, tracks, read=input, say=print):
     """the one question. A wrong name would show one person's voice to another, so somebody has to look"""
     say("\nEvery person sees only the track with their own name, so the names have to be right.")
     try:
         guesses = [t for t in setup_file.load(conf, tracks, guesses=True).tracks if t.name.endswith("?")]
+        for t in guesses:
+            answer(conf, t, _yes(read, f"Is {t.label} the same as {t.name.rstrip('?')}?"))
+        if part_songs(conf, read) or guesses:
+            say("\n" + show(conf, tracks))
     except SystemExit:
-        guesses = []  # a line can't be read; that is said below
-    for t in guesses:
-        said = ""
-        while said not in ("y", "n"):
-            said = read(f"Is {t.label} the same as {t.name.rstrip('?')}? y or n: ").strip().lower()[:1]
-        answer(conf, t, said == "y")
+        pass  # a line can't be read; that is said below
     say("The songs are a guess: look at the start and the end of each one.")
     say(f"Did somebody else sing this time, or is a song missing or without a title? Fix it in this file and save it:\n  {conf}")
     while True:

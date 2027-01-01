@@ -9,6 +9,7 @@ STEP = 0.5
 SILENT = -65  # dB, the loudest half second
 DEAD = -110  # dB in every track at once: nobody was recording, so no song goes on here
 SHORT, LEAST, LONG = 60, 12, 480  # seconds
+REST = 6  # bass, drums and singers are all quiet for this long, and 2 seconds more on both sides
 BREATH = 12  # a singer may pause this long inside a song
 SUNG = 0.2  # held notes are at least this share of the time a voice is on: singing has a third and more, talking has next to none
 
@@ -25,8 +26,8 @@ def _runs(on, gap=0.0):
     return [[int(a), int(b)] for a, b in out]
 
 
-def _sung(track, L, on, a, b):
-    """where one voice sings (not talks) between two steps. Reading takes about a second for a minute of singing"""
+def _held(track, L, on, a, b):
+    """[(second, second)] of the notes one voice holds between two steps. Reading takes about a second for a minute of singing"""
     notes = []
     for p, q in _runs(on[a:b], 6):
         for s in range(a + p, a + q, 240):
@@ -38,8 +39,13 @@ def _sung(track, L, on, a, b):
             if len(k):
                 ref = np.percentile(L, 90) + np.median(r["e"] - L[k])
                 notes += [(s * STEP + n["a"], s * STEP + n["b"]) for n in pitch.held_notes(r, ref)]
+    return notes
+
+
+def _sung(track, L, on, a, b):
+    """where one voice sings (not talks) between two steps"""
     out = []
-    for s, e in notes:
+    for s, e in _held(track, L, on, a, b):
         if out and s - out[-1][1] < BREATH:
             out[-1][1:] = [e, out[-1][2] + e - s]
         else:
@@ -68,22 +74,20 @@ def _chroma(tracks, n):
     return np.sqrt(out)
 
 
-def _split(a, b, chroma, L, sing):
-    """two songs without a pause: the notes that are played change for good where nobody sings. A last verse that goes up a step is sung on"""
-    found = []
-    for i in range(int(a * STEP) + 45, int(b * STEP) - 45):
-        p, q = (v - v.mean() for v in (chroma[max(int(a * STEP), i - 60) : i].sum(0), chroma[i : min(int(b * STEP), i + 60)].sum(0)))
-        found.append((1 - p @ q / np.sqrt((p @ p) * (q @ q) + 1e-12), i))
-    for far, i in sorted(found, reverse=True):
-        k = int(i / STEP)
-        near = [(p + k - 20, q + k - 20) for p, q in _runs(~sing[k - 20 : k + 20]) if (q - p) * STEP >= 3]
-        if far < 0.6:
-            break
-        if near:
-            p, q = max(near, key=lambda r: r[1] - r[0])
-            at = p + int(np.argmin((10 ** (L[:, p:q] / 10)).sum(0)))
-            return _split(a, at, chroma, L, sing) + _split(at, b, chroma, L, sing)
-    return [[a, b]]
+def _new_key(chroma, a, b, i):
+    """do the instruments play other notes after second i than before it? 0 is the same, 1 and more is another key"""
+    p, q = (v - v.mean() for v in (chroma[max(a, i - 60) : i].sum(0), chroma[i : min(b, i + 60)].sum(0)))
+    return 1 - p @ q / np.sqrt((p @ p) * (q @ q) + 1e-12)
+
+
+def _around(level, p, q):
+    """the steps where the song before a rest ends and the next one starts: the middle of the way down and up again"""
+    low = p + int(np.argmin(level[p:q]))
+    half = lambda x: (level[low] + np.median(x)) / 2 if len(x) and np.median(x) - level[low] > 6 else None
+    down, up = half(level[max(0, p - 30) : p]), half(level[q : q + 30])
+    end = next((k for k in range(p, low) if level[k] < down), low) if down is not None else low
+    start = next((k for k in range(low, q) if level[k : k + 4].min() > up), q) if up is not None else low
+    return end, start
 
 
 def find(tracks):
@@ -131,10 +135,28 @@ def find(tracks):
         for s, e in singing(a, b):
             music[int(s / STEP) : int(e / STEP) + 1] = True
 
-    runs, chords = joined(music), [t for t in use if t.role in ("keys", "guitar", "bass")]
-    if chords and any((b - a) * STEP > 90 for a, b in runs):
-        chroma = _chroma(chords, int(n * STEP) + 1)
-        runs = [r for a, b in runs for r in _split(a, b, chroma, L, on[voice].any(0))]
+    # where bass, drums and singing all stop, a new song may start. Another key afterwards makes it sure, otherwise it is a question
+    rhythm, chords = np.array([t.role in ("bass", "drums") for t in use]), [t for t in use if t.role in ("keys", "guitar", "bass")]
+    runs, maybe, apart, chroma = [], [], {}, None
+    level = 10 * np.log10(np.convolve((10 ** (L[tuned] / 10)).sum(0), np.ones(4) / 4, "same") + 1e-12)
+    for a, b in joined(music):
+        busy = on[rhythm].any(0) | (on[voice].sum(0) > 1)
+        for i in np.flatnonzero(voice):  # one microphone that is on: is somebody singing?
+            for p, q in _runs(on[i, a:b] & ~busy[a:b]):
+                for s, e in _held(use[i], L[i], on[i], a + p, a + q):
+                    busy[max(a + p, int(s / STEP) - 4) : int(e / STEP) + 5] = True
+        for p, q in _runs(~busy[a:b]):
+            p, q = a + p, a + q
+            if (q - p) * STEP < 3 or (p - a) * STEP < 45 or (b - q) * STEP < 45 or not chords:
+                continue
+            chroma = _chroma(chords, int(n * STEP) + 1) if chroma is None else chroma
+            end, start = _around(level, p, q)
+            if max(_new_key(chroma, int(a * STEP), int(b * STEP), int(i * STEP)) for i in (end, start)) > 0.6:
+                runs.append([a, end])
+                a, apart[start] = start, end
+            elif (q - p) * STEP >= REST and rhythm.any():
+                maybe.append((end, start))
+        runs.append([a, b])
     long = lambda r: (r[1] - r[0]) * STEP
     good = [r for r in runs if long(r) >= SHORT or long(r) >= LEAST and singing(*r)] or [r for r in runs if long(r) >= LEAST]
 
@@ -142,8 +164,13 @@ def find(tracks):
     for k, (a, b) in enumerate(good):
         first, last = good[k - 1][1] if k else 0, good[k + 1][0] if k + 1 < len(good) else n
         alone = [r for r in _runs(plays[first:last], 3) if r[0] + first < a < r[1] + first + 6]
-        ask = []
-        if alone and a - first - alone[0][0] > 4:  # an instrument plays already
+        ask, what = [], "Bass, drums and singing stop" if rhythm.any() else "The singing stops"
+        stop = lambda p, q: f"{what} from {clock(p * STEP)} to {clock(q * STEP)}"
+        if a in apart:
+            ask.append(f"{stop(apart[a], a)} and the key changes. Is this a new song?")
+        elif k and alone and alone[0][0] < 4 and (a - first) * STEP < 30:  # an instrument carried on all the time
+            ask.append(f"{stop(out[-1].end / STEP, a)}. Is this a new song?")
+        elif alone and a - first - alone[0][0] > 4:  # an instrument plays already
             if alone[0][0] * STEP >= 3 or not k or dead[first + alone[0][0] - 1]:
                 a = first + alone[0][0]  # it began out of silence: that is the intro
             else:
@@ -153,6 +180,8 @@ def find(tracks):
         end = [r for r in _runs(plays[b - 2 : last], 3) if r[0] == 0]
         if end and end[0][1] * STEP < 20 and (b - 2 + end[0][1] < last or last == n):  # the last chord rings out
             b = max(b, b - 2 + end[0][1])
+        for end, start in (m for m in maybe if a < m[0] < b):
+            ask.append(f"{stop(end, start)}. Are these two songs?")
         if long((a, b)) < SHORT:
             ask.append(f"Only {long((a, b)):.0f} seconds long. Is it a song?")
         if long((a, b)) > LONG:

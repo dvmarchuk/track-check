@@ -631,6 +631,26 @@ def test_a_name_that_is_nearly_the_same_is_a_question(tmp_path):
     assert [t.name for t in setup_file.load(conf, tmp_path).tracks] == ["Anna", "Dora", "Ben"] and "<-" not in said[-1]
 
 
+def test_one_song_or_two(tmp_path):
+    sf.write(tmp_path / "Ann.wav", np.zeros(48000), 48000)
+    conf, stop = tmp_path / "setup.txt", "Bass, drums and singing stop from"
+    ask = lambda text: f"{setup_file.ASK}{text}\n"
+    head = "[tracks]\nAnn.wav = voice, Ann\n\n[songs]\n"
+    first = (
+        "0:00-1:19 Song 1\n"
+        + ask("An instrument plays before this. Does the song start earlier? " + stop + " 2:50 to 3:06. Are these two songs? " + stop + " 4:00 to 4:09. Are these two songs?")
+        + "1:36-6:23 Song 2 {3}\n" + ask("Only 18 seconds long. Is it a song?") + "6:27-6:45 The short one\n"
+        + ask(stop + " 7:00 to 7:20 and the key changes. Is this a new song?") + "7:20-9:00 Song 4\n\n"
+    )
+    conf.write_text(head + first + "[stream]\n\n", encoding="utf-8")
+    asked, answers_, said = [], iter(["y", "n", "n", ""]), []
+    one_step.ask(conf, tmp_path, lambda q: asked.append(q) or next(answers_), said.append)
+    got = [(setup_file.clock(s.start), setup_file.clock(s.end), s.title, s.beats) for s in setup_file.load(conf, tmp_path).songs]
+    assert got == [("0:00", "1:19", "Song 1", 4), ("1:36", "2:50", "Song 2", 3), ("3:06", "6:23", "Song 3", 3), ("6:27", "9:00", "The short one", 4)]
+    assert "2:50 to 3:06" in asked[0] and "Song 4 at 7:20" in asked[2] and "[stream]" in conf.read_text(encoding="utf-8")
+    assert "stop from" not in conf.read_text(encoding="utf-8") and one_step.part_songs(conf, None) == 0
+
+
 def test_takes_become_one_recording(tmp_path):
     from trackcheck import takes
 
@@ -672,6 +692,34 @@ def test_takes_become_one_recording(tmp_path):
         takes.look(tmp_path)
 
 
+@pytest.mark.parametrize("up, hum", [(0, False), (0, True), (6, True)])
+def test_a_rest_between_two_songs(tmp_path, up, hum):
+    """the piano plays on for 16 seconds. In another key a new song starts there, in the same key it is a question"""
+    from trackcheck import songs
+
+    rng, n = np.random.default_rng(1), 176
+    time = np.arange(91200) / RATE
+    chord = lambda root, notes: sum(np.sin(2 * np.pi * 440 * 2 ** ((root + k - 69) / 12) * time) for k in notes)
+    x = {k: 1e-5 * rng.normal(size=n * RATE) for k in ("Ann", "Ben", "Cleo", "Piano", "Bass")}
+    for t in range(0, n, 2):  # 0 to 80, then a rest, then 96 to 176
+        root, rest = 60 + 5 * (t // 2 % 2) + (up if t >= 96 else 0), 80 <= t < 96
+        for who, notes in (("Piano", (0, 4, 7)), ("Bass", (-24,)), ("Ann", (7,)), ("Ben", (-12,)), ("Cleo", (4,))):
+            if who == "Piano" or not rest:
+                x[who][t * RATE : t * RATE + len(time)] += (0.05 if rest else 0.15) * chord(root, notes)
+    if hum:
+        x["Ben"][80 * RATE : 96 * RATE] += 0.04 * rng.normal(size=16 * RATE)  # an open microphone, nobody sings
+        x["Violin"] = np.concatenate([x["Ann"][: 80 * RATE], 0.04 * rng.normal(size=16 * RATE), x["Ann"][96 * RATE :]])
+    for who, y in x.items():
+        sf.write(tmp_path / f"{who}.wav", y, RATE)
+    got = songs.find(setup_file.find_tracks(tmp_path))
+    where = [(s.start, s.end) for s in got]
+    if up or not hum:
+        assert len(got) == 2 and abs(got[0].end - 80) <= 4 and abs(got[1].start - 96) <= 3, where
+        assert "Is this a new song?" in got[1].ask and ("the key changes" in got[1].ask) == bool(up), got[1].ask
+    else:
+        assert len(got) == 1 and "Are these two songs?" in got[0].ask, (where, got[0].ask)
+
+
 def test_songs_are_found(tmp_path):
     from trackcheck import songs
 
@@ -711,5 +759,5 @@ def test_songs_are_found(tmp_path):
     got = songs.find(found)
     want = [(0, 70), (75, 91), (96, 176), (192, 290)]
     assert len(got) == 4 and all(abs(s.start - a) < 3 and abs(s.end - b) < 4 for s, (a, b) in zip(got, want)), [(s.start, s.end) for s in got]
-    assert ["song?" in s.ask for s in got] == [False, True, False, False] and "earlier" in got[3].ask
+    assert ["song?" in s.ask for s in got] == [False, True, False, True] and "Is this a new song?" in got[3].ask
     assert [(t.name, t.role) for t in found if t.role == "skip"] == [("Dan", "skip")]

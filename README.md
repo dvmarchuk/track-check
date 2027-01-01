@@ -258,8 +258,9 @@ The limits are at the top of `trackcheck/check.py`.
   into it on a real phone yet, and nobody has judged the in tune clips by ear.
 - **Questions, parts, the same song twice, one step, the deletion date:** tested with the demo band only, the pages in Chrome at phone size.
 - **Finding the songs:** on that real recording, cut into takes like a mixer's, every song was found, also a very short one and ones that start with
-  the piano alone or one singer. Starts were within 2 seconds, or a few more where the piano played on from the song before (it asks there).
-  Two songs in one key without a pause can come out as one: it says so when a song is very long.
+  the piano alone or one singer, with starts within 3 seconds. Where the piano plays on between two songs, a new one starts if the key changes, and
+  otherwise it asks. It asks too at a quiet break inside a song. Two songs in one key without any pause can come out as one: it says so when a song
+  is very long.
 - **The one minute check:** every planted fault in its test is named, and a clean recording gets no warning. Not tried in a real soundcheck.
 - Not tried: a real recording with guitar, acoustic piano, horns, a click track, or loud stage monitors. Two singers on one mic can't
   be told apart.
