@@ -246,7 +246,14 @@ def find_keys(events, a, b, step=4.0):
     for bk in back[::-1]:
         k = int(bk[k])
         path.append(k)
-    return np.array(path[::-1]), step
+    path = np.array(path[::-1])
+    # a whole step up changes only two notes of the key, so one last change that lasts to the end of the song may be less clear
+    last = int(np.nonzero(np.diff(path, prepend=-1))[0][-1]) + 1
+    more = np.cumsum((E - E[np.arange(n), path][:, None])[::-1], 0)[::-1][last:-2]  # what each key wins from here to the end
+    if len(more) and more.max() > 1.5:
+        t, k = np.argwhere(more == more.max())[0]
+        path[last + t :] = k
+    return path, step
 
 
 # ---- judging ------------------------------------------------------------------------------------------------------------

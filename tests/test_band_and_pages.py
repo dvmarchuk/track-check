@@ -190,3 +190,20 @@ def test_a_song_without_drums_gets_no_timing():
         real = np.c_[np.sort(np.r_[beats, beats + 0.35]) + g.normal(0, 0.003, 2 * len(beats)), np.ones(2 * len(beats))]
         (ms, parts), = timing(real, played + 0.03)
         assert ms == pytest.approx(30, abs=4) and parts == 3
+
+
+def test_a_last_chorus_a_whole_step_up_is_a_new_key():
+    main = [("C", 0), ("G", 7), ("Am", 9), ("F", 5)] * 10
+    up = [("D", 2), ("A", 9), ("Bm", 11), ("G", 7)] * 4
+    K, B, end = given(main + up, 72)
+    path, key_at = keys_of(K, B, end)
+    change = 1 + 40 * 4 * 60 / 72
+    assert set(path) == {0, 2} and key_at(change - 12) == 0 and key_at(change + 12) == 2
+    # an F natural in the new key is listed, and the F sharps of its chords are not
+    t = change + 9 * 4 * 60 / 72 + 1  # on the A chord
+    K = np.array(sorted([*K.tolist(), [t, t + 0.6, 77, 0.8, 3]]))
+    out = check._keys_check(K, np.zeros(len(K)), chords.read(K, B, 1, end), key_at, 0)
+    assert [(q["note"], q["key"]) for q in out["suspects"]] == [(77, 2)] and out["usual"] == []
+    # borrowed chords at the end are no new key, and neither is a plain song
+    for last in ([], [("Bb", 10), ("F", 5), ("C", 0), ("C", 0)] * 2):
+        assert set(keys_of(*given(main + last, 72))[0]) == {0}
