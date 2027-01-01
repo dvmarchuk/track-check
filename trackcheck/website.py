@@ -151,16 +151,18 @@ class Site:
             raise SystemExit(f"{report} is not a finished report. Run analyze.py first and give the folder it wrote.")
         at = next((i for i, (_, r) in enumerate(self.services) if r == report), None)
         label = re.sub(r"\s+", " ", label).strip() if label else None
-        if at is not None:
-            was = self.services[at][0]
-            self.services[at] = (label or was, report)
-            if was in self.added:
-                self.added[label or was] = self.added[was]  # a new name doesn't start the days again
+        was = self.services[at][0] if at is not None else None
+        if was and (not label or re.fullmatch(re.escape(label) + r"( \(\d+\))?", was)):  # the same command again: the second of a day stays (2)
             return
         label = label or re.sub(r"\s*report$", "", report.name) or "Recording"
         taken, name, n = {a for a, _ in self.services}, label, 2
         while name in taken:
             name, n = f"{label} ({n})", n + 1
+        if was:
+            self.services[at] = (name, report)
+            if was in self.added:
+                self.added[name] = self.added[was]  # a new name doesn't start the days again
+            return
         self.services.insert(0, (name, report))
         self.added[name] = date.today()
 

@@ -454,3 +454,26 @@ def test_notes_and_answers_of_a_service_whose_name_starts_with_a_hash(tmp_path):
     assert [n["text"] for n in s["songs"][0]["tracks"][0]["notes"]] == ["Lovely"] and s["heard"] == {"p1": "no"} and said == []
     js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
     assert "day1=s=>bar1(s).replace(/^[# ]+/,'')" in js and js.count("day1(S.label)") == 2  # the page writes the name in the same way
+
+
+def test_the_same_command_again_for_the_second_service_of_a_day(tmp_path):
+    """it took the name of the first one, with its notes and its day, and the next run stopped"""
+    a, b = empty_report(tmp_path / "morning"), empty_report(tmp_path / "evening")
+    s = website.Site(tmp_path / "site")
+    s.add(a, "January 6")
+    s.added["January 6"] = date(2030, 1, 6)
+    s.add(b, "January 6")
+    s.added["January 6 (2)"] = date(2030, 1, 8)
+    for label in ("January 6", None, "January 6 (2)"):
+        s.add(b, label)
+        s.save()
+        s = website.Site(s.folder)
+        assert s.services == [("January 6 (2)", b), ("January 6", a)]
+        assert s.added == {"January 6": date(2030, 1, 6), "January 6 (2)": date(2030, 1, 8)}
+    s.add(a, "January 6 (2)")  # the name of the other one is taken in this case too
+    assert [n for n, _ in s.services] == ["January 6 (2)", "January 6 (2) (2)"]
+    s.take_off(["January 6 (2) (2)"])
+    s.add(b, "January 6")  # it keeps its (2) when the first one is gone, and so its notes
+    assert s.services == [("January 6 (2)", b)]
+    s.add(b, "Evening")
+    assert s.services == [("Evening", b)] and s.added["Evening"] == date(2030, 1, 8)
