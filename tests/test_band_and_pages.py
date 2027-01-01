@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from trackcheck import audio, check, chords, demo, levels, report, rhythm, setup_file
+from trackcheck import audio, check, chords, demo, levels, practice_page, report, rhythm, setup_file
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -255,3 +255,23 @@ def test_one_chord_a_bar_in_a_slow_song_is_one_chord_a_bar_on_the_chord_page(tmp
     assert report.charts(page, tmp_path / "chords.html")
     bars = re.findall(r'<div class="one">(.*?)</div>', page.body)
     assert [re.sub("<.*?>", "", b) for b in bars] == ["G", "D", "Em", "C"] * 4
+
+
+def sung(*notes):
+    """a voice at 24 kHz and its notes from (start, length, cents off)"""
+    x, N = np.zeros(int((max(a + d for a, d, _ in notes) + 1) * check.R24), np.float32), []
+    for k, (a, d, off) in enumerate(notes):
+        N.append(dict(who="Anna", song=0, a=a, b=a + d, len=d, target=60 + k % 5, off=float(off), state=int(abs(off) >= 35)))
+        t = np.arange(int(d * check.R24)) / check.R24
+        x[int(a * check.R24) :][: len(t)] = 0.2 * np.sin(2 * np.pi * 440 * 2 ** ((60 + k % 5 + off / 100 - 69) / 12) * t)
+    return x, N
+
+
+def test_a_short_note_is_not_marked_on_a_practice_page():
+    """nobody took the second look at it, because only notes of half a second or longer count"""
+    x, N = sung((1, 0.45, 50), (1.6, 0.7, 50), (2.4, 0.7, 0), (5, 0.45, -50), (5.6, 0.7, 0), (6.4, 0.45, 5))
+    bare = [{k: v for k, v in u.items() if k != "state"} for u in N]
+    for notes in (N, bare):
+        first, second = practice_page.song("One", "Anna", x, 0.0, notes)["lines"]
+        assert [n[4] for n in first["notes"]] == [2, 1, 0] and [n[4] for n in second["notes"]] == [2, 0, 0]
+        assert "good" in first and "good" not in second

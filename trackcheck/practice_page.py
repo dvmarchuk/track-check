@@ -12,7 +12,7 @@ from html import escape
 import numpy as np
 
 from . import audio, intune, words
-from .check import OFF, R24
+from .check import HELD, OFF, R24
 
 ROOM = 0.4  # seconds kept before and after a line
 
@@ -39,7 +39,8 @@ def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None):
     words (words.fit or words.agree), or None. others: a mix without this singer (practice.mix), same start, or None: then the page holds
     nothing but the singer's own voice.
     """
-    mine = [dict(u) for u in notes if u["who"] == who]
+    # the second look reads only held notes again, so nobody knows if a shorter one was really off
+    mine = [dict(u, state=2) if u["len"] < HELD and _wrong(u) else dict(u) for u in notes if u["who"] == who]
     if heard:
         words.on_notes(heard, mine)
     out = []
