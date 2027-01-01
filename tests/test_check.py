@@ -1,6 +1,9 @@
 """Runs the whole check on the demo recording, where every planted mistake is known. Takes about a minute."""
 
+import base64
+import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -100,6 +103,31 @@ def test_pages(demo):
     d, _, _ = demo
     for name in ("singers", "instruments", "chords"):
         assert "How far to trust this" in (d / "report" / f"{name}.html").read_text(encoding="utf-8")
+
+
+def test_every_note_in_the_chart_has_its_own_sound(demo):
+    """cut single notes out of the page the way the browser does: right length, and the pitch that is written beside it"""
+    d, _, found = demo
+    page = (d / "report" / "singers.html").read_text(encoding="utf-8")
+    strips = json.loads(re.search(r"S=(\[.*?\]);let", page)[1])
+    checked = 0
+    for chart in re.findall(r"<svg data-v.*?</svg>", page, re.S):
+        strip = strips[int(re.search(r'data-v="(\d+)"', chart)[1])]
+        who = re.search(r'aria-label="Held notes of (\w+)"', chart)[1]
+        notes = [u for u in found["voice_notes"] if u["who"] == who and u["len"] >= 0.5]
+        cut = re.findall(r'data-p="(\d+),(\d+)"', chart)
+        assert len(cut) == chart.count("data-t=") == len(notes)
+        for (a, n), u in list(zip(cut, notes))[::9]:
+            x, rate = sf.read(io.BytesIO(base64.b64decode(strip[int(a) : int(a) + int(n)])))
+            assert abs(len(x) / rate - u["len"] - 0.3) < 0.1
+            f = np.fft.rfftfreq(1 << 17, 1 / rate)
+            power = np.abs(np.fft.rfft(x * np.hanning(len(x)), 1 << 17))
+            want = 440 * 2 ** ((u["target"] + u["off"] / 100 - 69) / 12)
+            total = sum(power[np.abs(f - want * k) < want * 0.02].max() for k in (1, 2, 3))
+            other = sum(power[np.abs(f - want * k * 2 ** (1 / 12)) < want * 0.02].max() for k in (1, 2, 3))
+            assert total > 2 * other, (who, u["a"])
+            checked += 1
+    assert checked > 15
 
 
 def test_look_at_a_moment(demo):

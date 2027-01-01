@@ -5,11 +5,14 @@ singer and every player on their own and writes three pages you open in a browse
 
 | Page | What it tells you |
 |---|---|
-| `singers.html` | How often each singer was off pitch, flat or sharp, on which notes, the clearest spots to listen to, how loud each voice was in the mix, and who was early or late |
+| `singers.html` | How often each singer was off pitch, flat or sharp, on which notes, a chart where you tap any note to hear it, the clearest spots to listen to, how loud each voice was in the mix, and who was early or late |
 | `instruments.html` | Drums: does the tempo hold. Bass and keys: moments that don't fit the song, early or late against the drums, tuning. Violin and other melody instruments: tuning, note by note. How loud each one was in the mix |
 | `chords.html` | Every chord the keys and bass played, bar by bar, passing chords included |
 
 Everything runs on your own computer. Nothing is uploaded.
+
+Each page is one file with its sounds inside. With many singers and songs `singers.html` gets big: about 16 MB for six singers and
+17 minutes of music.
 
 ## What you need
 

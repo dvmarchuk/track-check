@@ -38,7 +38,7 @@ svg{display:block;width:100%;height:132px;margin:12px 0 2px;overflow:visible}
 svg path{stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;fill:none}
 .z{fill:var(--zone)}.m{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
 path.ok{stroke:var(--soft);stroke-width:5.5;opacity:.55}path.sharp{stroke:var(--up);stroke-width:9}
-path.flat{stroke:var(--down);stroke-width:9}path.tempo{stroke:var(--up);stroke-width:2.5}path.hit{stroke:transparent;stroke-width:12}
+path.flat{stroke:var(--down);stroke-width:9}svg[data-v]{cursor:pointer;touch-action:manipulation}path.ring{stroke:var(--ink);stroke-width:17}button[data-step]{margin-bottom:14px}path.tempo{stroke:var(--up);stroke-width:2.5}path.hit{stroke:transparent;stroke-width:12}
 .tip{min-height:1.6em;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
 .names{display:flex;gap:1.4%;font-size:13px;color:var(--soft)}
 .names span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -57,18 +57,27 @@ footer{margin:40px auto 60px;color:var(--soft);font-size:14px}
 """
 
 JS = """
-const D=__CLIPS__;let au=null,on=null;
+const D=__CLIPS__,S=__STRIPS__;let au=null,on=null;
 const off=()=>{if(au){au.pause();au=null}if(on){on.setAttribute('aria-pressed','false');on=null}};
 document.querySelectorAll('button[data-c]').forEach(b=>b.addEventListener('click',()=>{
   const same=on===b;off();if(same)return;on=b;b.setAttribute('aria-pressed','true');
   au=new Audio('data:audio/mpeg;base64,'+D[b.dataset.c]);au.onended=off;au.play().catch(off)}));
-document.querySelectorAll('svg').forEach(s=>{const tip=s.parentNode.querySelector('.tip');
-  const near=e=>{const r=s.getBoundingClientRect();let best=null,d=900;
-    for(const c of s.querySelectorAll('[data-t]')){
-      const x=r.left+c.dataset.x/1000*r.width-e.clientX,y=r.top+c.dataset.y/132*r.height-e.clientY,q=x*x+y*y*.3;
-      if(q<d){d=q;best=c}}
-    if(best)tip.textContent=best.dataset.t};
-  s.addEventListener('pointermove',near);s.addEventListener('pointerdown',near)});
+document.querySelectorAll('svg').forEach(s=>{const box=s.parentNode,tip=box.querySelector('.tip'),sound=S[s.dataset.v];
+  const dots=[...s.querySelectorAll('[data-t]')].sort((a,b)=>a.dataset.x-b.dataset.x);let now=-1,ring=null;
+  const big=c=>!/^(k|ok)$/.test(c.getAttribute('class')); // an off note wins over a gray one beside it
+  const near=e=>{const r=s.getBoundingClientRect();let best=-1,d=900;
+    dots.forEach((c,i)=>{const x=r.left+c.dataset.x/1000*r.width-e.clientX,y=r.top+c.dataset.y/132*r.height-e.clientY,q=(x*x+y*y*(sound?1:.3))*(big(c)?.6:1);
+      if(q<d){d=q;best=i}});return best};
+  s.addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;const i=near(e);if(i>=0)tip.textContent=dots[i].dataset.t});
+  if(!sound){s.addEventListener('click',e=>{const i=near(e);if(i>=0)tip.textContent=dots[i].dataset.t});return}
+  const play=i=>{off();now=i;const c=dots[i],[a,n]=c.dataset.p.split(',').map(Number);
+    if(!ring){ring=c.cloneNode();ring.removeAttribute('data-t');ring.setAttribute('class','ring')}
+    ring.setAttribute('d',c.getAttribute('d'));s.append(ring,c);tip.textContent=c.dataset.t;
+    au=new Audio('data:audio/mpeg;base64,'+sound.substr(a,n));au.onended=off;au.play().catch(off)};
+  s.addEventListener('click',e=>{const i=near(e);if(i>=0)play(i)});
+  s.addEventListener('pointerleave',()=>{if(now>=0)tip.textContent=dots[now].dataset.t});
+  box.querySelectorAll('button[data-step]').forEach(b=>b.addEventListener('click',()=>{
+    play(Math.max(0,Math.min(dots.length-1,now<0?0:now+Number(b.dataset.step))))}))});
 """
 
 
@@ -83,7 +92,7 @@ def plural(n, one, many=None):
 class Page:
     def __init__(self, setup, src, songs, offsets, stream, found):
         self.setup, self.src, self.songs, self.offsets, self.stream, self.found = setup, src, songs, offsets, stream, found
-        self.clips = []
+        self.clips, self.strips, self._keys = [], [], {}
 
     # ---- times and names
 
@@ -108,6 +117,24 @@ class Page:
     def band(self, tracks, a, b):
         return sum(audio.level(self.src.one(t, a, b, R24), 0.1) for t in tracks)
 
+    def note_sounds(self, name, notes):
+        """every held note on its own, with the keys softly under it; where each one is in the strip"""
+        def one(u):
+            s, a, b = self.songs[u["song"]], max(0, u["a"] - 0.15), u["b"] + 0.15
+            x = audio.level(self.clean(u["song"], name, a, b), 0.1)
+            if not self.src.keys:
+                return x
+            if u["song"] not in self._keys:
+                self._keys[u["song"]] = self.src.one(self.src.keys[0], s["start"], s["start"] + len(s["clean"][0]) / R24, R24)
+            i = int((a - s["start"]) * R24)
+            y = self._keys[u["song"]][max(0, i) :][: len(x)]
+            x[: len(y)] += 0.4 * audio.level(y, 0.1) if len(y) else 0
+            return x
+
+        text, where = audio.strip([one(u) for u in notes], R24)
+        self.strips.append(text)
+        return len(self.strips) - 1, where
+
     def button(self, x, text):
         if x is None or not len(x) or np.abs(x).max() < 1e-5:
             return ""
@@ -123,7 +150,7 @@ class Page:
     # ---- the file
 
     def save(self, path, title, lead, todo, body):
-        js = JS.replace("__CLIPS__", json.dumps(self.clips))
+        js = JS.replace("__CLIPS__", json.dumps(self.clips)).replace("__STRIPS__", json.dumps(self.strips))
         head = f"<div><h1>{title}</h1><p class='soft'>{lead}</p></div>"
         if todo:
             head += f"<div class='todo'><h2>What to work on</h2><ol>{''.join(f'<li>{t}</li>' for t in todo)}</ol></div>"
@@ -220,6 +247,8 @@ def note_chart(page, notes, name):
     k = (1000 - gap * (len(songs) - 1)) / sum(s.end - s.start for s in songs)
     y = lambda c: 66 - max(-65, min(65, c)) * 0.98
     x0, out, names = 0, [], ""
+    strip, where = page.note_sounds(name, notes)
+    where = {id(u): w for u, w in zip(notes, where)}
     for i, s in enumerate(songs):
         w = (s.end - s.start) * k
         out.append(f'<rect x="{x0:.1f}" y="{y(OFF):.0f}" width="{w:.1f}" height="{y(-OFF) - y(OFF):.0f}" class="z"/>')
@@ -233,14 +262,15 @@ def note_chart(page, notes, name):
             tip = f"{page.at(i, u['a'])}: {note_name(u['target'], u['key'])}, {what}, {u['len']:.1f} seconds"
             out.append(
                 f'<path d="M{a:.1f} {y(u["off"]):.1f}H{b:.1f}" class="{kind}" data-x="{(a + b) / 2:.1f}" '
-                f'data-y="{y(u["off"]):.1f}" data-t="{tip}"/>'
+                f'data-y="{y(u["off"]):.1f}" data-p="{where[id(u)][0]},{where[id(u)][1]}" data-t="{tip}"/>'
             )
         names += f'<span style="flex:{s.end - s.start:.0f}">{page.title(i)}</span>'
         x0 += w + gap
     return (
-        f'<div><svg viewBox="0 0 1000 132" preserveAspectRatio="none" role="img" aria-label="Held notes of {escape(name)}">'
+        f'<div><svg data-v="{strip}" viewBox="0 0 1000 132" preserveAspectRatio="none" role="img" aria-label="Held notes of {escape(name)}">'
         f'{"".join(out)}</svg><div class="names">{names}</div><p class="tip" aria-live="polite">Each dash is a held note, '
-        "sharp above the middle, flat below. The gray band counts as in tune. Point at or tap a dash.</p></div>"
+        "sharp above the middle, flat below. The gray band counts as in tune. Tap a dash to hear that note.</p>"
+        '<button data-step="-1">Previous</button><button data-step="0">Play again</button><button data-step="1">Next</button></div>'
     )
 
 

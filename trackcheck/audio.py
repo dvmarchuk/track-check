@@ -83,6 +83,30 @@ def clip(x, rate):
     return base64.b64encode(buf.getvalue()).decode()
 
 
+FRAME, CHARS = 576, 128  # one mp3 frame at 24 kHz and 32 kbit/s: 96 bytes, which is 128 letters in the page
+
+
+def strip(pieces, rate=24000):
+    """Many short sounds in one mp3, as text, and where each one is: (first letter, number of letters).
+
+    Every frame has the same size and stands on its own, so a page can cut one sound out of the text and play only that.
+    """
+    out, where, at = [np.zeros(2 * FRAME, np.float32)], [], 2
+    for x in pieces:
+        x = np.tanh(level(x, 0.1))
+        n = min(len(x) // 2, int(0.03 * rate))
+        x[:n] *= np.linspace(0, 1, n)
+        x[len(x) - n :] *= np.linspace(1, 0, n)
+        frames = -(-len(x) // FRAME)
+        out.append(np.pad(x, (0, (frames + 3) * FRAME - len(x))).astype(np.float32))
+        where.append(((at + 1) * CHARS, (frames + 2) * CHARS))  # the encoder runs about two frames late
+        at += frames + 3
+    cmd = [ffmpeg(), "-v", "error", "-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", "-", "-c:a", "libmp3lame", "-b:a", "32k"]
+    cmd += ["-reservoir", "0", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "-"]
+    mp3 = subprocess.run(cmd, input=np.concatenate(out).tobytes(), capture_output=True, check=True).stdout
+    return base64.b64encode(mp3).decode(), where
+
+
 def level(x, rms):
     return np.array(x, np.float32) * (rms / (np.sqrt(np.mean(np.square(x))) + 1e-9))
 
