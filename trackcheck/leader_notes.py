@@ -113,6 +113,7 @@ def server(site, write, port=0):
     """site: website.Site. write: website.write, called after every change, so that the upload folder is always up to date"""
     key, lock, folder = secrets.token_hex(16), threading.Lock(), site.folder.resolve()
     quiet = lambda *a: None
+    now = lambda: type(site)(folder)  # site.txt may have changed since: a new link must not be undone from here
 
     class Desk(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -141,8 +142,12 @@ def server(site, write, port=0):
             if not self.ours():
                 return self.send_error(403)
             if path == "/":
-                with lock:
-                    d = write(site, quiet)
+                try:
+                    with lock:
+                        site = now()
+                        d = write(site, quiet)
+                except SystemExit as e:  # a line in site.txt is wrong
+                    return self.send(400, str(e).encode(), "text/plain; charset=utf-8")
                 return self.send(200, website_page.open_page(dict(d, base="upload/", here=True, write=key), site.more).encode(), "text/html; charset=utf-8")
             file = Path(self.translate_path(path)).resolve()
             if not file.is_file() or folder / "upload" not in file.parents:  # never site.txt or secret.txt
@@ -173,6 +178,7 @@ def server(site, write, port=0):
             try:
                 q = json.loads(self.rfile.read(int(size)))
                 with lock:
+                    site = now()  # first, so that nothing is written when it stops
                     if q.get("do") == "add":
                         state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
                         add(folder, state, q.get("track"), q.get("t"), q.get("text", ""))
@@ -194,6 +200,8 @@ def server(site, write, port=0):
                 self.say(200, every)
             except (ValueError, AttributeError) as e:
                 self.say(400, dict(error=str(e) if type(e) is ValueError else "Not understood."))
+            except SystemExit as e:  # a line in site.txt is wrong
+                self.say(400, dict(error=str(e)))
 
     return http.server.ThreadingHTTPServer(("127.0.0.1", port), Desk)
 

@@ -1,17 +1,20 @@
 """The site and the practice pages are made only from what was checked."""
 
+import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 
 import numpy as np
 import pytest
 import soundfile as sf
 
-from helpers import ROOT
-from trackcheck import unchanged
+from helpers import ROOT, unlock
+from trackcheck import leader_notes, unchanged, website
 
 CHANGED = "names, roles or order in setup.txt"
 
@@ -166,3 +169,80 @@ def test_a_stop_in_an_older_service_leaves_the_site_alone(week):
     r = tool("make_site.py", week / "second report", "--label", "January 13")
     assert r.returncode == 1 and CHANGED in r.stderr and '"week"' in r.stderr
     assert everything(week / "recordings site") == before
+
+
+# ---- the page with the notes ----------------------------------------------------------------------------------------------
+
+
+def pages(home):
+    """{name: (folder of the page, what it shows)} of everybody in the upload folder"""
+    out = {}
+    for f in (home / "upload" / "p").glob("*/index.html"):
+        v = json.loads(re.search(r'id="d">(.*?)</script>', f.read_text(encoding="utf-8"), re.S)[1])
+        out[v["names"][v["me"]]] = (f.parent.name, v)
+    return out
+
+
+def sounds(v):
+    """every sound file that a page names"""
+    tracks = [t for s in v["data"] for g in s["songs"] for t in g["tracks"]]
+    return {t["file"] for t in tracks} | {f for t in tracks for q in t.get("tune", {}).values() for f in q}
+
+
+@pytest.fixture
+def desk(week):
+    """the page with the notes, open in a browser: ask() loads it, ask(body) sends something"""
+    home = week / "recordings site"
+    assert tool("make_site.py", "--site", home).returncode == 0  # the copied report has another address
+    h = leader_notes.server(website.Site(home), website.write)
+    threading.Thread(target=h.serve_forever, daemon=True).start()
+    key = []
+
+    def ask(body=None):
+        c = http.client.HTTPConnection("127.0.0.1", h.server_port)
+        c.request("POST" if body else "GET", "/notes" if body else "/", body and json.dumps(body), {"X-Key": key[0]} if key else {})
+        r = c.getresponse()
+        return r.status, r.read().decode()
+
+    page = json.loads(re.search(r'id="d">(.*?)</script>', ask()[1], re.S)[1])
+    key.append(page["write"])
+    ids = {n: i for i, n in page["names"].items()}
+    note = lambda name: dict(do="add", t=1, text="Lovely", track=next(t["id"] for t in page["data"][0]["songs"][0]["tracks"] if t["who"] == ids[name]))
+    yield home, ask, note
+    h.shutdown()
+
+
+def test_what_changes_in_site_txt_while_the_notes_are_open_stays(desk):
+    home, ask, note = desk
+    before = pages(home)
+    r = tool("make_site.py", "--site", home, "--new-link", "Anna")
+    assert r.returncode == 0, r.stderr
+    after = pages(home)
+    assert after["Anna"][0] != before["Anna"][0]
+    assert ask()[0] == ask(note("Cara"))[0] == 200
+    assert {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in after.items()}
+    assert all((home / "upload" / f).is_file() for _, v in pages(home).values() for f in sounds(v))
+
+    # another password counts at once, and a line that somebody is still writing changes nothing
+    conf = home / "site.txt"
+    text, old = conf.read_text(encoding="utf-8"), website.Site(home).password
+    conf.write_text(text.replace(old, "another long password"), encoding="utf-8")
+    assert ask()[0] == 200
+    box = json.loads(re.search(r'id="l">(.*?)</script>', (home / "upload" / "index.html").read_text(encoding="utf-8"), re.S)[1])
+    assert "Lovely" in unlock(box, "another long password")
+    conf.write_text(text + "half a li\n", encoding="utf-8")
+    was = everything(home)
+    for status, said in (ask(), ask(note("Ben"))):
+        assert status == 400 and "site.txt line" in said
+    assert everything(home) == was
+
+
+def test_the_page_with_the_notes_leaves_sounds_that_are_being_cut(desk):
+    """another make_site.py has cut them, and its pages are not written yet"""
+    home, ask, note = desk
+    new = [home / "upload" / "a" / "new.m4a", home / "upload" / "c" / "new.mp3", home / "cache" / "new.json"]
+    for f in new:
+        f.write_text("{}")
+    assert ask()[0] == ask(note("Ben"))[0] == 200 and all(f.is_file() for f in new)
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and not any(f.exists() for f in new), r.stderr

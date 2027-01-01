@@ -52,6 +52,14 @@ HEAD = """\
 # ---- the site's own files: site.txt and secret.txt ------------------------------------------------------------------------
 
 
+def replace(file, text):
+    """writes a file in one go: the page with the notes may read it at the same moment, and half of site.txt has no password and no links"""
+    part = file.with_name(file.name + ".part")
+    part.write_text(text, encoding="utf-8")
+    os.chmod(part, 0o600)
+    part.replace(file)
+
+
 class Site:
     def __init__(self, folder):
         self.folder, self.up = Path(folder), Path(folder) / "upload"
@@ -112,8 +120,7 @@ class Site:
         rows += [f"delete after = {self.days} days"] * bool(self.days) + ["", "[services]"]
         rows += [f"{a} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{a} = {b}" for a, b in self.links.items()]
         rows += ["", "[added]"] + [f"{a} = {self.added.setdefault(a, date.today())}" for a, _ in self.services]
-        self.conf.write_text("\n".join(rows) + "\n", encoding="utf-8")
-        os.chmod(self.conf, 0o600)
+        replace(self.conf, "\n".join(rows) + "\n")
 
     @property
     def more(self):
@@ -433,8 +440,9 @@ def build(site, say=print):
         s["ids"] = ids
     then(data, sung, site.folder / "cache")
     state = dict(people=people, low=low, data=data)
-    (site.folder / "cache" / "state").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    replace(site.folder / "cache" / "state", json.dumps(state, ensure_ascii=False))
     write(site, say)
+    clean(site)
     return people
 
 
@@ -472,8 +480,6 @@ def write(site, say=print):
             (home / t["practice"]).write_text(page, encoding="utf-8")
         d = dict(lead=False, title=site.title, me=ids[name], names={ids[name]: name}, base="../../", data=only(data, ids[name]))
         (site.up / f).write_text(website_page.open_page(d, site.more), encoding="utf-8")
-    keep = {t["file"] for s in data for g in s["songs"] for t in g["tracks"]}
-    clips = {f for s in data for g in s["songs"] for t in g["tracks"] for q in t.get("tune", {}).values() for f in q}
     for t in (t for s in data for g in s["songs"] for t in g["tracks"]):  # these two are only for the person who sang
         t.pop("tune", None)
         t.pop("practice", None)
@@ -484,15 +490,23 @@ def write(site, say=print):
     here = site.folder / "Open on this computer.html"
     here.write_text(website_page.open_page(dict(lead, base="upload/", here=True), site.more), encoding="utf-8")
     (site.up / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="ascii")
-    # nothing stays online that no page points to any more: old links, songs that were taken off
+    return lead
+
+
+def clean(site):
+    """nothing stays online that no page points to any more: old links, songs that were taken off. Not a part of write(), because the page
+    with the notes calls that one too, and would take the sounds that another make_site.py is cutting right now for old ones"""
+    state = json.loads((site.folder / "cache" / "state").read_text(encoding="utf-8"))
+    tracks = [t for s in state["data"] for g in s["songs"] for t in g["tracks"]]
+    keep, clips = {t["file"] for t in tracks}, {f for t in tracks for q in t.get("tune", {}).values() for f in q}
+    pages, reports = {site.person(n) for n in state["people"]}, {r["file"].split("/")[1] for s in state["data"] for r in s["reports"]}
     for p in [*(site.up / "a").iterdir(), *(site.up / "c").iterdir()]:
         if f"{p.parent.name}/{p.name}" not in keep | clips:
             p.unlink()
     for p in (site.folder / "cache").glob("*.json"):
         if f"a/{p.stem}.m4a" not in keep:
             p.unlink()
-    for d, used in (("p", {f.split("/")[1] for f in pages.values()}), ("r", {r["file"].split("/")[1] for s in data for r in s["reports"]})):
+    for d, used in (("p", pages), ("r", reports)):
         for p in (site.up / d).iterdir():
             if p.name not in used:
                 shutil.rmtree(p) if p.is_dir() else p.unlink()  # a Mac leaves files of its own in folders
-    return lead
