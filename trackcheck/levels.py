@@ -6,6 +6,7 @@ from scipy.signal import freqz
 
 RATE = 24000
 N, HOP = 8192, 4096
+ENOUGH = 100  # pieces of a song, 17 seconds
 E = np.unique(np.geomspace(10, 2700, 56).astype(int))
 _f = (E[:-1] + E[1:]) / 2 * RATE / N
 
@@ -31,10 +32,14 @@ def bands(x):
 def levels(mix, tracks, voices, loud):
     """
     dB of every track in the mix against all voices together. mix: bands; tracks: tracks x time x bands; voices: how
-    many of the first tracks are singers; loud: the usual loud level of each track, over all songs.
+    many of the first tracks are singers; loud: the usual loud level of each track, over all songs. The mix may hold only a part
+    of the song: the rest of it is left out, and when too little is left every track is nan.
     """
     T = min(len(mix), tracks.shape[1])
-    M, X = mix[:T], tracks[:, :T]
+    there = mix[:T].sum(1) > np.percentile(mix[:T].sum(1), 95) * 1e-5
+    if not there.all() and there.sum() < ENOUGH:
+        return np.full(len(tracks), np.nan)
+    M, X = mix[:T][there], tracks[:, :T][:, there]
     gain = np.zeros((len(X), M.shape[1]))
     for k in range(M.shape[1]):
         w = 1 / (M[:, k] + np.median(M[:, k]) * 0.1 + 1e-9)

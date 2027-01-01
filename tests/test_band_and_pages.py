@@ -93,3 +93,23 @@ def test_a_stream_that_holds_only_the_end_of_a_song_keeps_its_place(tmp_path):
     sf.write(tmp_path / "late.wav", np.r_[x[42 * RATE :], rest(5)], RATE, subtype="PCM_24")
     rough = lambda a, b: audio.read(tmp_path / "all.wav", a, b, audio.RATE)
     assert check._in_stream(rough, song, tmp_path / "late.wav", -42.0) == pytest.approx(-42, abs=0.01)
+
+
+def test_a_song_that_is_only_partly_in_the_stream():
+    song = singing(40, 11)
+    tracks = [x + rest(40, k) for k, x in enumerate(song.values())]
+    B, mix = np.stack([levels.bands(x[::2]) for x in tracks]), (mixed(song) + rest(40, 9))[::2]
+    loud = np.percentile((B * levels.K).sum(2), 95, axis=1)
+
+    def heard(a, b):
+        t = np.arange(len(mix)) / levels.RATE
+        return levels.levels(levels.bands(np.where((t >= a) & (t < b), mix, 0)), B, 3, loud)
+
+    whole = heard(0, 40)
+    assert whole[0] - whole[1:] == pytest.approx([9, 3], abs=1)
+    for part in ((10, 40), (18, 40), (0, 22)):
+        assert heard(*part) == pytest.approx(whole, abs=2), part
+    for part in ((32, 40), (0, 5), (0, 0.5), (0, 0)):  # too little to tell
+        assert np.isnan(heard(*part)).all(), part
+    short = 12 * levels.RATE // levels.HOP  # a whole song can be short
+    assert levels.levels(levels.bands(mix)[:short], B[:, :short], 3, loud) == pytest.approx(whole, abs=2)
