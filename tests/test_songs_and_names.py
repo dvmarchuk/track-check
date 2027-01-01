@@ -64,3 +64,12 @@ def test_a_short_silence_between_two_songs(tmp_path):
 def test_singers_alone_breathe_between_lines(tmp_path):
     got = find(tmp_path, 120, *((t, t + 16, 0, ["Ann", "Ben"]) for t in range(0, 120, 20)), who=["Ann", "Ben"])
     assert near([(s.start, s.end) for s in got], [(0, 120)], 5) and not got[0].ask, got
+
+
+@pytest.mark.parametrize("rest", [12, 30])
+def test_a_long_rest_without_bass_and_drums(tmp_path, rest):
+    """only the piano plays on between two songs in one key: a long rest is a question, a short one belongs to the song"""
+    who = ["Piano", "Ann", "Ben"]
+    got = find(tmp_path, 160 + rest, (0, 80, 0, who), (80, 80 + rest, 0, ["Piano"]), (80 + rest, 160 + rest, 0, who), who=who)
+    assert len(got) == 1 and near(asked(got[0]), [(80, 110)] if rest == 30 else [], 4), got
+    assert ("The singing stops from" in got[0].ask) == (rest == 30)

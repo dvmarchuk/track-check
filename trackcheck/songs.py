@@ -12,6 +12,7 @@ SHORT, LEAST, LONG = 60, 12, 480  # seconds
 STOP = 3  # every track is silent at once for this long. Singers alone do that between two lines
 REST = 6  # bass, drums and singers are all quiet for this long, and 2 seconds more on both sides
 HUM = 15  # nobody holds a note this long: that is a cable
+ALONE = 20  # the same without bass and drums, where singers often pause while the piano plays
 BREATH = 12  # a singer may pause this long inside a song
 SUNG = 0.2  # held notes are at least this share of the time a voice is on: singing has a third and more, talking has next to none
 
@@ -180,7 +181,7 @@ def find(tracks):
             if max(_new_key(chroma, int(a * STEP), int(b * STEP), int(i * STEP)) for i in (end, start)) > 0.6:
                 runs.append([a, end])
                 a, apart[start], known[p:q] = start, end, True
-            elif (q - p) * STEP >= REST and rhythm.any():
+            elif (q - p) * STEP >= (REST if rhythm.any() else ALONE):
                 maybe.append((end, start))
                 known[p:q] = True
         runs.append([a, b])
