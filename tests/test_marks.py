@@ -11,8 +11,8 @@ import pytest
 import soundfile as sf
 
 from helpers import run
-from test_more import singer
-from trackcheck import check, fair, meant, pitch, report, second, setup_file, spots
+from test_more import choir, singer
+from trackcheck import check, fair, meant, pitch, report, second, setup_file, spots, together
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -353,3 +353,30 @@ def test_a_note_too_unclear_to_call_is_not_part_of_a_spot():
     assert listed(1, 1, 1, 1, 1) == [[-45, -41, -58, -44, -46]]
     assert listed(1, 1, 2, 1, 1) == [[-45, -41, -44, -46]]
     assert listed(1, 1, 2, 1) == [] and listed(2, 2, 2, 2) == []
+
+
+def test_who_sits_a_song_out_is_not_in_its_starts_and_ends(monkeypatch):
+    """that microphone still hears the others, and starts and ends with them"""
+    R, rng, names = check.R24, np.random.default_rng(3), ["Anna", "Ben", "Cara"]
+    sung = [x[: 14 * R] for x in choir({(2, p): (0.1, 0.05) for p in range(10)}, R)[:3]]
+    bleed = 0.1 * (sung[0] + sung[1]) + rng.normal(0, 1e-4, 14 * R)
+
+    def song(*X):
+        V = [dict(pitch.readings(x, R, "voice"), share=None, curve=np.zeros(9)) for x in X]
+        return dict(start=0.0, clean=(np.stack(X) * 32767).astype(np.int16), voices=V, melody=[], keys=[], guitar=[], bass=[], drums=None, clipped={})
+
+    def judge(*songs):
+        src = SimpleNamespace(voices=[SimpleNamespace(name=n) for n in names], melody=[], keys=[], guitar=[], bass=[])
+        setup = SimpleNamespace(songs=[SimpleNamespace(title="Song", start=0.0, end=14.0, beats=4) for _ in songs])
+        return check.judge(setup, src, songs)["together"]
+
+    monkeypatch.setattr(check, "file_id", lambda t: t.name)
+    monkeypatch.setattr(second, "check", lambda notes, *_: [(1, u["off"]) for u in notes])
+    songs = [song(*sung), song(*sung[:2], 0.4 * sung[2]), song(*sung[:2], bleed)]
+    count = lambda q: [len(q[k]["moments"]) for k in ("starts", "ends")]
+    alone = [together.check(s["clean"].astype(np.float32) / 32767, R, names) for s in songs]
+    assert min(count(alone[0])) >= 3 and min(count(alone[2])) >= 2
+    got = judge(*songs)
+    assert got[:2] == alone[:2]  # 8 dB softer is still singing
+    assert len(got) == 3 and count(got[2]) == [0, 0] and got[2]["starts"]["usual"] is None
+    assert judge(songs[2]) == alone[2:]  # one song: nothing to compare with

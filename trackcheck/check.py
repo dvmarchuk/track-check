@@ -25,6 +25,8 @@ OFF = 35  # cents from which a held note counts as off
 HELD = 0.5  # seconds from which a note counts as held
 PLAYED = 10  # notes or strums a track needs in a song before it says how the band is tuned
 QUIET = 30  # dB under its loudest song a track only hums
+# dB under a singer's own loud level from which a song holds only the others in that microphone. Songs that were sung are up to 8 dB under it
+SILENT = 12
 # the singers say how the group is tuned only together: how many of them, with how many held notes, and how well these agree (0 to 1).
 # Real singers reach 0.4 to 0.55. Under 10 cents it is no more than the usual leaning of voices
 SINGERS, NOTES, AGREE, LEAST = 3, 100, 0.25, 10
@@ -288,10 +290,7 @@ def judge(setup, src, songs, cache=None):
         out["timing"].append(_timing(src, r, a, b))
     _second_look(src, songs, out["voice_notes"] + out["melody_notes"], played, tune, cache)
     out["voice_timing"] = _voice_timing(src, songs)
-    nv, names = len(src.voices), [t.name for t in src.voices]
-    out["together"] = [
-        together.check(s["clean"][:nv].astype(np.float32) / 32767, R24, names, s["start"]) for s in songs
-    ] if nv >= together.SINGERS else []
+    out["together"] = _together(src, songs)
     held = [u for u in out["voice_notes"] if u["len"] >= HELD]
     out["apart"] = fair.stand_apart(held)
     out["places"] = spots.find(out["voice_notes"] + out["melody_notes"])
@@ -404,6 +403,19 @@ def _second_look(src, songs, every, played, tune, cache):
                 continue
             if meant.check(u, V, played[i]) in ("meant", "alone") or u["part"] == "melody" and abs(u["off"]) >= meant.NEXT:
                 u["state"] = 2
+
+
+def _together(src, songs):
+    """starts and ends the singers share, one entry per song. Who sits a song out is left out of it: that microphone follows the others"""
+    if len(src.voices) < together.SINGERS:
+        return []
+    loud = lambda j, songs: np.percentile(np.concatenate([s["voices"][j]["e"] for s in songs]), 95)
+    out = []
+    for s in songs:
+        sang = [j for j in range(len(src.voices)) if loud(j, [s]) > loud(j, songs) - SILENT]
+        voices = [s["clean"][j].astype(np.float32) / 32767 for j in sang]
+        out.append(together.check(voices, R24, [src.voices[j].name for j in sang], s["start"]))
+    return out
 
 
 def _tempo_facts(t):
