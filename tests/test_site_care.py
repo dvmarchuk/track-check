@@ -17,7 +17,7 @@ import pytest
 import soundfile as sf
 
 from helpers import ROOT, unlock
-from trackcheck import answers, leader_notes, practice_page, unchanged, website
+from trackcheck import answers, leader_notes, practice_page, unchanged, website, website_page
 
 CHANGED = "names, roles or order in setup.txt"
 
@@ -836,6 +836,36 @@ def test_lines_that_were_not_understood_are_shown(desk):
     assert by_service(home)["week"][2] == ["no"]
     js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
     assert "if(!b.left.length)return location.reload()" in js and "'Not understood: '+x[1]" in js
+
+
+@drawing
+def test_what_is_wrong_in_site_txt_is_said_in_russian_too(tmp_path):
+    """the page with the notes shows it. What has to be typed stays as it is"""
+    s, said = website.Site(tmp_path / "site"), []
+    s.save()
+    text = s.conf.read_text(encoding="utf-8")
+    top, count = lambda q: text.replace("\n[site]\n", f"\n[site]\n{q}\n"), len(text.splitlines())
+    for new in (
+        top("delete after = soon"), top("colour = blue"), text.replace("= English\n\n", "= German\n\n"), text.replace(s.password, "short"), text + "half a li\n",
+        text + "January 6 = today\n", text.replace("\n[services]\n", "\n[services]\nA = /a\nA = /b\n"),
+    ):  # fmt: skip
+        s.conf.write_text(new, encoding="utf-8")
+        with pytest.raises(SystemExit) as e:
+            website.Site(s.folder)
+        said.append(str(e.value))
+    assert len(set(said)) == 7 and f"site.txt line {count + 1}: write it as: something = something" in said
+    js = re.fullmatch(r"<script>(.*)</script>", website_page.russian(), re.S)[1]
+    run = r"""const any=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':k===Symbol.iterator?()=>[][Symbol.iterator]():any,set:()=>true,apply:()=>any,construct:()=>any});
+const {js,said}=JSON.parse(require('fs').readFileSync(0,'utf8')),window={prompt:m=>m};
+new Function('window','document','localStorage','navigator','MutationObserver',js)(window,any,{getItem:()=>'ru'},{},any);
+console.log(JSON.stringify(said.map(s=>window.prompt(s))))"""
+    r = subprocess.run(["node", "-e", run], input=json.dumps(dict(js=js, said=said)), capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    now = json.loads(r.stdout)
+    assert f"site.txt, строка {count + 1}: напишите так: something = something" in now, now
+    for a, b in zip(said, now):
+        english = re.sub(r"site\.txt|something = something|delete after = 90 days|colour = blue|languages|English|Russian", "", b)
+        assert a != b and not re.search("[A-Za-z]", english), b
 
 
 start = lambda k: 100.004321 + k * 1.25 + 1.5 * (k // 4) + 30 * (k // 32)  # four notes in a breath
