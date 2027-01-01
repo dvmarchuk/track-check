@@ -110,9 +110,13 @@ def main():
         if not isinstance(e, SystemExit):
             traceback.print_exc()
         raise SystemExit(f"{e}\n\n{last}".strip()) from None
+    for n in people:
+        site.links.setdefault(n, 1)  # so that everyone has a number to raise
     site.save()
     if a.new_link and a.new_link not in people:
-        print(f"Nobody on the site is called {a.new_link}. The names are: {', '.join(people)}")
+        print(f"Nobody on the site is called {a.new_link}, so no link was changed. The names are: {', '.join(people)}")
+    new = [n for n in people if n in (moved or []) or n == a.new_link]
+    nobody = [n for n in site.links if n not in people and n != a.new_link]  # kept: their old link must not work again if they come back
     size = sum(f.stat().st_size for f in site.up.rglob("*") if f.is_file()) / 1e6
     print(f"\nThe site is ready: {len(site.services)} service(s), {len(people)} people, {size:.0f} MB")
     print(f"  Look at it here:       {folder / 'Open on this computer.html'}")
@@ -120,6 +124,12 @@ def main():
     print(f"  The leader's password: {site.password}   (change it in site.txt)")
     if first:
         print(f'  Ask everyone first:    make_site.py --site "{folder}" --permission   writes a text for that')
+    if new:
+        print(f"  New link for:          {', '.join(new)}. The old one stops working once the site is online again and the older")
+        print("                         deployments on your host are deleted.")
+    if nobody:
+        print(f"  Not on the site now:   {', '.join(nobody)}. They are only in site.txt, under [links]. That is fine for somebody who left.")
+        print("                         If it is a typing mistake, nobody's link was changed by it.")
     if gone:
         print(f"  Deleted from the site: {', '.join(gone)}. Put the site online again, and delete the older deployments on your host:")
         print("                         they still hold these recordings. The reports and the tracks on this computer are still there.")

@@ -40,7 +40,7 @@ HEAD = """\
 # [site]      title, and the leader's password (12 characters or more: anyone who finds the address can try passwords on it)
 #             languages = English, Russian   lets everyone read the pages in either one
 # [services]  what the service is called on the site = its report folder. The first one is shown first. Delete a line to take it off.
-# [links]     a person = a number. Raise the number to make that person's old link stop working.
+# [links]     a person = a number. Everyone starts at 1. Raise the number to make that person's old link stop working.
 # [added]     the day a service was put on the site.
 #
 # Nothing is ever deleted unless you ask for it. To have every service taken off the site some time after it was added, write under [site]:
@@ -104,7 +104,7 @@ class Site:
             elif part == "services":
                 self.services.append((left, Path(right).expanduser()))
             elif part == "links" and right.isdigit():
-                self.links[left] = int(right)
+                self.links[left] = max(int(right), self.links.get(left, 0))  # a second line for somebody must not bring an old link back
             else:
                 raise SystemExit(f"site.txt line {n}: this line doesn't belong here: {line}")
         if len(self.password) < 12:

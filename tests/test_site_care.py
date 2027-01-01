@@ -382,3 +382,31 @@ def test_the_report_that_is_due_is_not_put_on_the_site_again(two):
     due(home, "next")
     r = tool("make_site.py", "--site", home, "--delete-old")
     assert r.returncode == 0 and "Every service is deleted" in r.stdout and website.Site(home).services == [] and on_disk(home) == {"robots.txt"}
+
+
+def test_a_number_in_site_txt_changes_a_link_or_the_program_says_so(week):
+    home = week / "recordings site"
+    conf = home / "site.txt"
+    conf.write_text(re.sub(r"(?m)^(Anna|Ben|Cara) = 1\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")  # a site from before
+
+    def make(*lines):
+        text = conf.read_text(encoding="utf-8")
+        conf.write_text(text.replace("\n[links]\n", "\n[links]\n" + "".join(f"{q}\n" for q in lines)), encoding="utf-8")
+        r = tool("make_site.py", "--site", home)
+        assert r.returncode == 0, r.stderr
+        return r.stdout, {n: k for n, (k, _) in pages(home).items()}, website.Site(home).links
+
+    first = {n: k for n, (k, _) in pages(home).items()}
+    said, now, links = make()
+    assert now == first and links == dict(Anna=1, Ben=1, Cara=1) and "New link for" not in said and "Not on the site now" not in said
+    said, now, links = make("Anna = 1", "anna = 2", "Ana = 2", "Dan = 3")
+    assert now == first and "New link for" not in said and "Not on the site now:   anna, Ana, Dan." in said
+    old = sounds(pages(home)["Anna"][1])
+    said, now, links = make("Anna = 2")  # above the line that is there already
+    assert now["Anna"] != first["Anna"] and {**now, "Anna": 0} == {**first, "Anna": 0} and "New link for:          Anna." in said
+    assert not (home / "upload" / "p" / first["Anna"]).exists() and old and not old & on_disk(home)
+    assert links == {"Anna": 2, "anna": 2, "Ana": 2, "Dan": 3, "Ben": 1, "Cara": 1}  # Dan's old link stays dead if Dan comes back
+    said, again, _ = make()
+    assert again == now and "New link for" not in said
+    said = tool("make_site.py", "--site", home, "--new-link", "Ben").stdout
+    assert "New link for:          Ben." in said
