@@ -101,22 +101,40 @@ def put(folder, data, ids, say=print):
                 person.update(n=person["n"] - 1, k=person["k"] - 1)
 
 
-def paste(folder, data, ids, text):
-    """the leader pasted a message: writes the answers in it down. Returns how many; raises ValueError with what to tell the leader"""
+def _bare(line, data):
+    """the line without what a messenger puts in front of a message: "[9:14 PM, 1/6/2030] Ben: ". The answer starts with the name of a service.
+    After a word or a comma it is the end of another name, such as January 6 in Sunday, January 6"""
+    line = re.sub(r"\s+", " ", line).strip()
+    found = [re.search(rf"(?:^|[^\w\s,]) ?({re.escape(_service(s['label']))}) ?\|", line, re.I) for s in data]
+    return line[min((m.start(1) for m in found if m), default=0) :]
+
+
+def paste(folder, data, ids, text, left=lambda line, why: None):
+    """the leader pasted a message: writes the answers in it down. Returns how many; raises ValueError with what to tell the leader when there
+    are none. left: is called with every line that looks like an answer and isn't understood, when others are"""
     good, bad = [], []
     old = {tuple(re.sub(r"\s+", " ", q).strip() for q in line.split("|")[:5]) for line in _read(folder)}
+    said = [a for a in (parse(line, data, ids) for line in _read(folder)) if isinstance(a, dict) and a["what"] == "heard"]
+    last = {(a["service"]["id"], a["who"]): a["value"] for a in said}  # the last one counts, so an earlier answer can be given again
     for raw in str(text)[:20000].splitlines():
+        raw = _bare(raw, data)
         a = parse(raw, data, ids)
         part = [re.sub(r"\s+", " ", q).strip() for q in raw.split("|")][:5]  # a decision is never taken from a message
         if isinstance(a, str):
-            bad.append(a)
+            bad.append((raw, a))
+        elif a and a["what"] == "heard":
+            me = a["service"]["id"], a["who"]
+            good.append(" | ".join(part) if last.get(me) != a["value"] else None)
+            last[me] = a["value"]
         elif a and tuple(part) not in old:
             old.add(tuple(part))
             good.append(" | ".join(part))
         elif a:
             good.append(None)
     if not good:
-        raise ValueError(f"Nothing was added: {bad[0]}." if bad else "There is no answer in this text. Paste the whole message.")
+        raise ValueError(f"Nothing was added: {bad[0][1]}." if bad else "There is no answer in this text. Paste the whole message.")
+    for line, why in bad:
+        left(line, why)
     new = [g for g in good if g]
     if new:
         lines = _read(folder)

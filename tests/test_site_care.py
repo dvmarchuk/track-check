@@ -788,3 +788,36 @@ def test_a_song_without_any_sound(week):
     for hash in ("", "#people", f"#{songs[1]['id']}/everyone"):
         html = drawn(lead, hash)["html"]
         assert "Talk" not in html and ("People" in html if "people" in hash else f'href="#{songs[1]["id"]}/' in html)
+
+
+def test_what_a_messenger_puts_in_front_and_a_change_of_mind(tmp_path):
+    state, ids = one_service("Sunday, January 6"), {"Ben": "p1"}
+    data = [dict(one_service("January 6")["data"][0], id="t"), *state["data"]]  # one name ends like the other
+    heard, mark = "Sunday, January 6 | Ben | could hear themselves: ", "Sunday, January 6 | Ben | 1 One | 0:02.0 | this mark is wrong"
+    said, file = [], tmp_path / "answers.txt"
+    lines = lambda: [q for q in file.read_text(encoding="utf-8").splitlines() if not q.startswith("#")]
+    paste = lambda text: answers.paste(tmp_path, data, ids, text, lambda *q: said.append(q))
+    assert paste(f"[9:14 PM, 1/6/2030] Ben | sound: {heard}a little\n> {mark}") == 2 and lines() == [f"{heard}a little", mark] and not said
+    assert paste(f"{heard}a little\n[9:15 PM] Ben: {mark}") == 0
+    assert [paste(heard + q) for q in ("no", "no", "a little")] == [1, 0, 1]
+    assert paste("Ben: january 6 | Ben | could hear themselves: no") == 1
+
+    answers.settle(tmp_path, answers.parse(mark, data, ids)["id"], keep=False)
+    now = json.loads(json.dumps(data))
+    answers.put(tmp_path, now, ids, said.append)
+    assert [s.get("heard") for s in now] == [{"p1": "no"}, {"p1": "some"}] and not said
+    assert [len(s["songs"][0]["tracks"][0]["marks"]) for s in now] == [1, 0]
+
+    # a service that is not here any more is not taken for one that is, and the good line is kept
+    was = lines()
+    assert paste(f"Hi!\nFriday, {heard[8:]}yes\n{heard}yes") == 1 and lines() == [*was, f"{heard}yes"]
+    assert said == [("Friday, January 6 | Ben | could hear themselves: yes", "no service on the site is called Friday, January 6")]
+
+
+def test_lines_that_were_not_understood_are_shown(desk):
+    home, ask, _ = desk
+    status, said = ask(dict(do="answers", text="week | Ben | could hear themselves: no\nweek | Dan | could hear themselves: no"))
+    assert status == 200 and json.loads(said)["left"] == [["week | Dan | could hear themselves: no", "nobody on the site is called Dan"]]
+    assert by_service(home)["week"][2] == ["no"]
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    assert "if(!b.left.length)return location.reload()" in js and "'Not understood: '+x[1]" in js

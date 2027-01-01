@@ -206,7 +206,7 @@ def server(site, write, port=0):
             try:
                 q = json.loads(self.rfile.read(int(size)))
                 with lock:
-                    site = now()  # first, so that nothing is written when it stops
+                    site, left = now(), []  # first, so that nothing is written when it stops
                     if q.get("do") == "add":
                         state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
                         add(folder, state, q.get("track"), q.get("t"), q.get("text", ""))
@@ -216,7 +216,7 @@ def server(site, write, port=0):
                         from . import answers  # it needs this module first
 
                         state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
-                        answers.paste(folder, state["data"], ids_of(state), q.get("text", ""))
+                        answers.paste(folder, state["data"], ids_of(state), q.get("text", ""), lambda *line: left.append(line))
                     elif q.get("do") == "settle":
                         from . import answers
 
@@ -225,7 +225,7 @@ def server(site, write, port=0):
                         raise ValueError("Not understood.")
                     d = write(site, quiet)
                 every = [dict(n, track=t["id"]) for s in d["data"] for g in s["songs"] for t in g["tracks"] for n in t.get("notes", [])]
-                self.say(200, every)
+                self.say(200, dict(notes=every, left=left))
             except (ValueError, AttributeError) as e:
                 self.say(400, dict(error=str(e) if type(e) is ValueError else "Not understood."))
             except SystemExit as e:  # a line in site.txt is wrong
