@@ -110,6 +110,23 @@ def test_an_older_report_still_makes_a_site(week):
     stops(week, CHANGED)
 
 
+def test_another_recording_in_the_folder_of_an_older_service(week):
+    """every week is recorded into the same folder, and each has a report of its own"""
+    keep = everything(week / "week")
+    for n in keep:  # copied back from a backup: the same sound at another time is fine
+        os.utime(week / "week" / n, (1e9, 1e9))
+    r = tool("make_site.py", week / "week report", "--label", "January 6")
+    assert r.returncode == 0, r.stderr
+    record(week / "week", Anna=349)
+    stops(week, "Some tracks", "Run analyze.py again")
+    record(week / "week", Ben=247, Cara=392)
+    stops(week, "Another recording", "Put the old tracks back")
+    r = tool("make_site.py", "--site", week / "recordings site")
+    assert r.returncode == 1 and '"January 6"' in r.stderr and "delete its line" in r.stderr
+    record(week / "week", Anna=330, Ben=220, Cara=440)  # two files that traded names are the same recording
+    stops(week, "Some tracks")
+
+
 def test_a_stop_in_an_older_service_leaves_the_site_alone(week):
     """the newer service is cut first, so the older one has to be looked at before that"""
     shutil.copytree(week / "week report", week / "second report")

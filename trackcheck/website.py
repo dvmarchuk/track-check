@@ -212,7 +212,8 @@ def ready(label, report):
     source = Path(found["source"])
     if not source.exists():
         raise SystemExit(f"The tracks of \"{label}\" are not where they were: {source}")
-    setup = unchanged.load(found, report, source, label)
+    off = f" If \"{label}\" is on the site already, you can also take it off: delete its line under [services] in site.txt."
+    setup = unchanged.load(found, report, source, label, off)
     now = [(round(s.start, 1), round(s.end, 1), s.title) for s in setup.songs]
     if now != [(round(s["start"], 1), round(s["end"], 1), s["title"]) for s in found["songs"]]:
         raise SystemExit(f"setup.txt of \"{label}\" was changed after the check. Run analyze.py again, then this.")

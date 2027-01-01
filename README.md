@@ -135,6 +135,8 @@ Make it from a report, and run it again for every new service:
 
     venv/bin/python make_site.py "folder report" --label "Sunday, January 6"
 
+The sound of every service is cut from its tracks, so keep them where they are and don't record over them.
+
 It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
 Title, password and the order of the services are in `site.txt`.
 
