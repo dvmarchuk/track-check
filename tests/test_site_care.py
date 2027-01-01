@@ -250,6 +250,21 @@ def test_what_changes_in_site_txt_while_the_notes_are_open_stays(desk):
     assert everything(home) == was
 
 
+def test_a_number_raised_by_hand_while_the_notes_are_open_waits_for_make_site(desk):
+    """the page showed a new link while the old one still opened everything"""
+    home, ask, note = desk
+    conf, before = home / "site.txt", pages(home)
+    conf.write_text(re.sub(r"(?m)^Ben = 1$", "Ben = 2", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    assert ask()[0] == ask(note("Cara"))[0] == 200 and website.Site(home).links["Ben"] == 2
+    lead = leads(home)
+    assert before["Ben"][0] in json.dumps(lead["pages"]) and {n: k for n, (k, _) in pages(home).items()} == {n: k for n, (k, _) in before.items()}
+    assert len(practices(pages(home)["Ben"][1])) == len(practices(before["Ben"][1])) == 1
+    r = tool("make_site.py", "--site", home)
+    assert r.returncode == 0 and "New link for:          Ben." in r.stdout, r.stderr
+    after = pages(home)
+    assert ask()[0] == 200 and after["Ben"][0] != before["Ben"][0] and pages(home)["Ben"][0] == after["Ben"][0] and len(after) == 3
+
+
 def test_the_page_with_the_notes_leaves_sounds_that_are_being_cut(desk):
     """another make_site.py has cut them, and its pages are not written yet"""
     home, ask, note = desk

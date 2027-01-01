@@ -685,7 +685,8 @@ def write(site, say=print):
     for s in data:
         day = site.until(s["label"])
         s["until"] = day.isoformat() if day else None
-    pages = {n: f"p/{site.person(n)}/index.html" for n in ids}
+    at = state.get("at", {})  # a number raised in site.txt since then waits for make_site.py: only that takes the old page and sounds away
+    pages = {n: f"p/{at.get(n) or site.person(n)}/index.html" for n in ids}
     old = [s["label"] for s in data if s.pop("old")]
     if old:
         say(f"  The practice pages of {', '.join(old)} are older than the report. Run make_practice.py again to have them on the site.")
