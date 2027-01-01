@@ -526,6 +526,18 @@ def test_names_come_from_the_service_before(tmp_path):
     assert [t.name for t in now] == ["Ann", "Ben", "Cleo", "Mic", "Flute"] and new == ["05 Mic.wav", "09 Flute.wav"]
 
 
+def test_several_takes_are_not_read_as_one_recording():
+    T = lambda *names: [setup_file.Track(Path(n), None, "voice", n, n) for n in names]
+    for name in ("{}_Ch{}_Start_060130_{}.wav", "{} 000{} [2030-01-06 {}00].aif"):
+        two = [name.format(who, k, at) for k, who in enumerate(("Ann", "Ben", "Bass"), 1) for at in ("1003", "1021")]
+        with pytest.raises(SystemExit, match="are 2 takes"):
+            setup_file.one_take(T(*two))
+        one = T(*two[::2])
+        assert setup_file.one_take(one) == one
+    for fine in (["Track0001.wav", "Track0002.wav", "Mic0001.wav", "Mic0002.wav"], ["01 Vox 1.wav", "02 Vox 2.wav", "03 Key 1.wav", "04 Key 2.wav"], ["Ann.wav", "Ben.wav"]):
+        setup_file.one_take(T(*fine))
+
+
 def test_tracks_come_from_another_drive(tmp_path, monkeypatch):
     usb, keep = tmp_path / "usb", tmp_path / "keep"
     usb.mkdir()

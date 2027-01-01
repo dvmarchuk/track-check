@@ -91,6 +91,27 @@ def pretty(stem):
     return re.sub(r"[_]+", " ", s).strip() or stem
 
 
+def one_take(tracks):
+    """
+    Some mixers make a new set of files each time record is pressed, with the date and the time in the names:
+    Anna_Ch8_Start_060130_1003.wav, Anna_Ch8_Start_060130_1021.wav. Read together, every take would be a singer of its own.
+    """
+    stamp = re.compile(r"\d{6,}(?:[-_. :]+\d+)*|\d+(?:[-_. :]+\d{2,})+")
+    takes = {}
+    for t in tracks:
+        found = [m for m in stamp.finditer(Path(t.label).stem) if sum(c.isdigit() for c in m[0]) >= 6]
+        if found:
+            takes.setdefault(stamp.sub("*", Path(t.label).stem), set()).add(found[-1][0])
+    many = [v for v in takes.values() if len(v) > 1]
+    if len(many) > 1:
+        when = sorted(set().union(*many))
+        raise SystemExit(
+            f"These files are {len(when)} takes: the mixer made a new set of files each time record was pressed ({', '.join(when[:6])}). "
+            "Only one take can be read at a time. Put the files of one take into a folder of their own and give that folder."
+        )
+    return tracks
+
+
 def find_tracks(source):
     """a folder of one file per track, or one file with many channels"""
     source = Path(source)

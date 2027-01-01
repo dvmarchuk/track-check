@@ -31,7 +31,7 @@ def main():
     source = Path(a.tracks).expanduser().resolve()
     if not source.exists():
         p.error(f"not found: {source}")
-    setup_file.find_tracks(source)  # says right away when this is not a recording with separate tracks
+    setup_file.one_take(setup_file.find_tracks(source))  # says right away when this is not one recording with separate tracks
     last, keep, site = one_step.places(a.site, a.keep)
     label = a.label or one_step.day(source)
     say = lambda n, what: print(f"\n{n} of 5  {what}", flush=True)
@@ -47,10 +47,13 @@ def main():
     new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream)
     print(one_step.show(conf, tracks, new if last else ()))
     if not (a.yes and (looked or not new)) and not (report / "results.json").exists():
-        if not sys.stdin.isatty():
+        try:
+            if not sys.stdin.isatty():
+                raise EOFError
+            one_step.ask(conf, tracks)
+        except EOFError:  # nobody can type here
             print(f"\nLook at this file and fix what is wrong:\n  {conf}\nThen run the same command again with --yes.")
             return 1
-        one_step.ask(conf, tracks)
 
     say(3, "Every note, every singer. This takes about a third of the length of the songs")
     more = (["--stream", a.stream] if a.stream else []) + ["--no-piano-model"] * a.no_piano_model

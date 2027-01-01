@@ -16,6 +16,6 @@ if __name__ == "__main__":
     from trackcheck import recording, setup_file
 
     last = [t.name for t in setup_file.find_tracks(a.last) if t.role != "skip"] if a.last else []
-    facts, notes = recording.check(setup_file.find_tracks(Path(a.recording)), last)
+    facts, notes = recording.check(setup_file.one_take(setup_file.find_tracks(Path(a.recording))), last)
     print(recording.text(facts, notes))
     sys.exit(any(n["bad"] for n in notes))

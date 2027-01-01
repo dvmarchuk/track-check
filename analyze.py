@@ -70,7 +70,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
     if not conf.exists():
-        tracks = setup_file.find_tracks(source)
+        tracks = setup_file.one_take(setup_file.find_tracks(source))
         print(f"{len(tracks)} tracks found. Looking for the songs.")
         many = "This file doesn't name its channels, so every channel is set to voice: fix the roles and names."
         s = setup_file.Setup(tracks, setup_file.find_songs(tracks), Path(a.stream).expanduser().resolve() if a.stream else None)

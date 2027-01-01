@@ -19,10 +19,14 @@ def take_off(site, sure):
         print(f"  {label}, since {day(d)}")
     print("This deletes their sounds and pages from the site's upload folder. The reports and the tracks on this computer stay.")
     if not sure:
-        if not sys.stdin.isatty():
+        try:
+            said = input("Type delete to do it now, or press Enter to keep them for now: ") if sys.stdin.isatty() else None
+        except EOFError:  # Windows calls it a terminal even when nobody can type there
+            said = None
+        if said is None:
             print("Nothing was deleted. Run this again with --delete-old to do it.\n")
             return []
-        if input("Type delete to do it now, or press Enter to keep them for now: ").strip().lower() != "delete":
+        if said.strip().lower() != "delete":
             print("Nothing was deleted.\n")
             return []
     site.take_off([label for label, _ in now])
