@@ -498,15 +498,15 @@ def build(site, say=print):
 
 
 def rewrite(site, change, say=print):
-    """change(line, key, move) for every line of notes.txt and answers.txt. key() makes the name of a service as that file compares it, move()
+    """change(line, key, move) for every line of notes.txt and answers.txt, also those with a # in front. key() makes the name of a service as that file compares it, move()
     takes a line to where its moment is now. They are the leader's own words: the file as it was before stays next to it, as notes.txt.before"""
     loose = lambda s: re.sub(r"\s+", " ", s).strip().casefold()
     for name, key, move in (("notes.txt", str.strip, leader_notes.move), ("answers.txt", loose, answers.move)):
         file = site.folder / name
         old = file.read_text(encoding="utf-8-sig").splitlines() if file.is_file() else []
-        new = [line if line.lstrip().startswith("#") or "|" not in line else change(line, key, move) for line in old]
+        new = [change(line, key, move) if "|" in line else line for line in old]
         for n in (n for n, line in enumerate(new) if line is None):
-            say(f"  {name} line {n + 1}: this moment is not in any song now, so the line has a # in front and is not shown.")
+            say(f"  {name} line {n + 1}: this moment is not in any song now, so the line has a # in front. It is shown again when a song holds it.")
             new[n] = f"# {old[n]}"  # left as it is, it would stand in the song that has this number or this start now
         if new != old:
             if name not in site.copied:
@@ -553,19 +553,29 @@ def follow(site, new=None, say=print):
     found, same = {s["id"]: s["songs"] for s in (new or old)["data"]}, lambda songs: [(g["title"], g.get("span")) for g in songs]
     songs = {s["label"]: (s["songs"], found[s["id"]]) for s in old["data"] if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
     songs = {a: q for a, q in songs.items() if all("span" in g for g in q[0])}  # sites from before don't know where a song was
+    ids, off = {s["label"]: s["id"] for s in old["data"]}, []  # off: lines whose moment is in no song, with the songs they were written for
 
     def change(line, key, move):
         label, _, rest = line.partition("|")
+        if line.lstrip().startswith("#"):
+            q = next((q for q in old.get("off", []) if line == f"# {q['line']}" and q["id"] in found), None)
+            back = q and move(q["line"], q["songs"], found[q["id"]])
+            if q and not back:
+                off.append(q)
+            return f"{leader_notes._service(now[q['id']])} |{back.partition('|')[2]}" if back else line
         was = next((a for a in [*names, *taken] if key(leader_notes._service(a)) == key(label)), None)
         if was in taken and was not in names:
             return f"# {line}"
-        line = f"{leader_notes._service(other[was])} |{rest}" if was in other else line
-        return move(line, *songs[was]) if was in songs else line
+        there = f"{leader_notes._service(other[was])} |{rest}" if was in other else line
+        there = move(there, *songs[was]) if was in songs else there
+        if there is None:
+            off.append(dict(id=ids[was], line=line, songs=[dict(title=g["title"], span=g["span"]) for g in songs[was][0]]))
+        return there
 
     rewrite(site, change, say)
     for s in old["data"]:
         s["label"] = now.get(s["id"], s["label"])
-    replace(f, json.dumps(new or old, ensure_ascii=False))
+    replace(f, json.dumps(dict(new or old, off=off), ensure_ascii=False))
     return True
 
 

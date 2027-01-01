@@ -170,6 +170,7 @@ pin a few words to a moment:
 This opens the site on your own computer. Tap a dot, or open one person's song and stop where you want, and choose **Write a note**. Put the
 site online again afterwards. The person sees it on their own page and can play that moment. Nobody else sees it but the leader. The notes are
 plain lines in `notes.txt`, so you can also write them there. When you correct a song in `setup.txt` later, every note stays with its moment.
+A line whose moment is in no song any more gets a `#` in front, and comes back when you correct the song again.
 
 **In Russian too.** Write `languages = English, Russian` into `site.txt` and run `make_site.py --site "recordings site"`. Every page then follows the
 language of the phone and has a button to switch. The reports of the leader stay in English.

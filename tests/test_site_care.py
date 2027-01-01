@@ -683,6 +683,51 @@ def test_a_song_that_starts_later_after_all(week):
     assert marks[-1] >= 2 and [w["state"] for w in song["tracks"][0]["wrong"]] == ["agree"] and round(marks[-1] - 2, 1) not in [m[0] for m in song["tracks"][0]["marks"]]
 
 
+def test_a_wrong_time_that_is_corrected_again_brings_the_lines_back(tmp_path):
+    """a typing mistake in setup.txt switched notes and decisions off for good"""
+    s = website.Site(tmp_path / "site")
+    s.add(empty_report(tmp_path / "report"), "Sunday")
+    (s.folder / "cache").mkdir()
+    notes, sent = s.folder / "notes.txt", s.folder / "answers.txt"
+    notes.write_text("# mine | One\nSunday | Talk | Ben | 0:12.6 | Lovely\nSunday | Grace | Ben | 0:12.6 | Breathe | and more\n", encoding="utf-8")
+    sent.write_text("Sunday | Ben | could hear themselves: no\nSunday | Ben | 2 Grace | 0:12.6 | this mark is wrong | taken away\n", encoding="utf-8")
+    words = lambda: (notes.read_text(encoding="utf-8"), sent.read_text(encoding="utf-8"))
+    before, said, ids = words(), [], {"Ben": "p1"}
+
+    def check(*rows, label="Sunday"):
+        said.clear()
+        s.services = [(label, s.services[0][1])]
+        state = with_songs(rows)
+        state["data"][0].update(id=s.id(s.services[0][1]), label=label)
+        website.follow(s, None, said.append)  # as make_site.py does at the start
+        website.follow(s, state, said.append)
+        leader_notes.put(s.folder, state["data"], ids, said.append)
+        answers.put(s.folder, state["data"], ids, said.append)
+        songs = state["data"][0]["songs"]
+        shown = [(round(g["span"][0] + q["t"], 1), q["text"]) for g in songs for q in g["tracks"][0].get("notes", [])]
+        return shown, sum(len(g["tracks"][0]["marks"]) for g in songs)
+
+    talk, lovely = SONGS[0], (12.6, "Lovely")
+    whole = ([lovely, (42.6, "Breathe | and more")], 1)  # the mark in Talk
+    assert check(talk, ("Grace", 30, 60)) == whole and words() == before and not said
+    assert check(talk, ("Grace", 50, 60)) == ([lovely], 1) and len(said) == 2 and all("not in any song" in q for q in said)
+    assert check(talk, ("Grace", 49, 60)) == ([lovely], 1) and not said  # still wrong
+    assert check(talk, ("Grace", 30, 60)) == whole and words() == before and not said
+
+    # back at another place, in a service that has another name by now
+    check(talk, ("Grace", 50, 60))
+    assert check(talk, ("Grace", 50, 60), label="January 6") == ([lovely], 1)
+    assert check(talk, ("Amazing", 32, 60), label="January 6") == whole and not said
+    assert "\nJanuary 6 | Amazing | Ben | 0:10.6 | Breathe | and more\n" in words()[0]
+
+    # the leader wrote the line in another way, or deleted it: it stays as it is
+    check(talk, ("Grace", 50, 60), label="January 6")
+    notes.write_text(words()[0].replace("Breathe", "Breathe here"), encoding="utf-8")
+    sent.write_text("", encoding="utf-8")
+    assert check(talk, ("Grace", 30, 60), label="January 6") == ([lovely], 2) and "# January 6 | Amazing | Ben | 0:10.6 | Breathe here" in words()[0]
+    assert json.loads((s.folder / "cache" / "state").read_text(encoding="utf-8"))["off"] == []
+
+
 def test_a_name_that_is_used_again(two):
     """notes about last year's Easter were shown on the new one"""
     home = two / "recordings site"
