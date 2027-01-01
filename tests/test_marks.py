@@ -12,7 +12,7 @@ import soundfile as sf
 
 from helpers import run
 from test_more import singer
-from trackcheck import check, fair, meant, pitch, report, second, setup_file
+from trackcheck import check, fair, meant, pitch, report, second, setup_file, spots
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -328,3 +328,16 @@ def test_the_one_who_was_off_most_is_named_and_the_alphabet_does_not_matter():
         said = fair.stand_apart([dict(u, who=new[u["who"]]) for u in notes], 1000)
         got.append({k: said.get(n) for k, n in new.items()})
     assert got[0]["z"] == "more" and all(g == got[0] for g in got), got
+
+
+def leaning(mean, spread, planted=()):
+    """Anna sings 60 places, each five times, about `mean` cents beside the note; one more place has the cents of planted"""
+    rng = np.random.default_rng(6)
+    what = [(50 + k % 20, k // 20, c) for k in range(60) for c in rng.normal(mean, spread, 5)] + [(80, 0, c) for c in planted]
+    return [dict(who="Anna", song=s, a=20.0 * i, b=20.0 * i + 1, len=1.0, off=float(c), target=m, key=0) for i, (m, s, c) in enumerate(what)]
+
+
+def test_a_singer_who_is_a_little_low_everywhere_has_no_special_spot():
+    assert spots.by_luck(leaning(-25, 15), 20) > 2  # so many places are flat every time, just by luck
+    assert spots.find(leaning(-25, 15)) == []
+    assert [(q["target"], q["usual"]) for q in spots.find(leaning(-8, 15, (-45, -41, -49, -44, -46)))] == [(80, -45)]

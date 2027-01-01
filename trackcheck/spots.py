@@ -8,10 +8,13 @@ from collections import defaultdict
 
 import numpy as np
 
+from .fair import SURE
+
 TIMES = 4  # sung at least this often
 EVERY = 15  # cents off, each time, to the same side
 USUAL = 30  # cents off, the middle one
 APART = 8.0  # seconds between two times
+DRAWS = 20000
 
 
 def _places(notes):
@@ -38,13 +41,29 @@ def _same(off):
     return len(o) >= TIMES and bool((s * o >= EVERY).all()) and s * np.median(o) >= USUAL
 
 
+def _no_luck(g, own, looks):
+    """
+    would as many notes of this singer, picked at random, hardly ever be off like this? One who is a little low everywhere has many places
+    that are flat every time, and none of them is special. own: the cents of all notes, looks: how many places could have come out like this
+    """
+    off = np.random.default_rng(0).choice(own, (DRAWS, len(g)))
+    usual = np.median(g)
+    off = off * np.sign(usual)
+    as_far = (off >= EVERY).all(1) & (np.median(off, 1) >= abs(usual))
+    return (1 + as_far.sum()) / (DRAWS + 1) * looks < SURE
+
+
 def find(notes):
     """list of who, song, target, step (into the note, None after a breath), usual (cents), times [[start, end, off], ...]"""
-    out = []
-    for (who, song, target, step), g in _places(notes).items():
-        if _same([u["off"] for u in g]):
+    out, G, own, looks = [], _places(notes), defaultdict(list), defaultdict(int)
+    for (who, *_), g in G.items():
+        own[who] += [u["off"] for u in g]
+        looks[who] += len(g) >= TIMES
+    for (who, song, target, step), g in G.items():
+        off = [u["off"] for u in g]
+        if _same(off) and _no_luck(off, own[who], looks[who]):
             out.append(dict(who=who, song=song, target=target, key=g[0].get("key", 0), step=None if step is None else -step,
-                            usual=round(float(np.median([u["off"] for u in g]))), times=[[u["a"], u["b"], round(u["off"])] for u in g]))
+                            usual=round(float(np.median(off))), times=[[u["a"], u["b"], round(u["off"])] for u in g]))
     return sorted(out, key=lambda s: -abs(s["usual"]) * len(s["times"]))
 
 
