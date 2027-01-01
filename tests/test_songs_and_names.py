@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from trackcheck import one_step, setup_file, songs
+from trackcheck import one_step, recording, setup_file, songs, takes
 
 RATE = 24000
 LATER = "An instrument plays on after this. Does the song end later?"
@@ -116,3 +116,21 @@ def test_the_question_about_the_end_stays_with_the_end(tmp_path):
     said = iter("nn")
     one_step.part_songs(conf, lambda q: next(said))
     assert conf.read_text(encoding="utf-8").splitlines() == ["[songs]", "0:00-8:00 Song 1"]
+
+
+def test_one_song_in_a_long_take_is_somebody(tmp_path):
+    """a microphone that is on for one minute of half an hour is kept, one that only got a thump from a cable is not"""
+    rate, rng = 8000, np.random.default_rng(2)
+    for stamp, seconds in (("1003", 1800), ("1040", 20)):
+        x = {who: 1e-5 * rng.normal(size=seconds * rate) for who in ("Ann", "Zoe", "Spare")}
+        x["Ann"] += 0.1 * np.sin(np.arange(seconds * rate) / 5)
+        if seconds > 60:
+            x["Zoe"][600 * rate : 660 * rate] += 0.1 * np.sin(np.arange(60 * rate) / 4)
+            x["Spare"][900 * rate : 900 * rate + 2400] += 0.5
+        for k, (who, y) in enumerate(x.items()):
+            sf.write(tmp_path / f"{who}_Ch{k}_Start_060130_{stamp}.wav", y, rate)
+    said = []
+    to = takes.join(tmp_path, tmp_path / "joined", said.append)
+    assert sorted(p.stem for p in to.glob("*.wav")) == ["Ann", "Zoe"] and "Nothing came in from: Spare." in said[1]
+    long = [t for t in setup_file.find_tracks(tmp_path) if "1003" in t.label]
+    assert [(n["name"], "nothing" in n["text"]) for n in recording.check(long)[1] if n["name"] != "Ann"] == [("Spare", True)]
