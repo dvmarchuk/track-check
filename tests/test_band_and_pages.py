@@ -12,7 +12,7 @@ import pytest
 import soundfile as sf
 
 import make_practice
-from trackcheck import audio, check, chords, demo, levels, practice_page, report, rhythm, setup_file, website_page
+from trackcheck import audio, check, chords, demo, levels, practice_page, report, rhythm, setup_file, website_page, words
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -337,3 +337,28 @@ def test_a_line_started_too_high_is_not_called_too_low(tmp_path):
     console.log(JSON.stringify({{{",".join(f"'{k}':compare(N.map(n=>[n[0],n[1],n[2]-({k})]),P).wrongKey" for k in HALF_STEPS)}}}))""", encoding="utf-8")
     got = json.loads(subprocess.run(["node", str(tmp_path / "run.cjs")], capture_output=True, text=True, check=True).stdout)
     assert {int(k): v for k, v in got.items()} == HALF_STEPS
+
+
+def test_what_is_not_on_the_song_sheet_stays_on_the_practice_page(tmp_path, monkeypatch):
+    """a part that is not on the sheet, nobody's words in it, and a long last note that goes on after its word"""
+    when = [(3 + 0.7 * k, 0.6) for k in range(4)] + [(8 + 0.7 * k, 0.6) for k in range(5)] + [(14, 0.6), (14.7, 0.6), (15.4, 0.6), (16.1, 3)]
+    x, notes = sung(*[(a, d, 60 if k == 6 else 2 * k) for k, (a, d) in enumerate(when)])  # every note can be told by its cents
+    text = "shine on us now and morning comes again".split()
+    spoken = [SimpleNamespace(word=w, start=a, end=a + 0.6, probability=0.9) for w, (a, _) in zip(text, when[:4] + when[9:])]
+    heard = SimpleNamespace(words=spoken, avg_logprob=0, text="")
+    model = SimpleNamespace(transcribe=lambda *a, **k: ([heard], SimpleNamespace(language="en")))
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=lambda *a, **k: model))
+    (tmp_path / "1.txt").write_text("Shine on us now\nAnd morning comes again\n", encoding="utf-8")
+    plain = practice_lines(tmp_path, monkeypatch, x, notes, 2)
+    lines = practice_lines(tmp_path, monkeypatch, x, notes, 2, "--words", str(tmp_path))
+    assert [(l["text"], l["at"]) for l in lines] == [("Shine on us now", 1.0), ("", 6.0), ("And morning comes again", 12.0)]
+    assert [n[3] for l in lines for n in l["notes"]] == [n[3] for l in plain for n in l["notes"]] == [round(u["off"]) for u in notes]
+    assert [n[4] for n in lines[1]["notes"]] == [0, 0, 1, 0, 0]
+
+
+def test_a_line_sung_three_times_in_a_row_is_three_lines():
+    sheet, said = "Shine on us now\nAnd morning comes again\n", []
+    for k, line in enumerate(["Shine on us now"] * 3 + ["And morning comes again"]):
+        said += [[w, 3 * k + 0.5 * i, 3 * k + 0.5 * i + 0.45, 0.9] for i, w in enumerate(line.split())]
+    got = words.lines(words.fit(sheet, {"Anna": said, "Ben": said}))
+    assert [(round(a), t) for a, _, t in got] == [(0, "Shine on us now"), (3, "Shine on us now"), (6, "Shine on us now"), (9, "And morning comes again")]

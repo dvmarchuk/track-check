@@ -21,10 +21,27 @@ def _wrong(u):
     return u["state"] == 1 if "state" in u else abs(u["off"]) >= OFF
 
 
+def _in(u, line):
+    return line[0] - 0.3 <= (u["a"] + u["b"]) / 2 <= line[1] + 0.3
+
+
 def find_lines(notes, heard=None, longest=12.0):
-    """[start, end, text] of every line this singer sang. Without words the lines are the phrases between two breaths."""
+    """
+    [start, end, text] of every line this singer sang. Without words the lines are the phrases between two breaths. What isn't on the song
+    sheet, or wasn't understood, gets such lines too, without a text.
+    """
     if heard:
-        return [l for l in words.lines(heard) if sum(l[0] - 0.3 <= (u["a"] + u["b"]) / 2 <= l[1] + 0.3 for u in notes) >= 2]
+        out = [l for l in words.lines(heard) if sum(_in(u, l) for u in notes) >= 2]
+        rest = [u for u in notes if not any(_in(u, l) for l in out)]
+        out += [l for l in find_lines(rest) if sum(_in(u, l) for u in rest) >= 2]
+        for u in rest:
+            if any(_in(u, l) for l in out):
+                continue
+            # a note alone, such as a long last one, belongs to the line beside it
+            near = min(out, key=lambda l: max(l[0] - u["b"], u["a"] - l[1]), default=None)
+            if near and max(near[0] - u["b"], u["a"] - near[1]) <= 1.0:
+                near[:2] = min(near[0], u["a"]), max(near[1], u["b"])
+        return sorted(out, key=lambda l: l[0])
     out = []
     for u in sorted(notes, key=lambda u: u["a"]):
         if not out or u["a"] - out[-1][1] > 1.0 or u["b"] - out[-1][0] > longest:
@@ -46,7 +63,7 @@ def song(title, who, voice, start, notes, tuning=0.0, heard=None, others=None, z
         words.on_notes(heard, mine)
     out = []
     for a, b, text in find_lines(mine, heard):
-        N = [u for u in mine if a - 0.3 <= (u["a"] + u["b"]) / 2 <= b + 0.3]
+        N = [u for u in mine if _in(u, (a, b))]
         a, b = min([a] + [u["a"] for u in N]) - ROOM, max([b] + [u["b"] for u in N]) + ROOM
         i, j = max(0, int((a - start) * R24)), int((b - start) * R24)
         x = np.asarray(voice[i:j], np.float32)

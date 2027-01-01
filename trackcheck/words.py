@@ -137,7 +137,7 @@ def agree(heard, singing=None, every=False):
 def fit(sheet, heard, singing=None):
     """
     sheet: the song's words as text, one line of the song per line, every part once. Returns the same list as agree(), with the
-    sheet's words, in the order they were really sung.
+    sheet's words, in the order they were really sung, and with the line and the place (at) each one has on the sheet.
     """
     rows = [r.split() for r in sheet.splitlines() if r.strip()]
     W = [w for r in rows for w in r if plain(w)]
@@ -178,7 +178,7 @@ def fit(sheet, heard, singing=None):
     def add(js, a, b):  # words nobody's reading had
         for q, z in enumerate(js):
             out.append(dict(word=W[z], start=round(a + (b - a) * q / len(js), 2), end=round(a + (b - a) * (q + 1) / len(js), 2),
-                            sure=0.0, by=0, line=int(line[z])))
+                            sure=0.0, by=0, line=int(line[z]), at=int(z)))
 
     for k, (i, j) in enumerate(path):
         s, was = slots[i], path[k - 1][1] if k else -9
@@ -193,7 +193,7 @@ def fit(sheet, heard, singing=None):
                 add(rest, e, min(e + 0.5 * len(rest), s["start"]))
             if 0 < len(head) <= 2:
                 add(head, s["start"] - 0.3 * len(head), s["start"])
-        out.append(dict(word=W[j], start=s["start"], end=s["end"], sure=round(float(like[i, j]), 2), by=s["by"], line=int(line[j])))
+        out.append(dict(word=W[j], start=s["start"], end=s["end"], sure=round(float(like[i, j]), 2), by=s["by"], line=int(line[j]), at=j))
     if path:
         rest = [z for z in range(path[-1][1] + 1, m) if line[z] == line[path[-1][1]]]
         e = slots[path[-1][0]]["end"]
@@ -222,7 +222,8 @@ def lines(words, pause=0.7, most=9):
     out, last = [], None
     for w in words:
         if "line" in w:
-            new = last is None or w["line"] != last["line"] or w["start"] - last["end"] > 4
+            # the same line may be sung again at once, then it starts over
+            new = last is None or w["line"] != last["line"] or w["at"] <= last["at"] or w["start"] - last["end"] > 4
         else:
             new = not out or w["start"] - out[-1][1] > pause or len(out[-1][2].split()) >= most
         last = w
