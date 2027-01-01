@@ -101,8 +101,8 @@ def analyze_song(src, song, L, cache, stream, offset, piano):
     path = cache / f"song-{_key(ids, song.start, song.end, st, piano and notes.has_piano_model(), L.round(4).tolist())}.pkl"
 
     def make():
-        top = {t.name: audio.clipped(t.path, song.start, song.end, t.channel) for t in src.single + src.drums}
-        out = dict(start=a, clipped={k: v for k, v in top.items() if v}, voices=[], melody=[], keys=[], guitar=[], bass=[], drums=None)
+        top = [audio.clipped(t.path, song.start, song.end, t.channel) for t in src.single + src.drums]  # no names: they can change later
+        out = dict(start=a, clipped=top, voices=[], melody=[], keys=[], guitar=[], bass=[], drums=None)
         X = src.all(a, b)
         sung = len(src.voices) + len(src.melody)
         C = bleed.clean(X, L, range(sung)) if len(X) > 1 else X[:sung].copy()
@@ -293,8 +293,12 @@ def judge(setup, src, songs, cache=None):
         CH = chords.read(KN, BN, a, b) if len(KN) > 10 else []
         keys = [int(path[0])] + [int(q) for p, q in zip(path, path[1:]) if p != q]
         beat = r["drums"]["tempo"] if r["drums"] else None
+        top = {}
+        for t, times in zip(src.single + src.drums, r["clipped"]):
+            if times:  # two drum tracks can have one name
+                top[t.name] = sorted({*top.get(t.name, []), *times})
         out["songs"].append(
-            dict(title=song.title, start=a, end=b, keys=keys, beats=song.beats, tempo=_tempo_facts(beat), clipped=r["clipped"])
+            dict(title=song.title, start=a, end=b, keys=keys, beats=song.beats, tempo=_tempo_facts(beat), clipped=top)
         )
         out["chords"].append(CH)
         out["bass"].append(_bass_check(BN, KN, CH, key_at, i))

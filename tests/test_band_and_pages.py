@@ -113,3 +113,25 @@ def test_a_song_that_is_only_partly_in_the_stream():
         assert np.isnan(heard(*part)).all(), part
     short = 12 * levels.RATE // levels.HOP  # a whole song can be short
     assert levels.levels(levels.bands(mix)[:short], B[:, :short], 3, loud) == pytest.approx(whole, abs=2)
+
+
+def test_a_clipped_track_keeps_its_warning_when_a_name_is_corrected(tmp_path):
+    song = singing(12, 5)
+    top = lambda x, *at: np.where(np.any([np.abs(np.arange(len(x)) / RATE - t) < 0.001 for t in at], 0), 1, x)
+    sounds = dict(one=song["Anna"], two=top(song["Ben"], 2), kick=top(rest(12), 3, 6), snare=top(rest(12, 1), 5))
+    for n, x in sounds.items():
+        sf.write(tmp_path / f"{n}.wav", x, RATE, subtype="FLOAT")
+    kept = []
+
+    def clipped(one, two):
+        text = f"[tracks]\none.wav = voice, {one}\ntwo.wav = voice, {two}\nkick.wav = drums, Drums\nsnare.wav = drums, Drums\n[songs]\n0:00-0:12 One\n"
+        (tmp_path / "setup.txt").write_text(text, encoding="utf-8")
+        setup = setup_file.load(tmp_path / "setup.txt", tmp_path)
+        src, songs, _, _ = check.analyze(setup, tmp_path / "cache", 1, False, lambda _: None)
+        kept.append({f.name: f.stat().st_mtime_ns for f in (tmp_path / "cache").glob("song-*.pkl")})
+        return {k: [round(t) for t in v] for k, v in check.judge(setup, src, songs)["songs"][0]["clipped"].items()}
+
+    assert clipped("Anna", "Ben") == {"Ben": [2], "Drums": [3, 5, 6]}
+    assert clipped("Ben", "Anna") == {"Anna": [2], "Drums": [3, 5, 6]}
+    assert clipped("Anna", "Hanna") == {"Hanna": [2], "Drums": [3, 5, 6]}
+    assert len(kept[0]) == 1 and kept[0] == kept[1] == kept[2]  # nothing was read again
