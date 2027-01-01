@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, audio, fair, meant, note_name, parts, spell
+from . import NOTE_NAMES, audio, fair, meant, note_name, parts, pitch, spell
 from .check import HELD, OFF, R24
 from .notes import has_piano_model
 from .setup_file import clock
@@ -460,6 +460,19 @@ def parts_part(page, names):
     )
 
 
+def tuned_by(found):
+    """a sentence about what the notes were measured against, when it wasn't the keys"""
+    d = found["tuning"]
+    where = f", about {abs(d):.0f} cents {'above' if d > 0 else 'below'} standard tuning" if abs(d) >= 2 else ""
+    return {
+        "keys": "",
+        "guitar": f"There were no keys to compare with, so notes were measured against the guitar{where}.",
+        "voices": f"There were no keys or guitar to compare with, so notes were measured against the middle of what all singers held{where}.",
+        "": "There were no keys or guitar to compare with, so notes were measured against standard tuning (A is 440 Hz). If the whole group "
+        "was tuned higher or lower, good notes can be marked.",
+    }[found["tuned_by"]]
+
+
 def singers(page, path):
     names = [t.name for t in page.src.voices]
     articles, st, looks = [], {}, len(names) * len(page.setup.songs)
@@ -544,7 +557,8 @@ def singers(page, path):
                 todo.append(f"{escape(n)}: usually about {abs(v['ms']):.0f} ms {'behind' if v['ms'] > 0 else 'ahead of'} the others.")
     todo += clip_text(clip_list(page, page.src.voices))
     body += f"<div class='cols'>{cols}</div>" if cols else ""
-    body += """<section><h2>How far to trust this</h2><ul>
+    by = tuned_by(page.found)
+    body += f"<section><h2>How far to trust this</h2><ul>{by and f'<li>{by}</li>'}" + """
 <li>Every note that seemed off was read three more times in other ways. Where those didn't agree, or the note wasn't off all the way
 through, its dot is hollow and it isn't counted.</li>
 <li>In the demo recording with planted mistakes, 27 of 28 were found, the other one was called unclear, and none of 245 good notes was marked.
@@ -655,9 +669,10 @@ def suspect_article(page, tracks, checks, kind):
         h, todo = h + (x if len(tracks) == 1 else x.replace("<p>", f"<p><b>{escape(t.name)}</b>: ", 1)), todo + y
     if kind == "bass":
         c = [c["cents"] for c in checks if c["cents"] is not None]
-        if c and abs(np.median(c) - page.found["tuning"]) >= 12:
-            d = np.median(c) - page.found["tuning"]
-            say = f"tuned about {abs(d):.0f} cents {'above' if d > 0 else 'below'} the keys. Check it with a tuner."
+        d = pitch.off_grid(np.median(c), page.found["tuning"]) if c else 0
+        if abs(d) >= 12:
+            than = {"keys": "the keys", "guitar": "the guitar", "voices": "the singers", "": "standard tuning"}[page.found["tuned_by"]]
+            say = f"tuned about {abs(d):.0f} cents {'above' if d > 0 else 'below'} {than}. Check it with a tuner."
             h += f"<p>The bass is {say}</p>"
             todo.append(f"The bass is {say}")
     else:
@@ -734,7 +749,8 @@ def instruments(page, path):
             f"<tbody>{rows}</tbody></table></div></section>"
         )
     model = "" if has_piano_model() else " The optional piano model was not installed, so more small notes were missed."
-    trust = f"""<section><h2>How far to trust this</h2><ul>
+    by = tuned_by(page.found)
+    trust = f"""<section><h2>How far to trust this</h2><ul>{by and f"<li>{by}</li>"}
 <li>A note outside the key is not a mistake by itself. Color notes, walk-ups and borrowed chords are often played on purpose, so
 this page only points to moments that happen once and don't fit. Ask the player.</li>
 <li>A wrong piano note that is still in the key can slip past.{model}</li>

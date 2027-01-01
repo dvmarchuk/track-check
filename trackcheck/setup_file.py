@@ -28,7 +28,7 @@ HEAD = """\
 # [tracks]  file = role, name
 #   voice    one singer's microphone (the name is shown in the report)
 #   keys     piano, electric piano, organ, synth: used for tuning, chords and wrong notes
-#   guitar   guitar: timing and level only
+#   guitar   guitar: timing and level only, and for tuning when there are no keys
 #   bass     bass guitar or synth bass
 #   drums    any drum track; several are added together
 #   melody   an instrument that plays one note at a time, such as violin, flute or sax

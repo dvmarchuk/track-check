@@ -23,8 +23,11 @@ R48 = 48000
 PAD = 2.0  # seconds read before and after every song
 OFF = 35  # cents from which a held note counts as off
 HELD = 0.5  # seconds from which a note counts as held
-PLAYED = 10  # notes the keys need in a song before it says how they are tuned
+PLAYED = 10  # notes or strums a track needs in a song before it says how the band is tuned
 QUIET = 30  # dB under its loudest song a track only hums
+# the singers say how the group is tuned only together: how many of them, with how many held notes, and how well these agree (0 to 1).
+# Real singers reach 0.4 to 0.55. Under 10 cents it is no more than the usual leaning of voices
+SINGERS, NOTES, AGREE, LEAST = 3, 100, 0.25, 10
 
 
 class Sources:
@@ -133,7 +136,7 @@ def analyze_song(src, song, L, cache, stream, offset, piano):
         for t in src.guitar:
             x = src.one(t, a, b, R48)
             N = notes.note_list(*notes.basic_pitch(x, R48))
-            out["guitar"].append(dict(attacks=_shift(notes.attacks(x, R48, N, "guitar"), a, 1)))
+            out["guitar"].append(dict(attacks=_shift(notes.attacks(x, R48, N, "guitar"), a, 1), tuning=pitch.tuning(x, R48)))
         for t in src.bass:
             N, A = notes.bass_notes(src.one(t, a, b, R48), R48)
             out["bass"].append(dict(notes=_shift(N, a, 2), attacks=_shift(A, a, 1)))
@@ -235,20 +238,21 @@ def find_keys(events, a, b, step=4.0):
 
 def judge(setup, src, songs, cache=None):
     """dict with voices, melody, bass, keys, guitar, drums, chords: only plain numbers and lists"""
-    tune = _band_tuning(src, songs)
-    refs = {}
-    for part in ("voices", "melody"):
+    held = {}
+    for part in ("voices", "melody"):  # for every track its notes in every song
         n = len(getattr(src, part))
-        refs[part] = [np.percentile(np.concatenate([s[part][j]["e"] for s in songs]), 95) for j in range(n)]
+        refs = [np.percentile(np.concatenate([s[part][j]["e"] for s in songs]), 95) for j in range(n)]
+        held[part] = [[pitch.held_notes(pitch.same_note(s[part][j]), refs[j], s[part][j]["share"]) for s in songs] for j in range(n)]
+    tune, by = _band_tuning(src, songs, held["voices"])
     played = []
-    out = dict(tuning=tune, songs=[], voice_notes=[], melody_notes=[], bass=[], keys=[], timing=[], chords=[])
+    out = dict(tuning=tune, tuned_by=by, songs=[], voice_notes=[], melody_notes=[], bass=[], keys=[], timing=[], chords=[])
     for i, (song, r) in enumerate(zip(setup.songs, songs)):
         a, b = song.start, song.end
         inside = lambda N: N[(N[:, 0] >= a) & (N[:, 0] < b)] if len(N) else N
         V = []
         for part in ("voices", "melody"):
-            for t, ref, q in zip(getattr(src, part), refs[part], r[part]):
-                for u in pitch.held_notes(pitch.same_note(q), ref, q["share"]):
+            for t, q in zip(getattr(src, part), held[part]):
+                for u in q[i]:
                     if a <= u["a"] < b:
                         u.update(who=t.name, part=part, song=i, cents=u["cents"] - tune)
                         _two_fine(u, tune)
@@ -294,18 +298,29 @@ def judge(setup, src, songs, cache=None):
     return out
 
 
-def _band_tuning(src, songs):
+def _band_tuning(src, songs, sung):
     """
-    cents the keys sit from A440: electric keys are at 0, a real piano may not be. Hum is at a clear pitch too, so a song counts only
-    when the keys were played in it
+    (cents the group sits from A440, what says so: "keys", "guitar", "voices" or "" for nothing). Electric keys are at 0, a real piano may
+    not be. Hum is at a clear pitch too, so a song counts only when the keys or the guitar were played in it. sung: the held notes of
+    every singer in every song. They count only when nothing else does: one or two singers who are always flat would excuse themselves
     """
-    T, first = [], len(src.voices) + len(src.melody)
-    for j in range(len(src.keys)):
-        loud = [s["bands"][first + j].sum(1).mean() for s in songs]
-        T += [(*s["keys"][j]["tuning"], len(s["keys"][j]["notes"])) for s, x in zip(songs, loud) if x > max(loud) * 10 ** (-QUIET / 10)]
-    T = [(c, w, n) for c, w, n in T if w > 0.3 and n]
-    T = [(c, w) for c, w, n in T if n >= PLAYED] or [(c, w) for c, w, _ in T]
-    return float(np.average([c for c, _ in T], weights=[w for _, w in T])) if T else 0.0
+    first = len(src.voices) + len(src.melody)
+    for part, hits in (("keys", "notes"), ("guitar", "attacks")):
+        T = []
+        for j in range(len(getattr(src, part))):
+            loud = [s["bands"][first + j].sum(1).mean() for s in songs]
+            T += [(*s[part][j]["tuning"], len(s[part][j][hits])) for s, x in zip(songs, loud) if x > max(loud) * 10 ** (-QUIET / 10)]
+        first += len(getattr(src, part))
+        T = [(c, w, n) for c, w, n in T if w > 0.3 and n]
+        T = [(c, w) for c, w, n in T if n >= PLAYED] or [(c, w) for c, w, _ in T]
+        if T:
+            return pitch.middle(*zip(*T))[0], part
+    L = [[u["cents"] for q in of for u in q if u["b"] - u["a"] >= HELD] for of in sung]
+    if sum(len(c) >= PLAYED for c in L) >= SINGERS and sum(map(len, L)) >= NOTES:
+        tune, clear = pitch.middle(sum(L, []))
+        if clear >= AGREE and abs(tune) > LEAST:
+            return tune, "voices"
+    return 0.0, ""
 
 
 def _two_fine(u, tune):

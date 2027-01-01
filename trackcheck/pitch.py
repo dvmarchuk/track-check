@@ -206,6 +206,12 @@ def off_grid(c, tune=0.0):
     return (c - tune + 50) % 100 - 50
 
 
+def middle(c, weights=None):
+    """the usual distance to the nearest key, and how well all agree on it (0..1). On a circle, because 48 cents up and 48 down are neighbors"""
+    z = np.average(np.exp(2j * np.pi * np.array(c) / 100), weights=weights)
+    return float(np.angle(z) / 2 / np.pi * 100), float(abs(z))
+
+
 def tuning(x, rate):
     """how many cents the instrument sits from A440, and how sure (0..1)"""
     size = 8192

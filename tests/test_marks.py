@@ -1,6 +1,7 @@
 """Which notes get a mark: short made-up singing through the whole check, where every note is known."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,7 +9,7 @@ import pytest
 import soundfile as sf
 
 from helpers import run
-from trackcheck import check, pitch, second
+from trackcheck import check, pitch, second, setup_file
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -109,7 +110,8 @@ def keys_song(*tracks):
 
 def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
     def tuning(*songs):
-        return check._band_tuning(SimpleNamespace(voices=["Anna"], melody=[], keys=["Piano"] * len(songs[0]["keys"])), songs)
+        src = SimpleNamespace(voices=["Anna"], melody=[], keys=["Piano"] * len(songs[0]["keys"]), guitar=[])
+        return check._band_tuning(src, songs, [])[0]
 
     t = np.arange(4 * RATE) / RATE
     hum = pitch.tuning(0.0003 * sum(np.sin(2 * np.pi * 60 * h * t + h) / h**0.7 for h in range(1, 13)), RATE)
@@ -121,3 +123,71 @@ def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
     assert tuning(keys_song(played, (*hum, 0, -60))) == pytest.approx(0.7)  # an organ nobody touched
     assert tuning(keys_song((12, 0.9, 6, -20))) == pytest.approx(12)  # a few notes are better than none
     assert tuning(keys_song((*hum, 0, -60))) == 0
+    assert abs(tuning(keys_song((48, 0.9, 200, -20)), keys_song((-48, 0.9, 200, -20)))) == pytest.approx(50)  # neighbors, not 0
+
+
+def without_keys(demo, monkeypatch, moved, singers=3):
+    """the finished readings of the demo judged without the piano, everybody `moved` cents from where they were: how many of its notes are marked"""
+    d, truth, _ = demo
+    setup = setup_file.load(d / "report" / "setup.txt", d / "tracks")
+    setup.stream = d / "tracks" / "stream.wav"
+    src, songs, *_ = check.analyze(setup, d / "report" / "cache", 1, False, lambda _: None)
+    move = lambda q: dict(q, f1=q["f1"] * 2 ** (moved / 1200), f2=q["f2"] * 2 ** (moved / 1200))
+    src.keys, src.melody, src.voices = [], [], src.voices[:singers]
+    songs = [dict(r, keys=[], melody=[], voices=[move(q) for q in r["voices"][:singers]]) for r in songs]
+    monkeypatch.setattr(second, "check", lambda notes, *_: [(1, u["off"]) for u in notes])  # the sound itself was not moved
+    found = check.judge(setup, src, songs)
+    of = lambda p: [u for u in found["voice_notes"] if u["who"] == p["who"] and min(u["b"], p["b"]) - max(u["a"], p["a"]) > 0.4 * (p["b"] - p["a"])]
+    sung = [(abs(p["off"]) >= 40, of(p)[0]["state"] == 1) for p in truth["pitch"] if of(p)]
+    return found, [m for off, m in sung if off], [m for off, m in sung if not off]
+
+
+def test_singers_without_an_instrument_are_measured_against_each_other(demo, monkeypatch):
+    found, off, good = without_keys(demo, monkeypatch, -35)
+    assert len(off) >= 22 and off.count(False) <= 2 and len(good) > 180 and not any(good)
+    assert found["tuned_by"] == "voices" and found["tuning"] == pytest.approx(-36, abs=3)
+    found, _, good = without_keys(demo, monkeypatch, 0)
+    assert (found["tuned_by"], found["tuning"]) == ("", 0) and not any(good)  # the usual leaning of voices is not a tuning
+    found, _, good = without_keys(demo, monkeypatch, -40, singers=1)
+    assert (found["tuned_by"], found["tuning"]) == ("", 0) and np.mean(good) > 0.5  # nobody is their own proof
+
+
+@pytest.fixture(scope="module")
+def with_guitar(tmp_path_factory):
+    """a guitar 35 cents under A440, a singer who follows it, a bass 25 cents over it, and no keys"""
+    d, rng = tmp_path_factory.mktemp("guitar"), np.random.default_rng(1)
+    X = {w: 0.0003 * rng.normal(size=15 * RATE) for w in ("Anna", "Guitar", "Bass")}
+
+    def add(who, at, x):
+        X[who][int(at * RATE) : int(at * RATE) + len(x)] += x
+
+    def string(m, seconds, fade):
+        t = np.arange(int(seconds * RATE)) / RATE
+        f = 440 * 2 ** ((m - 69) / 12)
+        return 0.05 * sum(np.sin(2 * np.pi * f * h * t) / h for h in range(1, 7)) * np.exp(-t * fade) * np.minimum(1, (t[-1] - t) / 0.02)
+
+    for k in range(20):
+        for m in (48, 52, 55, 60):
+            add("Guitar", 1.5 + 0.6 * k, string(m - 0.35, 0.58, 2))
+        add("Bass", 1.5 + 0.6 * k, 3 * string((36, 43)[k % 2] - 0.1, 0.5, 1))
+    for at, m, cents in ((2, 64, -35), (5, 67, -85), (8, 65, -35), (11, 60, -35)):
+        add("Anna", at, sing([(m, cents, 1.5)]))
+    (d / "rec").mkdir()
+    (d / "rec report").mkdir()
+    for w, x in X.items():
+        sf.write(d / "rec" / f"{w}.wav", x.astype(np.float32), RATE, subtype="PCM_24")
+    tracks = "Anna.wav = voice, Anna\nGuitar.wav = guitar, Guitar\nBass.wav = bass, Bass\n"
+    (d / "rec report" / "setup.txt").write_text(f"[tracks]\n{tracks}\n[songs]\n0:01-0:14 Song\n\n[stream]\n", encoding="utf-8")
+    r = run(d / "rec", "--workers", 1, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+    page = lambda n: (d / "rec report" / f"{n}.html").read_text(encoding="utf-8")
+    return r.stdout, json.loads((d / "rec report" / "results.json").read_text(encoding="utf-8")), page("singers"), page("instruments")
+
+
+def test_without_keys_the_guitar_says_how_the_band_is_tuned(with_guitar):
+    said, found, singers, instruments = with_guitar
+    assert [(u["target"], u["state"]) for u in found["voice_notes"] if u["len"] >= 0.5] == [(64, 0), (67, 1), (65, 0), (60, 0)]
+    assert found["tuned_by"] == "guitar" and found["tuning"] == pytest.approx(-35, abs=3)
+    for text in (said, singers, instruments):
+        assert re.search(r"measured against the guitar, about 3[456] cents below standard tuning\.", text)
+    assert re.search(r"The bass is tuned about 2[3-7] cents above the guitar\.", instruments)
