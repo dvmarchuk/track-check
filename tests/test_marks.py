@@ -24,6 +24,7 @@ SUNG = {
     "again after a break": ("Anna", 9, [(64, 0, 0.9), None, (64, -50, 0.9)]),
     "bends and settles": ("Anna", 12, [(67, -60, 0.6), (67, 0, 1.0)]),
     "off all the way": ("Anna", 15, [(67, -50, 1.5)]),
+    "off, then settles halfway": ("Anna", 27, [(64, -70, 1.6), (64, -28, 0.5)]),
     "second harmonic, fine": ("Hanna", 18, [(61, 0, 1.3)], SECOND),
     "second harmonic, off": ("Hanna", 21, [(64, -50, 1.3)], SECOND),
     "third harmonic, off": ("Hanna", 24, [(62, -50, 1.3)], THIRD),
@@ -46,7 +47,7 @@ def sing(pieces, loud=EVEN):
 def marks(tmp_path_factory):
     """{what was sung: its held notes in the report}"""
     d, rng = tmp_path_factory.mktemp("marks"), np.random.default_rng(1)
-    X = {w: 0.0003 * rng.normal(size=29 * RATE) for w in ("Anna", "Hanna", "Piano")}
+    X = {w: 0.0003 * rng.normal(size=32 * RATE) for w in ("Anna", "Hanna", "Piano")}
     for who, at, *what in SUNG.values():
         x = sing(*what)
         X[who][at * RATE : at * RATE + len(x)] += x
@@ -58,7 +59,7 @@ def marks(tmp_path_factory):
     for w, x in X.items():
         sf.write(d / "rec" / f"{w}.wav", x.astype(np.float32), RATE, subtype="PCM_24")
     tracks = "Anna.wav = voice, Anna\nHanna.wav = voice, Hanna\nPiano.wav = keys, Piano\n"
-    (d / "rec report" / "setup.txt").write_text(f"[tracks]\n{tracks}\n[songs]\n0:02-0:28 Song\n\n[stream]\n", encoding="utf-8")
+    (d / "rec report" / "setup.txt").write_text(f"[tracks]\n{tracks}\n[songs]\n0:02-0:31 Song\n\n[stream]\n", encoding="utf-8")
     r = run(d / "rec", "--workers", 1, "--no-piano-model")
     assert r.returncode == 0, r.stderr
     N = [u for u in json.loads((d / "rec report" / "results.json").read_text(encoding="utf-8"))["voice_notes"] if u["len"] >= 0.5]
@@ -80,6 +81,12 @@ def test_an_off_note_right_after_a_good_one_is_found(marks):
 def test_a_note_that_bends_and_settles_is_still_one_note(marks):
     assert [(u["target"], u["state"]) for u in marks["bends and settles"]] == [(67, 0)]
     assert [(u["target"], u["state"]) for u in marks["off all the way"]] == [(67, 1)]
+
+
+def test_a_note_that_settles_halfway_is_still_off(marks):
+    """each part is close to a key, the longer one to D sharp, but the piano holds E and nobody has D sharp"""
+    assert [(u["target"], u["state"]) for u in marks["off, then settles halfway"]] == [(64, 1)]
+    assert marks["off, then settles halfway"][0]["off"] == pytest.approx(-68, abs=6)
 
 
 def test_a_strong_voice_is_read_when_one_harmonic_is_the_loudest(marks):

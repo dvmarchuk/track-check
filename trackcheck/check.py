@@ -336,10 +336,13 @@ def _usual(tracks):
 
 
 def _two_fine(u, tune):
-    """fine notes on different keys, sung without a break, are read as one note between them: the longest of them stands for it"""
+    """
+    fine notes on different keys, sung without a break, are read as one note between them: the longest of them stands for it. Which key it
+    was meant for is asked as for any other note: far under a note and then closer to it looks the same
+    """
     steps = [c - tune for c in u.pop("steps", [])]
     if len({round(c / 100) for c in steps}) > 1 and all(abs(pitch.off_grid(c)) < OFF for c in steps):
-        u.update(cents=steps[0], fine=True)
+        u["cents"] = steps[0]
 
 
 def _targets(V, KN, BN, key_at):
@@ -365,7 +368,7 @@ def _targets(V, KN, BN, key_at):
             return min(v, 1.5) + 0.8 * P[s % 12] + (0.8 if IN_KEY[key_at(u["a"])][s % 12] else 0)
 
         c = [(support(lo) - d / 50, lo, d), (support(lo + 1) - (100 - d) / 50, lo + 1, d - 100)]
-        _, s, off = min(c, key=lambda q: abs(q[2])) if u.pop("fine", False) else max(c)
+        _, s, off = max(c)
         u.update(target=int(s), off=float(off), key=key_at(u["a"]), len=u["b"] - u["a"])
 
 
