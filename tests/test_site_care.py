@@ -167,6 +167,29 @@ def test_one_more_take_is_not_another_recording(tmp_path):
     assert unchanged.sound({}, tmp_path / "joined", tmp_path) == ""
 
 
+def test_another_mix_under_the_name_of_an_older_one(week):
+    """every week's mix is saved as stream.wav: the older service was cut from the new one, without a word"""
+    home, mix, f = week / "recordings site", week / "stream.wav", week / "week report" / "results.json"
+    sf.write(mix, sum(voice(f, f) for f in (220, 330, 440)) / 3, 48000)
+    r = tool("analyze.py", week / "week", "--stream", mix, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+
+    def stream():
+        r = tool("make_site.py", "--site", home)
+        assert r.returncode == 0, r.stderr
+        return {t["who"] for t in leads(home)["data"][0]["songs"][0]["tracks"]} >= {"stream"}, "not the finished mix that was checked" in r.stdout
+
+    assert stream() == (True, False)
+    os.utime(mix, (1e9, 1e9))  # only copied
+    assert stream() == (True, False)
+    sf.write(mix, voice(277, 1), 48000)
+    assert stream() == (False, True)
+    found = json.loads(f.read_text(encoding="utf-8"))
+    del found["stream"]["fingerprint"]  # an older report can't tell
+    f.write_text(json.dumps(found), encoding="utf-8")
+    assert stream() == (True, False)
+
+
 def test_a_stop_in_an_older_service_leaves_the_site_alone(week):
     """the newer service is cut first, so the older one has to be looked at before that"""
     shutil.copytree(week / "week report", week / "second report")

@@ -49,7 +49,7 @@ def main():
     p.add_argument("--workers", type=int, default=max(1, min(4, (os.cpu_count() or 2) - 1)), help="songs read side by side")
     p.add_argument("--at", metavar="TIME", help="after a run: print what was heard around a time, such as 12:40")
     a = p.parse_args()
-    from trackcheck import check, demo, intune, one_step, report, setup_file, songs, takes, unchanged
+    from trackcheck import audio, check, demo, intune, one_step, report, setup_file, songs, takes, unchanged
 
     if a.demo:
         source = Path(a.out or "demo").resolve() / "tracks"
@@ -93,7 +93,7 @@ def main():
     found = check.judge(setup, src, songs, out / "cache")
     found["levels"], found["tracks"] = check.mix_levels(src, songs), src.names
     found["sources"] = unchanged.sources(src)
-    found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets} if stream else None
+    found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets, "fingerprint": audio.fingerprint(stream)} if stream else None
     intune.clips(out, songs, found, check.R24)
     pages = report.write_all(out, setup, src, songs, offsets, stream, found)
     print(f"Done in {time.time() - t:.0f} seconds:")

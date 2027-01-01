@@ -101,6 +101,8 @@ recording, so the check stops when it finds another one in that folder.
 
     venv/bin/python analyze.py "folder with tracks" --stream "stream.m4a"
 
+Give the mix of every service a file name of its own: the site leaves a mix out that was written over since the check.
+
 **Install the piano model** if the chords matter to you. It is a big download, and passing chords come out much better:
 
     venv/bin/pip install -r requirements-piano.txt

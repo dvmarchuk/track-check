@@ -275,6 +275,13 @@ def read_service(site, label, report, say):
     def measure(i):
         return [gate(sound(k, setup.songs[i]), R48)[1] for k in range(len(names))]
 
+    st = found.get("stream")
+    st = st if st and Path(st["file"]).is_file() else None
+    if st and st.get("fingerprint", now := audio.fingerprint(st["file"])) != now:  # older reports don't have it
+        say(f"  {label}: {st['file']} is not the finished mix that was checked any more, so the site leaves the stream of this service out.")
+        say("  Put the old mix back, or run analyze.py again if this is a better mix of the same service.")
+        st = None
+
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         L = list(pool.map(measure, range(len(setup.songs))))
     level = []
@@ -300,7 +307,7 @@ def read_service(site, label, report, say):
             return dict(who=who, file=f"a/{f}.m4a", **json.loads(side.read_text(encoding="utf-8")))
 
         even = lambda x: x * 10 ** ((-20 - gate(x, R48)[0]) / 20)
-        st, need = found.get("stream"), not made(place(ALL))
+        need = not made(place(ALL))
         for k in own:
             x = None
             if need or not made(place(names[k])):
@@ -322,7 +329,7 @@ def read_service(site, label, report, say):
             tracks.append(t)
         if own:
             tracks.insert(0, track(ALL, lambda: even(mix)))
-        if st and st["offsets"][i] is not None and Path(st["file"]).is_file():
+        if st and st["offsets"][i] is not None:
             o = st["offsets"][i]
             tracks.insert(0, track(STREAM, lambda: even(audio.read(st["file"], s.start + o, s.end + o, R48)), [*audio.identity(st["file"]), round(o, 2)]))
         sung = [u for u in found["voice_notes"] if u["song"] == i]
