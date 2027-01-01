@@ -247,7 +247,7 @@ def judge(setup, src, songs, cache=None):
         n = len(getattr(src, part))
         refs = [np.percentile(np.concatenate([s[part][j]["e"] for s in songs]), 95) for j in range(n)]
         held[part] = [[pitch.held_notes(pitch.same_note(s[part][j]), refs[j], s[part][j]["share"]) for s in songs] for j in range(n)]
-    tune, by = _band_tuning(src, songs, held["voices"])
+    tune, by = _band_tuning(src, songs, held["voices"], held["melody"])
     played = []
     out = dict(tuning=tune, tuned_by=by, songs=[], voice_notes=[], melody_notes=[], bass=[], keys=[], timing=[], chords=[])
     for i, (song, r) in enumerate(zip(setup.songs, songs)):
@@ -299,12 +299,13 @@ def judge(setup, src, songs, cache=None):
     return out
 
 
-def _band_tuning(src, songs, sung):
+def _band_tuning(src, songs, sung, melody=()):
     """
     (cents the group sits from A440, what says so: "keys", "guitar", "voices" or "" for nothing). Electric keys are at 0, a real piano may
     not be. Hum is at a clear pitch too, so a song counts only when the keys or the guitar were played in it. sung: the held notes of
     every singer in every song. They count only when nothing else does, and one singer as much as another: who sings most of the notes and
-    is always flat would be excused, and the others marked
+    is always flat would be excused, and the others marked. melody: the same of every melody instrument. One that isn't tuned like the
+    singers shows that they may have moved away from it, so then they say nothing
     """
     first = len(src.voices) + len(src.melody)
     for part, hits in (("keys", "notes"), ("guitar", "attacks")):
@@ -322,7 +323,8 @@ def _band_tuning(src, songs, sung):
         center = min((m for m, _ in each), key=lambda m: (sum(apart(d, m) for d, _ in each), abs(m)))
         alike = [(m, n) for m, n in each if apart(m, center) < SAME]
         tune = pitch.middle([m for m, _ in alike])[0]
-        if len(alike) >= SINGERS and 2 * len(alike) > len(each) and sum(n for _, n in alike) >= NOTES and abs(tune) > LEAST:
+        enough = len(alike) >= SINGERS and 2 * len(alike) > len(each) and sum(n for _, n in alike) >= NOTES
+        if enough and abs(tune) > LEAST and all(apart(m, tune) < SAME for m, _ in _usual(melody)):
             return tune, "voices"
     return 0.0, ""
 

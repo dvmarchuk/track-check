@@ -444,3 +444,11 @@ def test_one_singer_does_not_set_the_tuning_for_the_others(monkeypatch):
         dict(Anna=0, Ben=0, Cara=0, Dan=190, Hanna=190), 0, "")
     # half of them here, half there: nobody can say who is right
     assert sung(Anna=(-42, 40), Ben=(-42, 40), Cara=(-42, 40), Dan=(0, 40), Hanna=(0, 40), Zoe=(0, 40))[1:] == (0, "")
+
+
+def test_singers_who_sink_away_from_a_violin_do_not_get_the_violin_marked(monkeypatch):
+    sung = lambda **who: sung_by(monkeypatch, melody=("Violin",), **who)
+    choir = dict(Anna=(-40, 48), Ben=(-40, 48), Cara=(-40, 48))
+    assert sung(**choir, Violin=(0, 48)) == (dict(Anna=48, Ben=48, Cara=48, Violin=0), 0, "")
+    assert sung(**choir, Violin=(-32, 48)) == (dict(Anna=0, Ben=0, Cara=0, Violin=0), -40, "voices")  # they went down together
+    assert sung(**choir, Violin=(0, 5))[1:] == (-40, "voices")  # a few notes say nothing
