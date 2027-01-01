@@ -158,8 +158,24 @@ def _job(args):
     return analyze_song(*args)
 
 
+def _in_stream(rough, song, stream, off):
+    """
+    what to add to a time in this song to get the time in the stream: near off, or wherever the song is found on its own, because
+    the recorder can have stopped between two songs while the stream ran on. None when the stream doesn't have this song
+    """
+    a, b = song.start, song.end
+    places = [(a, b), (a, min(b, a + 20)), (max(a, b - 20), b)]  # the middle first: the stream may hold only one end of the song
+
+    def near(off):
+        found = (audio.refine(rough, *p, stream, off) for p in places) if off is not None else ()
+        return next((o for o in found if o is not None), None)
+
+    o = near(off)
+    return near(audio.align(rough, [a + 5, (a + b) / 2 - 10, b - 25], stream)) if o is None else o
+
+
 def analyze(setup, cache, workers, piano=True, say=print):
-    """all songs. Returns (sources, list of song readings, list of stream offsets)"""
+    """all songs. Returns (sources, list of song readings, list of stream offsets, the stream)"""
     src = Sources(setup)
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
@@ -177,13 +193,18 @@ def analyze(setup, cache, workers, piano=True, say=print):
         times = sorted((s.start + s.end) / 2 - 10 for s in long)
         times += [s.start + 5 for s in long[: max(0, 3 - len(long))]]
         o = audio.align(rough, times, stream)
-        if o is None:
+        offs = [_in_stream(rough, s, stream, o) for s in setup.songs]
+        found = [o for o in offs if o is not None]
+        if not found:
             say("  The stream doesn't match these tracks, so the levels in the mix are left out.")
             stream = None
+        elif len(found) == len(offs) and max(found) - min(found) < 1:
+            say(f"  Track time plus {np.median(found):.1f} seconds is stream time.")
         else:
-            offs = [audio.refine(rough, s.start, s.end, stream, o) for s in setup.songs]
-            say(f"  Track time plus {o:.1f} seconds is stream time.")
-    jobs = [(src, s, L, cache, stream, o, piano) for s, o in zip(setup.songs, offs)]
+            for s, o in zip(setup.songs, offs):
+                lost = "not found in the stream, so its levels in the mix are left out."
+                say(f"  {s.title}: {lost if o is None else f'track time plus {o:.1f} seconds is stream time.'}")
+    jobs = [(src, s, L, cache, None if o is None else stream, o, piano) for s, o in zip(setup.songs, offs)]
     out = [None] * len(jobs)
     if workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(min(workers, len(jobs))) as ex:
@@ -525,9 +546,9 @@ def _voice_timing(src, songs):
 
 
 def mix_levels(src, songs):
-    """dB of every track in the stream against all voices together, per song; None without a stream"""
-    if not songs or "mix" not in songs[0]:
+    """dB of every track in the stream against all voices together, per song (nan for a song that isn't in it); None without a stream"""
+    if not any("mix" in s for s in songs):
         return None
     J = len(src.names)
     loud = np.array([np.percentile(np.concatenate([(s["bands"][j] * levels.K).sum(1) for s in songs]), 95) for j in range(J)])
-    return [levels.levels(s["mix"], s["bands"], len(src.voices), loud).round(1).tolist() for s in songs]
+    return [levels.levels(s["mix"], s["bands"], len(src.voices), loud).round(1).tolist() if "mix" in s else [np.nan] * J for s in songs]

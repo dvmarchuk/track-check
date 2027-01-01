@@ -93,7 +93,8 @@ written over, and nothing goes online by itself: add
 
 ### Two things that make it better
 
-**Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment:
+**Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment,
+and every song is found on its own when the recorder was stopped between two songs:
 
     venv/bin/python analyze.py "folder with tracks" --stream "stream.m4a"
 

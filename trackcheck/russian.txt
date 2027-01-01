@@ -408,3 +408,6 @@ Nothing was added: * has no mark there. = Ничего не добавлено: 
 The same song on * = Та же песня: $1
 @n: # of #. = $1: $2 из $3.
 Open * = Открыть: $1
+Not found in the stream: *. = Нет в трансляции: $1.
+Times in that song are times in the recording. = Время в этой песне указано по записи.
+Times in those songs are times in the recording. = Время в этих песнях указано по записи.

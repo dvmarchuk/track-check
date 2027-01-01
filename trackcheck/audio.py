@@ -183,10 +183,10 @@ def align(rough, times, mix_path):
 
 
 def refine(rough, a, b, mix_path, off):
-    """the same for one song, near a known offset: recorders with their own clock drift apart slowly"""
+    """the same for one song, near a known offset: recorders with their own clock drift apart slowly. None when the song isn't there"""
     m = max(a, (a + b) / 2 - 10)
     e = min(b, m + 20)
     y = sosfiltfilt(SOS, rough(m, e)).astype(np.float32)
     big = sosfiltfilt(SOS, read(mix_path, m + off - 1, e + off + 1, RATE)).astype(np.float32)
     p, c = _match(big, y)
-    return off - 1 + p if c > 0.1 else off
+    return off - 1 + p if c > 0.1 else None  # 0.4 and more at the right place, under 0.05 anywhere else

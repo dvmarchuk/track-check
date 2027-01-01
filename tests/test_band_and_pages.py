@@ -1,0 +1,95 @@
+"""The band, the finished mix, and what the pages say about them."""
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from trackcheck import audio, check, demo, levels, report, setup_file
+
+RATE = 48000
+GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
+
+
+def singing(seconds, seed):
+    """one song: three singers on notes of a second or two, each alone on a track"""
+    g, out = np.random.default_rng(seed), {}
+    for who in GAINS:
+        x, t = np.zeros(int(seconds * RATE)), float(g.uniform(0, 0.5))
+        while t < seconds - 1:
+            d = min(float(g.uniform(0.8, 2)), seconds - t)
+            y = demo.sing(demo.SINGERS[who] + int(g.integers(-5, 6)), d, g, demo.VOWELS[int(g.integers(3))])
+            demo.add(x, 0.08 * y / np.sqrt(np.mean(y**2)), t)
+            t += d + float(g.uniform(0, 0.4))
+        out[who] = x
+    return out
+
+
+def mixed(song):
+    return sum(x * 10 ** (GAINS[who] / 20) for who, x in song.items())
+
+
+def rest(seconds, seed=0):
+    return np.random.default_rng(seed).normal(0, 1e-3, int(seconds * RATE))
+
+
+def only_levels(args):
+    """analyze_song() without the slow part"""
+    src, song, _, _, stream, offset, _ = args
+    a, b = song.start - check.PAD, song.end + check.PAD
+    out = dict(bands=np.stack([levels.bands(x) for x in src.all(a, b)]))
+    return dict(out, mix=levels.bands(audio.read(stream, a + offset, b + offset, check.R24))) if stream else out
+
+
+def test_every_song_is_found_in_the_stream_on_its_own(tmp_path, monkeypatch):
+    """three takes of a mixer with 5 seconds between them, and a stream that ran on all the time"""
+    S = [singing(22, seed) for seed in range(3)]
+    for who in GAINS:
+        x = np.concatenate([np.r_[s[who], np.zeros(5 * RATE)] for s in S])
+        sf.write(tmp_path / f"{who}.wav", x + rest(len(x) / RATE, len(who)), RATE, subtype="PCM_24")
+    conf = tmp_path / "setup.txt"
+    lines = [f"{who}.wav = voice, {who}" for who in GAINS]
+    conf.write_text("\n".join(["[tracks]", *lines, "[songs]", "0:00-0:22 One", "0:27-0:49 Two", "0:54-1:16 Three"]), encoding="utf-8")
+    setup = setup_file.load(conf, tmp_path)
+    M = [mixed(s) for s in S]
+
+    def look(name, *parts):
+        setup.stream, said = tmp_path / name, []
+        sf.write(setup.stream, np.concatenate(parts), RATE, subtype="PCM_16")
+        src, songs, offs, stream = check.analyze(setup, tmp_path / "cache", 1, False, said.append)
+        rows = check.mix_levels(src, songs)
+        for o, row in zip(offs, rows):
+            if o is not None:
+                assert row[0] - row[1] == pytest.approx(9, abs=2) and row[0] - row[2] == pytest.approx(3, abs=2)
+        return src, songs, offs, stream, rows, " ".join(said)
+
+    whole = check._job
+    monkeypatch.setattr(check, "_job", only_levels)
+    # no two songs agree on one place
+    *_, offs, _, _, said = look("long.wav", rest(7), M[0], rest(40), M[1], rest(25), M[2], rest(3))
+    assert offs == pytest.approx([7, 42, 62], abs=0.1)
+    assert "doesn't match" not in said and "Two: track time plus 42.0 seconds" in said
+    # the same place for all: said once
+    *_, offs, _, _, said = look("same.wav", rest(7), M[0], rest(5), M[1], rest(5), M[2], rest(3))
+    assert offs == pytest.approx([7, 7, 7], abs=0.1) and "Track time plus 7.0 seconds is stream time." in said
+    monkeypatch.setattr(check, "_job", whole)
+    # the first song is not in the stream at all
+    src, songs, offs, stream, rows, said = look("late.wav", rest(7), M[1], rest(5), M[2], rest(3))
+    assert offs[0] is None and offs[1:] == pytest.approx([-20, -20], abs=0.1)
+    assert np.isnan(rows[0]).all() and "One: not found in the stream" in said
+    found = check.judge(setup, src, songs)
+    found["levels"] = rows
+    assert report.write_all(tmp_path, setup, src, songs, offs, stream, found) == ["singers.html"]
+    page = report.Page(setup, src, songs, offs, stream, found)
+    assert page.stream_button(0, 5, 9) == "" and "Play the stream" in page.stream_button(1, 30, 34)
+    assert page.at(0, 12) == "0:12" and page.at(1, 32) == "0:12"
+    assert page.lead().endswith("Not found in the stream: One. Times in that song are times in the recording.")
+    assert "Not found" not in report.Page(setup, src, songs, [1, 1, 1], stream, found).lead()
+
+
+def test_a_stream_that_holds_only_the_end_of_a_song_keeps_its_place(tmp_path):
+    """the middle of the song is where its place is looked up first"""
+    x, song = mixed(singing(60, 7)), setup_file.Song(0, 60, "One")
+    sf.write(tmp_path / "all.wav", x, RATE, subtype="PCM_24")
+    sf.write(tmp_path / "late.wav", np.r_[x[42 * RATE :], rest(5)], RATE, subtype="PCM_24")
+    rough = lambda a, b: audio.read(tmp_path / "all.wav", a, b, audio.RATE)
+    assert check._in_stream(rough, song, tmp_path / "late.wav", -42.0) == pytest.approx(-42, abs=0.01)

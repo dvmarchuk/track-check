@@ -99,7 +99,7 @@ class Page:
     # ---- times and names
 
     def at(self, song, t):
-        """what the page calls this moment: stream time when there is a stream"""
+        """what the page calls this moment: stream time when the song is in the stream"""
         return clock(t + (self.offsets[song] or 0 if self.stream else 0))
 
     def title(self, i):
@@ -144,9 +144,9 @@ class Page:
         return f'<button data-c="{len(self.clips) - 1}" aria-pressed="false">{escape(text)}</button>'
 
     def stream_button(self, song, a, b):
-        if not self.stream:
-            return ""
         o = self.offsets[song]
+        if not self.stream or o is None:
+            return ""
         return self.button(audio.read(self.stream, a + o, b + o, R24), "Play the stream")
 
     # ---- the file
@@ -168,6 +168,9 @@ class Page:
     def lead(self):
         n = len(self.setup.songs)
         s = "Times are times in the stream." if self.stream else "Times are times in the recording."
+        lost = [self.title(i) for i in range(n) if self.stream and self.offsets[i] is None]
+        if lost:
+            s += f" Not found in the stream: {', '.join(lost)}. Times in {'that song' if len(lost) == 1 else 'those songs'} are times in the recording."
         return f"{plural(n, 'song')}: {', '.join(self.title(i) for i in range(n))}. {s}"
 
 
