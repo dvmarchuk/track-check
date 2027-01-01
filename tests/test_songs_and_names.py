@@ -780,3 +780,15 @@ def test_files_that_were_joined_again_and_not_checked_yet(tmp_path, monkeypatch)
             make_practice.main()
     analyzed()
     assert got() == ["Ann", "Ben", "everyone"]
+
+
+def test_a_broken_file_that_nobody_uses(tmp_path):
+    """it stops neither the site nor the next check. On no line at all it is named like every other file"""
+    usb = tones(tmp_path / "usb", "Anna.wav", "Ben.wav")
+    (usb / "Click.wav").write_bytes(b"")
+    both = ["Anna.wav = voice, Anna", "Ben.wav = voice, Ben"]
+    report = finished(tmp_path / "January", usb, ["Anna", "Ben"], [*both, "Click.wav = skip, Click"])
+    assert sorted(site_of(tmp_path / "site", report)["January"]) == ["Anna", "Ben", "everyone"]
+    assert "left out" not in one_step.show(report / "setup.txt", usb)
+    finished(report, usb, ["Anna", "Ben"], both)
+    assert "so it is left out: Click.wav." in one_step.show(report / "setup.txt", usb)
