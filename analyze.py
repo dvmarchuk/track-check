@@ -15,7 +15,7 @@ from pathlib import Path
 
 def moment(out, t):
     """prints everything that was heard within 4 seconds of a moment"""
-    from trackcheck import note_name, report, setup_file
+    from trackcheck import NOTE_NAMES, check, note_name, setup_file, spell
 
     f = out / "results.json"
     if not f.exists():
@@ -26,17 +26,18 @@ def moment(out, t):
         raise SystemExit("No song at that time. Use the time in the recording, not in the stream.")
     lines = []
     for u in r["voice_notes"] + r["melody_notes"]:
-        lines.append((u["a"], u["b"], u["who"], f"{note_name(u['target'], u['key'])} {u['off']:+.0f} cents"))
+        sure = ", short, not checked" if u["len"] < check.HELD else ", too unclear to call" if u["state"] == 2 else ""
+        lines.append((u["a"], u["b"], u["who"], f"{note_name(u['target'], u['key'])} {u['off']:+.0f} cents{sure}"))
     for i in near:
-        k = r["songs"][i]["keys"][0]
         lines += [(c["s"], c["e"], "chord", c["name"]) for c in r["chords"][i]]
         for part in ("bass", "keys"):
             for q in r[part][i]["suspects"]:
-                lines.append((q["t"], q["t"] + q["len"], part, f"{note_name(q['note'], k)} doesn't fit"))
-        print(f"{r['songs'][i]['title']}, key of {report.NOTE_NAMES[k]}")
+                lines.append((q["t"], q["t"] + q["len"], part, f"{note_name(q['note'], q['key'])} doesn't fit"))
+        print(f"{r['songs'][i]['title']}, key of {' then '.join(spell(NOTE_NAMES[k], k) for k in r['songs'][i]['keys'])}")
     for a, b, who, what in sorted(lines):
         if b > t - 4 and a < t + 4:
-            print(f"  {setup_file.clock(a)}{a % 1:.2f}".replace("0.", ".") + f"  {b - a:4.1f} s  {who:14} {what}")
+            at = round(a, 2)
+            print(f"  {setup_file.clock(at)}{f'{at % 1:.2f}'[1:]}  {b - a:4.1f} s  {who:14} {what}")
 
 
 def main():

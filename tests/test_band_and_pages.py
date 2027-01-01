@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+import analyze
 import make_practice
 from trackcheck import audio, check, chords, demo, levels, practice_page, recording, report, rhythm, setup_file, website_page, words
 
@@ -391,3 +392,23 @@ def test_the_keys_play_in_time_with_a_note_at_the_start_of_a_song():
         y = page.clean(0, "Ben", a, b)
         assert len(y) == (b - a) * check.R24 and y.dtype == np.float32
         assert np.flatnonzero(y).tolist() == [(10.5 - a) * check.R24]
+
+
+def test_a_closer_look_says_what_was_not_clear(tmp_path, capsys):
+    """analyze.py --at around a change of key: every line as the pages would have it"""
+    def note(a, length, off, state):
+        return dict(who="Anna", a=a, b=a + length, len=length, off=off, state=state, target=68, key=8)
+
+    found = dict(songs=[dict(title="One", start=10, end=60, keys=[8, 10])], voice_notes=[note(20, 1.0, 59.0, 2), note(21.5, 0.3, 60.0, 1)],
+                 melody_notes=[note(22.0, 0.9, -41.0, 1)], chords=[[dict(s=20.9956, e=22.5, name="Fm7", walk=False, key=8)]],
+                 bass=[dict(suspects=[dict(t=23.999, len=0.5, note=42, key=1)])], keys=[dict(suspects=[])])  # fmt: skip
+    (tmp_path / "results.json").write_text(json.dumps(found), encoding="utf-8")
+    analyze.moment(tmp_path, 21)
+    assert [" ".join(line.split()) for line in capsys.readouterr().out.splitlines()] == [
+        "One, key of Ab then Bb",
+        "0:20.00 1.0 s Anna Ab4 +59 cents, too unclear to call",
+        "0:21.00 1.5 s chord Fm7",
+        "0:21.50 0.3 s Anna Ab4 +60 cents, short, not checked",
+        "0:22.00 0.9 s Anna Ab4 -41 cents",
+        "0:24.00 0.5 s bass Gb2 doesn't fit",
+    ]
