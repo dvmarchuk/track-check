@@ -1,5 +1,7 @@
 """A text to send people before their voice goes on the site, in English and Russian. Plain words, not legal advice."""
 
+import itertools
+import shutil
 from pathlib import Path
 
 ENGLISH = """\
@@ -82,9 +84,16 @@ def texts(title, days=None):
 
 
 def write(folder, title, days=None):
-    out = []
+    """the leader may have changed the words, so a file that says something else is kept under another name"""
+    out, kept = [], []
     for language, text in texts(title, days).items():
         f = Path(folder) / f"Ask first, {language}.txt"
+        if f.is_file() and f.read_text(encoding="utf-8-sig", errors="replace") != text:
+            names = (f"{f.name}.before{f' {n}' if n > 1 else ''}" for n in itertools.count(1))
+            kept.append(next(q for q in map(f.with_name, names) if not q.exists()))
+            shutil.copyfile(f, kept[-1])
         f.write_text(text, encoding="utf-8")
         out.append(f)
+    if kept:
+        print(f"What you had before, with any words you changed, is kept as {' and '.join(q.name for q in kept)}.")
     return out

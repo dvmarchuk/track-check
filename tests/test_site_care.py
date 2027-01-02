@@ -18,7 +18,7 @@ import soundfile as sf
 
 import make_site
 from helpers import ROOT, unlock
-from trackcheck import answers, leader_notes, practice_page, setup_file, unchanged, website, website_page
+from trackcheck import answers, leader_notes, permission, practice_page, setup_file, unchanged, website, website_page
 from trackcheck.check import Sources
 
 CHANGED = "names, roles or order in setup.txt"
@@ -1519,3 +1519,22 @@ def test_two_spaces_in_a_name(tmp_path):
         for services in (data, data[::-1]):
             a = answers.parse(heard, services, both)
             assert (a["who"], a["service"]["id"]) == ("p2", "t")
+
+
+def test_the_leaders_own_words_in_the_text_to_ask_people_stay(tmp_path, capsys):
+    write = lambda days=None: permission.write(tmp_path, "Youth", days)
+    english, russian = write()
+    write()
+    assert capsys.readouterr().out == "" and len([*tmp_path.iterdir()]) == 2  # nothing changed, so there is nothing to keep
+
+    mine = "Dear choir,\n" + english.read_text(encoding="utf-8")
+    english.write_text(mine, encoding="utf-8")
+    write()
+    assert capsys.readouterr().out == "What you had before, with any words you changed, is kept as Ask first, English.txt.before.\n"
+    write(90)
+    write(30)
+    write(30)
+    assert (tmp_path / "Ask first, English.txt.before").read_text(encoding="utf-8") == mine
+    said = capsys.readouterr().out.splitlines()
+    assert len(said) == 2 and "Ask first, English.txt.before 3 and Ask first, Russian.txt.before 2." in said[1]
+    assert all("30" in f.read_text(encoding="utf-8") for f in (english, russian)) and len([*tmp_path.iterdir()]) == 7

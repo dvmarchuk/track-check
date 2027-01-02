@@ -81,8 +81,9 @@ def main():
         site.save()
     if a.permission:
         site.save()
+        files = permission.write(folder, site.title, site.days)
         print("Send one of these to everyone you record, and wait for their yes. Change the words as you like:")
-        for f in permission.write(folder, site.title, site.days):
+        for f in files:
             print(f"  {f}")
         return
     first, was = not site.services, [r for _, r in site.services]

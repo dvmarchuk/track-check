@@ -207,6 +207,8 @@ one singer of a group was alone on another note. That is read from the recording
 
     venv/bin/python make_site.py --site "recordings site" --permission
 
+Change the words as you like. When you run it again and the text comes out different, your own is kept as `Ask first, English.txt.before`.
+
 **A day when recordings are deleted, if you want one.** Nothing is ever deleted unless you turn it on. Write `delete after = 90 days` under
 `[site]` in `site.txt`, and every service leaves the site that many days after it was added. The site shows the date, you are told two weeks before, and
 `make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. What
