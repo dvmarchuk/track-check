@@ -154,6 +154,9 @@ def test_a_dull_pad_says_how_the_band_is_tuned():
         assert tuning(keys_song(pad)) == (pytest.approx(0.1), "keys")
         assert tuning(keys_song(pad, (16, 0.9, 900, -20))) == (pytest.approx(16), "keys")  # what was played more says it alone
         assert tuning(keys_song(pad, guitar=[(-25, 0.9, 240, -20)])) == (pytest.approx(-25), "guitar")
+        chord = keys_song(pad)
+        chord["bands"][1, 1:] *= 1e-6  # only the first chord, and then they sing alone
+        assert tuning(chord) == (pytest.approx(-14), "voices")
 
 
 @pytest.mark.parametrize("mains", [50, 60])
