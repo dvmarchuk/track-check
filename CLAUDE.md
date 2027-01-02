@@ -58,7 +58,7 @@ only when they ask, and never add `--delete-old` by yourself. Who sings which pa
 - Recordings, reports, names and results stay on their computer. Don't commit, upload or publish them unless they ask. The singers' page
   names people: remind them to think about who sees it.
 - Don't assume pronouns for the singers.
-- After changing code, run `venv/bin/python -m pytest tests` (two to three minutes). The demo has planted mistakes with known answers.
+- After changing code, run `venv/bin/python -m pytest tests` (about ten minutes). The demo has planted mistakes with known answers.
 
 ## Code map
 

@@ -300,7 +300,7 @@ The limits are at the top of `trackcheck/check.py`.
   be told apart.
 - Windows, Mac and Linux: installing, the demo and the tests all ran through on each. The real recording was read on Linux.
 
-Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take two to three minutes.
+Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take about ten minutes.
 
 ## Credits
 
