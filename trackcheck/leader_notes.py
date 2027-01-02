@@ -17,6 +17,7 @@ from . import website_page
 from .setup_file import nfc
 
 LONGEST = 500
+OLD = "This page is not up to date any more. If you typed something, copy it first. Then load the page again."
 HEAD = """\
 # Notes from the leader, one per line:
 # service | song | person | time in the song | the note
@@ -141,6 +142,11 @@ def remove(folder, note):
 # ---- the page on this computer --------------------------------------------------------------------------------------------
 
 
+def _made(data):
+    """what a page was made from. It calls a track by the number of its song, and that can be another song after setup.txt was corrected"""
+    return _id(json.dumps([[g["id"], g["title"], g.get("span")] for s in data for g in s["songs"]]))
+
+
 def server(site, write, port=0):
     """site: website.Site. write: website.write, called after every change, so that the upload folder is always up to date"""
     key, lock, folder = secrets.token_hex(16), threading.Lock(), site.folder.resolve()
@@ -180,7 +186,8 @@ def server(site, write, port=0):
                         d = write(site, quiet)
                 except SystemExit as e:  # a line in site.txt is wrong
                     return self.send(400, str(e).encode(), "text/plain; charset=utf-8")
-                return self.send(200, website_page.open_page(dict(d, base="upload/", here=True, write=key), site.more).encode(), "text/html; charset=utf-8")
+                page = website_page.open_page(dict(d, base="upload/", here=True, write=key, made=_made(d["data"])), site.more)
+                return self.send(200, page.encode(), "text/html; charset=utf-8")
             file = Path(self.translate_path(path)).resolve()
             if not file.is_file() or folder / "upload" not in file.parents:  # never site.txt or secret.txt
                 return self.send_error(404)
@@ -203,23 +210,27 @@ def server(site, write, port=0):
 
         def do_POST(self):
             size = self.headers.get("Content-Length", "")
-            if not self.ours() or self.path != "/notes" or not secrets.compare_digest(self.headers.get("X-Key", "").encode(), key.encode()):
+            if not self.ours() or self.path != "/notes":
                 return self.send_error(403)
             if not size.isdigit() or int(size) > 8000:
                 return self.send_error(413)
+            body = self.rfile.read(int(size))
+            if not secrets.compare_digest(self.headers.get("X-Key", "").encode(), key.encode()):
+                return self.say(403, dict(error=OLD))  # most likely a page from before this program was started again
             try:
-                q = json.loads(self.rfile.read(int(size)))
+                q = json.loads(body)
                 with lock:
                     site, left = now(), []  # first, so that nothing is written when it stops
+                    state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
+                    if q.get("made") not in (None, _made(state["data"])):
+                        raise ValueError(OLD)
                     if q.get("do") == "add":
-                        state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
                         add(folder, state, q.get("track"), q.get("t"), q.get("text", ""))
                     elif q.get("do") == "delete":
                         remove(folder, q.get("id"))
                     elif q.get("do") == "answers":
                         from . import answers  # it needs this module first
 
-                        state = json.loads((folder / "cache" / "state").read_text(encoding="utf-8"))
                         answers.paste(folder, state["data"], ids_of(state), q.get("text", ""), lambda *line: left.append(line))
                     elif q.get("do") == "settle":
                         from . import answers

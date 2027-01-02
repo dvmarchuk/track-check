@@ -223,14 +223,14 @@ def sounds(v):
 
 @contextmanager
 def opened(home):
-    """the page with the notes, open in a browser: ask() loads it, ask(body) sends something"""
+    """the page with the notes, open in a browser: ask() loads it, ask(body) sends something, with the key of another page if given"""
     h = leader_notes.server(website.Site(home), website.write)
     threading.Thread(target=h.serve_forever, daemon=True).start()
     key = []
 
-    def ask(body=None):
+    def ask(body=None, write=None):
         c = http.client.HTTPConnection("127.0.0.1", h.server_port)
-        c.request("POST" if body else "GET", "/notes" if body else "/", body and json.dumps(body), {"X-Key": key[0]} if key else {})
+        c.request("POST" if body else "GET", "/notes" if body else "/", body and json.dumps(body), {"X-Key": write or key[0]} if key else {})
         r = c.getresponse()
         return r.status, r.read().decode()
 
@@ -1468,3 +1468,35 @@ def test_the_same_folder_every_week_with_the_real_programs(week):
     r = weekly("January 13")
     now = by_service(home)
     assert r.returncode == 0 and [*now] == ["January 13"] and now["January 13"][1:3] == ([], []), r.stdout + r.stderr
+
+
+def test_a_page_that_stayed_open_while_songs_were_corrected_writes_nothing(desk):
+    """its note went to the song that has this number now, or the page failed after every Save"""
+    home, ask, note = desk
+    old = json.loads(re.search(r'id="d">(.*?)</script>', ask()[1], re.S)[1])
+    assert "made" not in (home / "Open on this computer.html").read_text(encoding="utf-8").partition('id="d">')[2].partition("</script>")[0]
+    assert ask({**note("Ben"), "made": old.get("made")})[0] == 200
+    r = tool("make_site.py", "--site", home)  # nothing was corrected, so the page that is open can still be used
+    assert r.returncode == 0 and ask({**note("Ben"), "made": old.get("made")})[0] == 200, r.stderr
+
+    f = home / "cache" / "state"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    state["data"][0]["songs"][0].update(title="Two", span=[2.0, 16.0])
+    f.write_text(json.dumps(state), encoding="utf-8")
+    was = (home / "notes.txt").read_text(encoding="utf-8")
+    mine = leader_notes._id(was.splitlines()[-1])
+    for body in (note("Ben"), dict(do="delete", id=mine), dict(do="answers", text="week | Ben | could hear themselves: no"), dict(do="settle", id="x")):
+        status, said = ask({**body, "made": old.get("made")})
+        assert status == 400 and json.loads(said)["error"] == leader_notes.OLD
+    assert (home / "notes.txt").read_text(encoding="utf-8") == was and not (home / "answers.txt").exists()
+    new = json.loads(re.search(r'id="d">(.*?)</script>', ask()[1], re.S)[1])["made"]
+    assert ask({**note("Ben"), "made": new})[0] == 200 and "week | Two | Ben | 0:01.0 | Lovely" in (home / "notes.txt").read_text(encoding="utf-8")
+
+    # the program was closed and started again: the page that is open has the key from before
+    with opened(home) as (_, ask, note):
+        status, said = ask(note("Ben"), write=old["write"])
+        assert status == 403 and json.loads(said)["error"] == leader_notes.OLD
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    assert "JSON.stringify({...q,made:D.made})" in js and "if(!r.ok)throw Error(b.error)" in js
+    russian = (ROOT / "trackcheck" / "russian.txt").read_text(encoding="utf-8")
+    assert all(f"\n{q.rstrip('.')}. = " in russian for q in re.split(r"(?<=\.) ", leader_notes.OLD))
