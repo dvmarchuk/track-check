@@ -80,13 +80,17 @@ def halves(line, path):
 
 def another(state, service, report):
     """Is the report in this place about another recording than at the last run? Not the files tell it, because all of them are new when every track
-    was exported again, but the long notes: they stay at their times. A few notes are not enough to say it, and one more take moves them all"""
+    was exported again, but the long notes: they stay at their times. Nearly, because the pitch is read every 0.02 seconds from the start of a song.
+    A few notes are not enough to say it, a part that is no song now or wasn't one then says nothing, and one more take moves them all"""
     rows, f = state.get("held", {}).get(service), report / "results.json"
     found = setup_file.finished(report) if rows and f.is_file() else None
     if not found or Path(found["source"]) == report / "joined":
         return False
-    was, now = [tuple(r[2:4]) for r in rows], [(u["a"], u["b"]) for u in found["voice_notes"] + found["melody_notes"] if u["len"] >= HELD]
-    return min(len(was), len(now)) >= 10 and all(sum(t in b for t in a) < len(a) / 10 for a, b in ((was, set(now)), (now, set(was))))
+    spans = [g["span"] for s in state["data"] if s["id"] == service for g in s["songs"]], [(g["start"], g["end"]) for g in found["songs"]]
+    both = lambda L: np.array([t for t in L if all(any(a <= t[0] < b for a, b in q) for q in spans)])
+    was, now = both([r[2:4] for r in rows]), both([(u["a"], u["b"]) for u in found["voice_notes"] + found["melody_notes"] if u["len"] >= HELD])
+    near = lambda a, b: np.mean([np.abs(b - t).max(1).min() < 0.015 for t in a])
+    return min(len(was), len(now)) >= 10 and max(near(was, now), near(now, was)) < 0.1
 
 
 class Site:

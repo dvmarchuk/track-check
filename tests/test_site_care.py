@@ -1167,10 +1167,10 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
 # ---- drummers --------------------------------------------------------------------------------------------------------------
 
 
-def drummed(folder, *tracks, song="0:00-0:12 One", channels=0):
+def drummed(folder, *tracks, song="0:00-0:12 One", channels=0, long=12):
     """a report of made-up hits, and of a voice that holds nothing, as analyze.py leaves it. tracks: lines of setup.txt. channels: one file with so many"""
     (folder / "tracks").mkdir(parents=True, exist_ok=True)
-    t = np.arange(48000 * 12) / 48000
+    t = np.arange(48000 * long) / 48000
     hits = lambda k: np.sin(2 * np.pi * (100 + 50 * k) * t) * np.exp(-(t % 0.5) * 20) * 0.5
     for name, x in [("band.wav", np.stack([hits(k) for k in range(channels)], 1))] if channels else [(q.split(" = ")[0], hits(k)) for k, q in enumerate(tracks)]:
         sf.write(folder / "tracks" / name, x, 48000)
@@ -1425,9 +1425,9 @@ def test_a_service_that_is_switched_off_for_a_while_keeps_its_day(tmp_path):
 # ---- a folder that is used again -------------------------------------------------------------------------------------------
 
 
-def noted(folder, times, song="0:00-0:12 One", **more):
+def noted(folder, times, song="0:00-0:12 One", long=12, **more):
     """a finished report of Anna, with a long note at each of these times. The first one is marked"""
-    report = drummed(folder, "Mic.wav = voice, Anna", song=song)
+    report = drummed(folder, "Mic.wav = voice, Anna", song=song, long=long)
     f = report / "results.json"
     N = [dict(who="Anna", part="voices", song=0, a=t, b=t + 0.5, len=0.5, key=0, target=60, off=0.0 if k else -60.0, state=int(not k)) for k, t in enumerate(times)]
     f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), voice_notes=N, **more)), encoding="utf-8")
@@ -1483,6 +1483,24 @@ def test_another_recording_does_not_get_what_was_written_about_the_one_before(tm
     noted(tmp_path / "off" / "band", TWO)
     website.build(s, lambda *a: None)
     assert both(s.folder) == hashed(rows) and by_service(s.folder, "Anna")["January 6"][:3] == (1, [], [])
+
+
+def test_corrected_song_times_are_not_another_recording(tmp_path):
+    """the mark that the leader had taken away counted again, and the lines stayed off"""
+    said = []
+    for n, shift in enumerate((0.01, 0.007)):  # a start such as 0:02.35 moves every note a little
+        s, rows = first_week(tmp_path / f"{n}")
+        noted(tmp_path / f"{n}" / "band", [t + shift for t in ONE])
+        s.add(tmp_path / f"{n}" / "band" / "report", "Sunday morning")  # without a stop
+        website.build(s, lambda *a: None)
+        assert by_service(s.folder, "Anna")["Sunday morning"][:3] == (0, [(1.5, "You were late here")], ["no"])
+
+    s, rows = first_week(tmp_path / "part", long=24)
+    for times, song in (([t + 12 for t in TWO], "0:12-0:24 One"), (ONE, "0:00-0:12 One")):  # a wrong part of the rehearsal, and corrected
+        noted(tmp_path / "part" / "band", times, song, long=24)
+        website.build(s, said.append)
+    assert both(s.folder) == rows and by_service(s.folder, "Anna")["January 6"][:3] == (0, [(1.5, "You were late here")], ["no"])
+    assert not any("another recording" in q for q in said)
 
 
 def test_the_next_recording_in_the_folder_of_a_report_that_was_moved(tmp_path):
