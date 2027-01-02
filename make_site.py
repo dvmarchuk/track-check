@@ -94,15 +94,17 @@ def main():
         a.new_link = setup_file.nfc(a.new_link.strip())
         site.links[a.new_link] = site.number(a.new_link) + 1
     gone = take_off(site, a.delete_old)
+    if gone or a.new_link:  # catch_up() looks too, but not when nothing is known from the last time
+        website.free(website.files(site))
     try:
         moved = website.catch_up(site)
-    except PermissionError as e:
-        raise SystemExit(f"{busy(e)}\nNothing was deleted yet, and no link was changed.") from None
-    if moved is not None:
-        website.put_away(site)
-    wait = moved is None and not first and (gone or a.new_link)  # site.txt says it only when it is done, so that it isn't forgotten
-    if moved or gone and not wait:
-        site.save()
+        if moved is not None:
+            website.put_away(site)
+        wait = moved is None and not first and (gone or a.new_link)  # site.txt says it only when it is done, so that it isn't forgotten
+        if moved or gone and not wait:
+            site.save()
+    except PermissionError as e:  # opened in this very moment
+        raise SystemExit(f"{busy(e)}\nIt stopped halfway, so put nothing online before that is done.") from None
     report, fresh = Path(a.report).expanduser().resolve() if a.report else None, None
     if report and (report not in was or report in [r for _, r in site.services]):  # not the one that was deleted just now
         fresh = site.add(report, a.label)

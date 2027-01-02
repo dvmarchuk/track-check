@@ -91,10 +91,16 @@ def main():
     say(5, "Online")
     up, vercel = website.Site(site).up, shutil.which("vercel")
     if a.online and vercel:
-        return subprocess.run([vercel, "deploy", "--prod", "--yes", "--cwd", str(up)], cwd=up).returncode
+        return subprocess.run([vercel, "deploy", "--prod", "--yes", *there(up)], cwd=up).returncode
     if a.online:
         print("  The vercel program is not installed, so this last step is yours.")
     print(f"  Look at the pages first. Then drop this folder on your host (README, \"Put it online\"):\n  {up}")
+
+
+def there(up):
+    """vercel.cmd can't start in a folder of another computer: Windows starts it in C:\\Windows then. For the others cwd is enough, and without
+    quotes a & in the name would end the command"""
+    return ["--cwd", str(up)] if str(up).startswith("\\\\") else []
 
 
 def run(script, *args):

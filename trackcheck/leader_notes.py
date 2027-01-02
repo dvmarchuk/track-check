@@ -185,8 +185,9 @@ def server(site, write, port=0):
                     with lock:
                         site = now()
                         d = write(site, quiet)
-                except SystemExit as e:  # a line in site.txt is wrong
-                    return self.send(400, str(e).encode(), "text/plain; charset=utf-8")
+                except (SystemExit, PermissionError) as e:  # a line in site.txt is wrong, or a page is open in another program
+                    said = busy(e, "load this page again") if isinstance(e, PermissionError) else str(e)
+                    return self.send(400, said.encode(), "text/plain; charset=utf-8")
                 page = website_page.open_page(dict(d, base="upload/", here=True, write=key, made=_made(d["data"])), site.more)
                 return self.send(200, page.encode(), "text/html; charset=utf-8")
             file = Path(self.translate_path(path)).resolve()
@@ -219,6 +220,7 @@ def server(site, write, port=0):
             body = self.rfile.read(int(size))
             if not secrets.compare_digest(self.headers.get("X-Key", "").encode(), key.encode()):
                 return self.say(403, dict(error=OLD))  # most likely a page from before this program was started again
+            saved = False
             try:
                 q = json.loads(body)
                 with lock:
@@ -240,6 +242,7 @@ def server(site, write, port=0):
                         answers.settle(folder, q.get("id"), bool(q.get("keep")))
                     else:
                         raise ValueError("Not understood.")
+                    saved = True
                     d = write(site, quiet)
                 every = [dict(n, track=t["id"]) for s in d["data"] for g in s["songs"] for t in g["tracks"] for n in t.get("notes", [])]
                 self.say(200, dict(notes=every, left=left))
@@ -248,7 +251,8 @@ def server(site, write, port=0):
             except SystemExit as e:  # a line in site.txt is wrong
                 self.say(400, dict(error=str(e)))
             except PermissionError as e:
-                self.say(400, dict(error=busy(e, "save again")))
+                but = f"It is saved, only the pages are not made again yet. {busy(e, 'load this page again')}"
+                self.say(400, dict(error=but if saved else busy(e, "save again")))  # a second try would write the note twice
 
     class Server(http.server.ThreadingHTTPServer):
         allow_reuse_address = os.name != "nt"  # there it lets a second site share the address of the first one, and the browser shows the wrong one

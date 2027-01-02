@@ -126,6 +126,8 @@ def clips(out, songs, found, rate):
         if abs(_reads(y[m], rate, 440 * 2 ** (((u["target"] - 69) * 100 + found["tuning"]) / 1200))) > GOOD:
             continue
         name = f"in tune/{u['song'] + 1}-{j + 1}-{round(u['a'] * 100)}"
+        while any((out / f"{name} {what}.mp3").exists() for what in ("sung", "in tune")):  # the one from the last check is open in a player
+            name += "b"
         u["clips"] = [f"{name} sung.mp3", f"{name} in tune.mp3"]
         for f, z in zip(u["clips"], (x, y)):
             (out / f).write_bytes(audio.mp3(z, rate))

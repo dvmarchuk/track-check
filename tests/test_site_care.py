@@ -1036,7 +1036,7 @@ def test_lines_that_were_not_understood_are_shown(desk):
 
 
 @drawing
-def test_what_is_wrong_in_site_txt_is_said_in_russian_too(tmp_path):
+def test_what_is_wrong_in_site_txt_is_said_in_russian_too(tmp_path, monkeypatch):
     """the page with the notes shows it. What has to be typed stays as it is"""
     s, said = website.Site(tmp_path / "site"), []
     s.save()
@@ -1050,7 +1050,13 @@ def test_what_is_wrong_in_site_txt_is_said_in_russian_too(tmp_path):
         with pytest.raises(SystemExit) as e:
             website.Site(s.folder)
         said.append(str(e.value))
-    assert len(set(said)) == 7 and f"site.txt line {count + 1}: write it as: something = something" in said
+    for system, windows in (("win32", True), ("darwin", False), ("linux", False)):
+        monkeypatch.setattr(trackcheck, "WINDOWS", windows)
+        monkeypatch.setattr(trackcheck.sys, "platform", system)
+        no = PermissionError(13, "нет доступа", "/Анна/site.txt")
+        said += [trackcheck.busy(no, "save again"), "It is saved, only the pages are not made again yet. " + trackcheck.busy(no, "load this page again")]
+    monkeypatch.undo()
+    assert len(set(said)) == 13 and f"site.txt line {count + 1}: write it as: something = something" in said
     js = re.fullmatch(r"<script>(.*)</script>", website_page.russian(), re.S)[1]
     run = r"""const any=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':k===Symbol.iterator?()=>[][Symbol.iterator]():any,set:()=>true,apply:()=>any,construct:()=>any});
 const {js,said}=JSON.parse(require('fs').readFileSync(0,'utf8')),window={prompt:m=>m};
@@ -1061,7 +1067,7 @@ console.log(JSON.stringify(said.map(s=>window.prompt(s))))"""
     now = json.loads(r.stdout)
     assert f"site.txt, строка {count + 1}: напишите так: something = something" in now, now
     for a, b in zip(said, now):
-        english = re.sub(r"site\.txt|something = something|delete after = 90 days|colour = blue|languages|English|Russian", "", b)
+        english = re.sub(r"site\.txt|Windows|Mac|something = something|delete after = 90 days|colour = blue|languages|English|Russian", "", b)
         assert a != b and not re.search("[A-Za-z]", english), b
 
 
@@ -1754,6 +1760,7 @@ def hold(monkeypatch):
     for n in real:
         monkeypatch.setattr(os, n, refuse(n))
     monkeypatch.setattr(website.time, "sleep", lambda _: None)
+    monkeypatch.setattr(trackcheck, "WINDOWS", True)
     return lambda file: at.__setitem__(0, file and Path(file).name)
 
 
@@ -1805,25 +1812,59 @@ def test_a_new_name_waits_for_the_program_that_has_site_txt_open(two, hold, make
     assert by_service(home) == {"January 6": was["week"], "next": was["next"]}
 
 
-def test_no_link_is_half_changed_while_a_sound_is_open(two, hold, make):
+def test_no_link_is_half_changed_while_a_file_is_open(two, hold, make, monkeypatch):
     """the old link was back after the next ordinary run, and nobody had said so"""
     home = two / "recordings site"
+    (home / "notes.txt").write_text("week | One | Ben | 0:02.0 | Lovely\n", encoding="utf-8")
     make("--site", home)
-    old, before = pages(home), everything(home)
-    hold(sorted(sounds(old["Ben"][1]))[-1])
-    with pytest.raises(SystemExit, match=r"(?s)Close it there and run the same command again\.\nNothing was deleted yet, and no link was changed"):
-        make("--site", home, "--new-link", "Ben")
-    due(home, "week")
-    with pytest.raises(SystemExit, match="Nothing was deleted yet"):
-        make("--site", home, "--delete-old")
-    conf = home / "site.txt"
-    conf.write_text(re.sub(r"(?m)^(week = )\d{4}-.*$", rf"\g<1>{date.today()}", conf.read_text(encoding="utf-8")), encoding="utf-8")
-    now = everything(home)
-    assert {f for f in now if now[f][1] != before[f][1]} == {"site.txt"} and set(now) == set(before)
-    hold(None)
+    old, text = pages(home), (home / "site.txt").read_text(encoding="utf-8")
+    for file in (sorted(sounds(old["Ben"][1]))[-1], "site.txt", "notes.txt", "Open on this computer.html"):
+        for more in (["--new-link", "Ben"], ["--delete-old"]):
+            hold(None)
+            (home / "site.txt").write_text(text, encoding="utf-8")
+            if "--delete-old" in more:
+                due(home, "week")
+            before = everything(home)
+            hold(file)
+            with pytest.raises(SystemExit, match=r"(?s)Close it there and run the same command again\..*\nNothing was deleted yet, and no link was changed"):
+                make("--site", home, *more)
+            assert everything(home) == before
+    (home / "site.txt").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(website.time, "sleep", lambda _: hold(None))  # a virus scanner lets go of it after a moment
     said = make("--site", home, "--new-link", "Ben")
     assert pages(home)["Ben"][0] != old["Ben"][0] and not sounds(old["Ben"][1]) & on_disk(home)
     assert ("venv\\Scripts\\python" if os.name == "nt" else "venv/bin/python") + " new_service.py" in said
+
+
+def test_nothing_is_deleted_while_a_sound_is_open_and_the_last_time_is_not_known(two, hold, make):
+    """it said that nothing was deleted, and the service was off the pages and some of its sounds were gone"""
+    home = two / "recordings site"
+    due(home, "week")
+    (home / "cache" / "state").unlink()
+    before = everything(home)
+    hold(next((home / "upload" / "a").glob("*.m4a")))
+    with pytest.raises(SystemExit, match="Nothing was deleted yet"):
+        make("--site", home, "--delete-old", "--new-link", "Ben")
+    assert everything(home) == before
+
+
+def test_a_file_that_is_opened_halfway(two, make, monkeypatch):
+    """the message named site.txt, and not that the link was another one already"""
+    home = two / "recordings site"
+    old, save = pages(home)["Ben"], website.Site.save
+
+    def refuse(site):
+        raise PermissionError(13, "Access is denied", str(site.conf))
+
+    monkeypatch.setattr(website.Site, "save", refuse)
+    with pytest.raises(SystemExit, match=r"(?s)site\.txt can't be opened.*It stopped halfway, so put nothing online before that is done"):
+        make("--site", home, "--new-link", "Ben")
+    monkeypatch.setattr(website.Site, "save", save)
+    make("--site", home, "--new-link", "Ben")
+    for _ in range(2):
+        now = pages(home)["Ben"]
+        assert now[0] != old[0] and not sounds(old[1]) & on_disk(home) and website.Site(home).links["Ben"] == 2
+        make("--site", home)
 
 
 def test_the_last_service_is_not_called_deleted_while_a_sound_of_it_is_open(week, hold, make):
@@ -1864,6 +1905,11 @@ def test_a_folder_in_quotes_in_site_txt(tmp_path):
     s.conf.write_text(s.conf.read_text(encoding="utf-8").replace(f"{report}", f'"{report}"'), encoding="utf-8")
     assert f'= "{report}"\n' in s.conf.read_text(encoding="utf-8")
     assert website.Site(s.folder).services == [("January 6", report)]
+    for name in ('The "Fire"', '"Fire" mix.wav'):  # a Mac has such names
+        assert setup_file.unquoted(f"/band/{name}") == f"/band/{name}" and setup_file.unquoted(name) == name
+    s.services = [("January 6", Path('/band/The "Fire"'))]
+    s.save()
+    assert website.Site(s.folder).services == s.services
 
 
 def test_a_note_while_the_file_is_open_in_another_program(desk, monkeypatch):
@@ -1873,9 +1919,23 @@ def test_a_note_while_the_file_is_open_in_another_program(desk, monkeypatch):
     def add(*_):
         raise PermissionError(13, "Permission denied", str(home / "notes.txt"))
 
-    monkeypatch.setattr(leader_notes, "add", add)
-    status, said = ask(note("Ben"))
+    monkeypatch.setattr(trackcheck, "WINDOWS", True)
+    with monkeypatch.context() as m:
+        m.setattr(leader_notes, "add", add)
+        status, said = ask(note("Ben"))
     assert status == 400 and "notes.txt can't be opened" in json.loads(said)["error"] and "Close it there and save again." in said
+
+    def locked(*_):
+        raise PermissionError(13, "Permission denied", str(home / "upload" / "index.html"))
+
+    with monkeypatch.context() as m:  # the note was there twice after the second try
+        m.setattr(website_page, "locked", locked)
+        status, said = ask(note("Ben"))
+        assert status == 400 and "It is saved, only the pages are not made again yet. " in said and "index.html can't be opened" in said
+        assert "save again" not in said and "Close it there and load this page again." in said
+        status, said = ask()
+        assert status == 400 and "index.html can't be opened" in said and "Close it there and load this page again." in said
+    assert ask()[0] == 200 and (home / "notes.txt").read_text(encoding="utf-8").count("Lovely") == 1
 
 
 @pytest.fixture

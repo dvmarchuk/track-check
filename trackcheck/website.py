@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, answers, audio, fair, leader_notes, overtime, parts, practice_page, setup_file, spell, takes, unchanged, website_page
+from . import NOTE_NAMES, answers, audio, busy, fair, leader_notes, overtime, parts, practice_page, setup_file, spell, takes, unchanged, website_page
 from .check import HELD, R48, Sources
 
 ROUNDS = 600_000  # of PBKDF2-SHA256, to make guessing the password slow
@@ -60,26 +60,42 @@ HEAD = """\
 # ---- the site's own files: site.txt and secret.txt ------------------------------------------------------------------------
 
 
+def patient(do):
+    """on Windows nothing can be done to a file that another program has open, and a virus scanner has it only for a moment"""
+    for wait in (0.1, 0.3, 0.6, 1, 0):
+        try:
+            return do()
+        except PermissionError:
+            if not wait:
+                raise
+            time.sleep(wait)
+
+
 def replace(file, text):
     """writes a file in one go: the page with the notes may read it at the same moment, and half of site.txt has no password and no links"""
     part = file.with_name(file.name + ".part")
     part.write_text(text, encoding="utf-8")
     os.chmod(part, 0o600)
-    for wait in (0.1, 0.3, 0.6, 1, 0):
-        try:
-            return part.replace(file)
-        except PermissionError:  # on Windows while another program has it open, and a virus scanner has it only for a moment
-            if not wait:
-                part.unlink(missing_ok=True)
-                raise
-            time.sleep(wait)
+    try:
+        patient(lambda: part.replace(file))
+    except PermissionError:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def free(files):
     """stops before anything is changed when another program has one of these files open: Windows lets nobody rename or delete it then"""
-    for f in files:
-        if f.is_file():
-            os.rename(f, f)  # refused there, and does nothing elsewhere
+    try:
+        for f in filter(Path.is_file, files):
+            patient(lambda f=f: os.rename(f, f))  # refused there, and does nothing elsewhere
+    except PermissionError as e:
+        raise SystemExit(f"{busy(e)}\nNothing was deleted yet, and no link was changed.") from None
+
+
+def files(site):
+    """everything that is written, renamed or deleted when a service leaves the site or a link changes"""
+    own = ("site.txt", "notes.txt", "notes.txt.before", "answers.txt", "answers.txt.before", "Open on this computer.html")
+    return [*(site.folder / f for f in own), *(site.folder / "cache").glob("*"), *site.up.rglob("*")]
 
 
 hide = lambda name: "\\" + name if re.match(r"\\*#", name) else name  # a line in site.txt that starts with # is a comment
@@ -176,7 +192,7 @@ class Site:
                 except ValueError:
                     raise SystemExit(f"site.txt line {n}: write the day as 2030-01-06") from None
             elif part == "services":
-                self.services.append((left, Path(right.strip('"')).expanduser()))  # Windows puts quotes around a path that is copied
+                self.services.append((left, Path(setup_file.unquoted(right)).expanduser()))  # Windows puts quotes around a path that is copied
             elif part == "links" and right.isdigit():
                 name = setup_file.nfc(left)
                 self.links[name] = max(int(right), self.links.get(name, 0))  # two lines for one person: a link that was taken back stays dead
@@ -772,7 +788,7 @@ def catch_up(site):
     moved = [n for n in ids if (at[n] != site.person(n) if n in at else not (home / site.person(n)).is_dir())]
     if not moved and len(data) == len(was):
         return []
-    free(site.up.rglob("*"))
+    free(files(site))
 
     def move(file, name):
         """whoever had the old page knows the address of this file. build() cuts it once more, at the address that stays"""
@@ -800,7 +816,7 @@ def catch_up(site):
 
 def empty(site):
     """the last service is off the site: nothing of it may stay in the upload folder"""
-    free(site.up.rglob("*"))
+    free(files(site))
     put_away(site)
     for d in ("a", "c", "p", "r"):
         shutil.rmtree(site.up / d, ignore_errors=True)

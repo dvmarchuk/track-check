@@ -89,6 +89,10 @@ class Setup:
         return [t for t in self.tracks if t.role in roles]
 
 
+def unquoted(path):
+    return path[1:-1] if re.fullmatch('".+"', path) else path
+
+
 def nfc(text):
     """names of files from a Mac often hold й or ë as two signs that look like one. With one way to write a name, one person stays one person"""
     return unicodedata.normalize("NFC", text)
@@ -323,7 +327,7 @@ def load(path, source, guesses=False, mix=True):
             if s.songs[-1].end - s.songs[-1].start < 10:
                 raise SystemExit(f"setup.txt line {n}: this song is shorter than 10 seconds. Check the times.")
         elif part == "stream":
-            p = Path(line.strip('"')).expanduser()  # Windows puts quotes around a path that is copied
+            p = Path(unquoted(line)).expanduser()  # Windows puts quotes around a path that is copied
             p = p if p.is_absolute() else (source if source.is_dir() else source.parent) / p
             if mix and not p.is_file():
                 raise SystemExit(f"setup.txt line {n}: the stream file is not there: {p}")
