@@ -170,6 +170,7 @@ def carry(tracks, old, known=()):
         left.remove(t)
     here = {t.name.casefold() for t in tracks if t not in left}
     free = {spelled: v for v in names.values() for spelled in (v[1], *(bare(k) for k in old if old[k] == v)) if v[1].casefold() not in here}
+    free.update({bare(k): v for k, v in old.items() if v[1] and lent(k, *v) and v[1].casefold() not in here})  # only by the name of the file
     for t in left:
         like = near(t.name, free)
         if like:

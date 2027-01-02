@@ -314,5 +314,7 @@ def test_a_drummer_who_sings_the_next_week(tmp_path):
     assert next_week(["Jerry.wav = voice, Jerry", "Kick.wav = drums, Tom"], drums) == (["Jerry.wav = voice, Jerry", *drums], [])
     assert next_week(drums) == (["Jerry.wav = voice, Jerry", *drums], ["Jerry.wav"])
     # the mix of the drums can have the name of the drummer, and stays what it is after a week without it
+    assert next_week(["Kicks.wav = drums, Jerry", drums[1]])[0][1] == "Kick.wav = drums, Kick"  # Jerry is on the drums already
+    assert next_week(["Kicks.wav = drums, Jerry"]) == (["Jerry.wav = voice, Jerry", "Kick.wav = drums, Jerry?", "Snare.wav = drums, Snare"], ["Jerry.wav", "Snare.wav"])
     kit, others = "Jerry.wav = drums, Jerry", ["Kick.wav = drums, Kick", "Snare.wav = drums, Snare"]
     assert next_week([kit, *others], others) == ([kit, *others], [])
