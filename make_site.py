@@ -141,7 +141,8 @@ def main():
         print("                         deployments on your host are deleted.")
     if nobody:
         print(f"  Not on the site now:   {', '.join(nobody)}. They are only in site.txt, under [links]. That is fine for somebody who left.")
-        print("                         If it is a typing mistake, nobody's link was changed by it.")
+        print("                         If you corrected how the name is written, the old link stopped working: send that person the new one")
+        print("                         from the leader's page.")
     if gone:
         print(f"  Deleted from the site: {', '.join(gone)}. Put the site online again, and delete the older deployments on your host:")
         print("                         they still hold these recordings. The reports and the tracks on this computer are still there.")

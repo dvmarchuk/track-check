@@ -458,6 +458,19 @@ def test_a_number_in_site_txt_changes_a_link_or_the_program_says_so(week):
     assert "New link for:          Ben." in said
 
 
+def test_a_corrected_name_has_a_new_link_and_the_program_says_so(week):
+    """it said that nobody's link was changed, and the link that was sent opened nothing"""
+    home, conf = week / "recordings site", week / "week report" / "setup.txt"
+    dead = links(home)["Cara"][0]
+    conf.write_text(conf.read_text(encoding="utf-8").replace("voice, Cara", "voice, Kara"), encoding="utf-8")
+    for call in (["analyze.py", week / "week", "--no-piano-model"], ["make_site.py", "--site", home]):
+        r = tool(*call)
+        assert r.returncode == 0, r.stderr
+    said = re.sub(r"\s+", " ", r.stdout)
+    assert not (home / "upload" / "p" / dead).exists() and "Kara" in links(home) and "Not on the site now: Cara." in said
+    assert "link was changed" not in said and "the old link stopped working: send that person the new one from the leader's page." in said
+
+
 # ---- services by their names -----------------------------------------------------------------------------------------------
 
 
