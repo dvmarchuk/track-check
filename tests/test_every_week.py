@@ -266,7 +266,6 @@ def test_a_site_that_never_had_a_service(tmp_path, capsys, start):
     # all of them were deleted
     start("make_site.py", report(tmp_path / "week report"))
     (home / "upload" / "index.html").write_text("the site", encoding="utf-8")
-    (home / "cache").mkdir()
     conf = home / "site.txt"
     conf.write_text("".join(line for line in conf.read_text(encoding="utf-8").splitlines(True) if "week report" not in line), encoding="utf-8")
     assert "Every service is deleted from the site" in no_link() and website.Site(home).links == {"Anna": 1, "Ben": 1}
