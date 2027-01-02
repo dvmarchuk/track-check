@@ -1102,3 +1102,17 @@ def test_an_instrument_that_plays_when_the_recorder_starts(tmp_path):
     assert near([(s.start, s.end) for s in got], [(0, 70), (76, 190)], 2) and [late(s) for s in got] == [[], ["1:54"]], got
     got = find(tmp_path, 120, (6, 46, 0, ["Piano"]), (46, 120, 0, ALL))  # it began while the recorder was on: that is an intro
     assert near([(s.start, s.end) for s in got], [(6, 120)], 2) and not got[0].ask, got
+
+
+def test_a_drive_that_cannot_be_written(tmp_path, monkeypatch):
+    """the sentence names both ways out, and --out works"""
+    import analyze
+
+    usb = tones(tmp_path / "usb", "Anna.wav")
+    (tmp_path / "usb report").write_text("in the way", encoding="utf-8")  # a locked folder would not stop the tests of an administrator
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    with pytest.raises(SystemExit, match='(?s)usb report\nCopy the tracks to this computer.* --out "FOLDER", every time'):
+        analyze.main()
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb), "--out", str(tmp_path / "here")])
+    analyze.main()
+    assert (tmp_path / "here" / "setup.txt").is_file()
