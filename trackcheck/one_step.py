@@ -121,6 +121,11 @@ def remembered(conf, labels=()):
     return out
 
 
+def lent(file, role, name):
+    """a drummer's name on a track such as Kick.wav. It says nothing about a file that is called like the drummer, who may sing this time"""
+    return role == "drums" and setup_file.pretty(Path(file).stem).casefold() != name.casefold()
+
+
 def everybody(site, labels=()):
     """{name: role} of all who are on the site, for people who were not there last time. The newest service that has somebody says the role"""
     from . import website
@@ -128,8 +133,8 @@ def everybody(site, labels=()):
     out, seen = {}, set()
     for _, r in website.Site(site).services if (site / "site.txt").is_file() else ():
         if (r / "results.json").is_file() and (r / "setup.txt").is_file():
-            for role, name in remembered(r / "setup.txt", labels).values():
-                if name and role != "skip" and name.casefold() not in seen:  # skip only says that they were left out that day
+            for file, (role, name) in remembered(r / "setup.txt", labels).items():
+                if name and role != "skip" and not lent(file, role, name) and name.casefold() not in seen:  # skip: they were left out that day
                     seen.add(name.casefold())
                     out[name] = role
     return out
@@ -158,7 +163,7 @@ def carry(tracks, old, known=()):
         else:
             left.append(t)
     more = known if isinstance(known, dict) else dict.fromkeys(known)
-    names = {name.casefold(): (role, name) for role, name in [(r, n) for n, r in more.items()] + list(old.values())}
+    names = {name.casefold(): (role, name) for role, name in [(r, n) for n, r in more.items()] + [v for file, v in old.items() if not lent(file, *v)]}
     for t in [t for t in left if t.name.casefold() in names]:
         role, t.name = names[t.name.casefold()]
         t.role = role or t.role

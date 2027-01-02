@@ -269,3 +269,26 @@ def test_a_site_that_never_had_a_service(tmp_path, capsys, start):
     conf = home / "site.txt"
     conf.write_text("".join(line for line in conf.read_text(encoding="utf-8").splitlines(True) if "week report" not in line), encoding="utf-8")
     assert "Every service is deleted from the site" in no_link() and website.Site(home).links == {"Anna": 1, "Ben": 1}
+
+
+def test_a_drummer_who_sings_the_next_week(tmp_path):
+    """the name on last week's drum tracks made a drum track out of the voice, and nobody was asked: it wasn't checked, and the page of the drums played it"""
+    def next_week(*before):
+        """the lines of Jerry, Kick and Snare in setup.txt, and the new ones. before: the tracks of each earlier service, the last one at the end"""
+        home = tmp_path / str(len(list(tmp_path.iterdir())))
+        site = website.Site(home / "site")
+        for n, rows in enumerate(before):
+            last = report(home / f"{n} report")
+            (last / "setup.txt").write_text("\n".join(["[tracks]", *rows, "[songs]", "0:00-0:12 One", ""]), encoding="utf-8")
+            site.add(last)
+        site.save()
+        conf = home / "next report" / "setup.txt"
+        new = one_step.write_setup(conf, tracks(home / "next", Jerry=440, Kick=110, Snare=220), last, None, one_step.everybody(site.folder))
+        return [" ".join(line.split()) for line in conf.read_text(encoding="utf-8").splitlines() if line.startswith(("Jerry", "Kick", "Snare"))], new
+
+    drums = ["Kick.wav = drums, Jerry", "Snare.wav = drums, Jerry"]
+    assert next_week(["Jerry.wav = voice, Jerry", "Kick.wav = drums, Tom"], drums) == (["Jerry.wav = voice, Jerry", *drums], [])
+    assert next_week(drums) == (["Jerry.wav = voice, Jerry", *drums], ["Jerry.wav"])
+    # the mix of the drums can have the name of the drummer, and stays what it is after a week without it
+    kit, others = "Jerry.wav = drums, Jerry", ["Kick.wav = drums, Kick", "Snare.wav = drums, Snare"]
+    assert next_week([kit, *others], others) == ([kit, *others], [])
