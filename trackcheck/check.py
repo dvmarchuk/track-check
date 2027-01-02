@@ -81,6 +81,8 @@ def _saved(path, make):
 
 def measure_bleed(src):
     """how much every microphone hears of the others, from up to 100 short pieces where something is playing"""
+    if not src.single:  # only drums
+        return np.zeros((0, 0, bleed.BANDS), np.float32)
     L = loudness(src.single)
     on = (L > np.percentile(L, 97, axis=1, keepdims=True) - 30).sum(0) >= 1
     step = 4.3

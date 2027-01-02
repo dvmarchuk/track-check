@@ -475,6 +475,8 @@ def parts_part(page, names):
 
 def tuned_by(found):
     """a sentence about what the notes were measured against, when it wasn't the keys"""
+    if not found["voice_notes"] + found["melody_notes"]:
+        return ""
     d = found["tuning"]
     where = f", about {abs(d):.0f} cents {'above' if d > 0 else 'below'} standard tuning" if abs(d) >= 2 else ""
     return {

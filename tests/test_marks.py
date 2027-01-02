@@ -12,7 +12,7 @@ import soundfile as sf
 
 from helpers import run
 from test_more import choir, singer
-from trackcheck import check, fair, meant, notes, pitch, report, second, setup_file, spots, together
+from trackcheck import check, demo, fair, meant, notes, pitch, report, second, setup_file, spots, together
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -491,3 +491,20 @@ def test_singers_who_sink_away_from_a_violin_do_not_get_the_violin_marked(monkey
     assert sung(**choir, Violin=(0, 48)) == (dict(Anna=48, Ben=48, Cara=48, Violin=0), 0, "")
     assert sung(**choir, Violin=(-32, 48)) == (dict(Anna=0, Ben=0, Cara=0, Violin=0), -40, "voices")  # they went down together
     assert sung(**choir, Violin=(0, 5))[1:] == (-40, "voices")  # a few notes say nothing
+
+
+def test_the_drums_can_be_checked_alone(tmp_path):
+    g, x = np.random.default_rng(1), np.zeros(46 * RATE)
+    for b in range(74):  # 100 beats a minute
+        demo.add(x, demo.drum("snare" if b % 2 else "kick", g), 1 + 0.6 * b)
+        demo.add(x, demo.drum("hat", g), 1.3 + 0.6 * b)
+    for f in ("rec", "rec report"):
+        (tmp_path / f).mkdir()
+    sf.write(tmp_path / "rec" / "Drums.wav", (0.4 * x).astype(np.float32), RATE, subtype="PCM_24")
+    (tmp_path / "rec report" / "setup.txt").write_text("[tracks]\nDrums.wav = drums, Drums\n\n[songs]\n0:01-0:45 Song\n\n[stream]\n", encoding="utf-8")
+    r = run(tmp_path / "rec", "--workers", 1, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+    found = json.loads((tmp_path / "rec report" / "results.json").read_text(encoding="utf-8"))
+    assert found["songs"][0]["tempo"]["start"] == pytest.approx(100, abs=1)
+    page = (tmp_path / "rec report" / "instruments.html").read_text(encoding="utf-8")
+    assert re.search(r"\b(99|100|101)\b[^<]{0,40}beats", page) and "measured against" not in r.stdout + page  # no note was measured
