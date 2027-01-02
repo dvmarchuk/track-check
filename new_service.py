@@ -31,6 +31,8 @@ def main():
     source = Path(a.tracks).expanduser().resolve()
     if not source.exists():
         p.error(f"not found: {source}")
+    if a.stream and not Path(a.stream).expanduser().is_file():
+        p.error(f"not found: {a.stream}")
     takes.look(source)  # says right away when this is not a recording with separate tracks
     last, keep, site = one_step.places(a.site, a.keep, source)
     label = a.label or one_step.day(source)
@@ -56,12 +58,12 @@ def main():
     new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream, known)
     if news:
         print("  The files in the folder changed since setup.txt was written.", *news, sep="\n  ", end="\n\n")
-    print(one_step.show(conf, tracks, new if last else ()))
+    print(one_step.show(conf, tracks, new if last else (), mix=not a.stream))
     if news or not looked or not a.yes and not (report / "results.json").exists():
         try:
             if not sys.stdin.isatty():
                 raise EOFError
-            one_step.ask(conf, tracks)
+            one_step.ask(conf, tracks, mix=not a.stream)
             moved.seen(conf)
         except EOFError:  # nobody can type here
             moved.seen(conf)

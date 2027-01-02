@@ -288,7 +288,10 @@ def read_service(site, label, report, say):
         return [gate(sound(k, setup.songs[i]), R48)[1] for k in range(len(names))]
 
     st = found.get("stream")
-    st = st if st and Path(st["file"]).is_file() else None
+    if st and not Path(st["file"]).is_file():
+        say(f"  {label}: the finished mix is not there any more ({st['file']}), so the site leaves the stream of this service out.")
+        say("  Put it back there, or run analyze.py again with --stream and its new place.")
+        st = None
     if st and st.get("fingerprint", now := audio.fingerprint(st["file"])) != now:  # older reports don't have it
         say(f"  {label}: {st['file']} is not the finished mix that was checked any more, so the site leaves the stream of this service out.")
         say("  Put the old mix back, or run analyze.py again if this is a better mix of the same service.")

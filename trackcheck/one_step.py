@@ -194,9 +194,10 @@ def left_out(setup, source):
     return f"In the folder but not in setup.txt, so {it} left out: {', '.join(some)}. Add a line for each, with the role skip if that is right."
 
 
-def show(conf, tracks, new=(), guesses=True):
-    """what is in setup.txt, with the questions. guesses=False: somebody has looked at it, so a name that is still a guess stops"""
-    s = setup_file.load(conf, tracks, guesses)
+def show(conf, tracks, new=(), guesses=True, mix=True):
+    """what is in setup.txt, with the questions. guesses=False: somebody has looked at it, so a name that is still a guess stops. mix=False:
+    --stream gives the finished mix, so the one in the file may be gone"""
+    s = setup_file.load(conf, tracks, guesses, mix)
     w, n = max(len(t.label) for t in s.tracks), max(len(t.name) for t in s.tracks)
     why = lambda x: f"   <- {x.ask}" if x.ask and guesses else ""
     rows = [f"  {t.label:{w}}  {t.name:{n}}  {t.role}" + ("   <- new, not in the service before" if t.label in new else why(t)) for t in s.tracks]
@@ -281,15 +282,15 @@ def part_songs(conf, read):
     return asked
 
 
-def ask(conf, tracks, read=input, say=print):
+def ask(conf, tracks, read=input, say=print, mix=True):
     """the one question. A wrong name would show one person's voice to another, so somebody has to look"""
     say("\nEvery person sees only the track with their own name, so the names have to be right.")
     try:
-        guesses = [t for t in setup_file.load(conf, tracks, guesses=True).tracks if t.name.endswith("?")]
+        guesses = [t for t in setup_file.load(conf, tracks, True, mix).tracks if t.name.endswith("?")]
         for t in guesses:
             answer(conf, t, _yes(read, f"Is {t.label} the same as {t.name.rstrip('?')}?"))
         if part_songs(conf, read) or guesses:
-            say("\n" + show(conf, tracks))
+            say("\n" + show(conf, tracks, mix=mix))
     except SystemExit:
         pass  # a line can't be read; that is said below
     say("The songs are a guess: look at the start and the end of each one.")
@@ -297,7 +298,7 @@ def ask(conf, tracks, read=input, say=print):
     while True:
         read("Press Enter when everything above, or in the file, is right. ")
         try:
-            say(show(conf, tracks, guesses=False))
+            say(show(conf, tracks, guesses=False, mix=mix))
             return
         except SystemExit as e:
             say(f"{e}\nFix that line and save the file.")

@@ -11,6 +11,7 @@ import soundfile as sf
 
 import make_site
 import new_service
+from test_site_care import leads, record, tool, voice
 from trackcheck import one_step, website
 
 
@@ -129,3 +130,34 @@ def test_a_track_that_was_exported_again_onto_the_drive(tmp_path, monkeypatch):
     (usb / "Anna.wav").unlink(), (usb / "Ben.wav").unlink()  # the files in the folder count, not only the ones on the drive
     tracks(usb, Dan=890)
     assert "Another recording is in" in stops()
+
+
+def test_the_finished_mix_is_gone(tmp_path, start):
+    """it was on the USB drive. The whole site stopped, the services of other weeks too, and so did --stream with its new place"""
+    week, out, usb, home = tmp_path / "week", tmp_path / "week report", tmp_path / "usb", tmp_path / "recordings site"
+    record(week, Anna=220, Ben=330)
+    out.mkdir(), usb.mkdir()
+    sf.write(usb / "mix.wav", voice(220, 220) + voice(330, 330), 48000)
+    rows = ["[tracks]", "Anna.wav = voice, Anna", "Ben.wav = voice, Ben", "[songs]", "0:00-0:16 One", "[stream]", str(usb / "mix.wav"), ""]
+    (out / "setup.txt").write_text("\n".join(rows), encoding="utf-8")
+
+    def works(*call):
+        r = tool(*call)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r.stdout
+
+    stream = lambda: "stream" in {t["who"] for t in leads(home)["data"][0]["songs"][0]["tracks"]}
+    works("analyze.py", week, "--no-piano-model")
+    assert "not there any more" not in works("make_site.py", out) and stream()
+    (usb / "mix.wav").rename(tmp_path / "mix.wav")
+    assert "week: the finished mix is not there any more" in works("make_site.py", "--site", home) and not stream()
+    works("make_practice.py", out)
+    assert len(list((out / "practice").glob("*.html"))) == 2
+
+    r = tool("analyze.py", week, "--no-piano-model")  # the levels in the mix would disappear without a word
+    assert r.returncode == 1 and "setup.txt line 7: the stream file is not there" in r.stderr
+    works("analyze.py", week, "--no-piano-model", "--stream", tmp_path / "mix.wav")
+    assert "not there any more" not in works("make_site.py", "--site", home) and stream()
+    assert "Anna.wav  Anna" in start("new_service.py", week, "--yes", "--stream", tmp_path / "mix.wav")
+    with pytest.raises(SystemExit):
+        start("new_service.py", week, "--yes", "--stream", usb / "mix.wav")

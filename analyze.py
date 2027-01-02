@@ -87,9 +87,9 @@ def main():
         print("\nThe files in the folder changed since setup.txt was written.", *news, sep="\n  ")
         print(f"\nLook at this file, then run the same command again:\n  {conf}\n")
         moved.seen(conf)
-        print(one_step.show(conf, source))
+        print(one_step.show(conf, source, mix=not a.stream))
         return
-    setup = setup_file.load(conf, source)
+    setup = setup_file.load(conf, source, mix=not a.stream)
     setup_file.in_time(setup)
     if a.stream:
         setup.stream = Path(a.stream).expanduser().resolve()

@@ -109,7 +109,8 @@ and every song is found on its own when the recorder was stopped between two son
 
     venv/bin/python analyze.py "folder with tracks" --stream "stream.m4a"
 
-Give the mix of every service a file name of its own: the site leaves a mix out that was written over since the check.
+Keep the mix on your computer, and give the one of every service a file name of its own. A mix that is gone or was written over since the check is
+left out of the site, and the program says so.
 
 **Install the piano model** if the chords matter to you. It is a big download, and passing chords come out much better:
 
