@@ -126,7 +126,7 @@ def _songs(lines, to, was, now, roles, news, away):
     """every song goes where its take is now. Takes that are new, or much longer, are searched for songs. One that is back has its songs already"""
     old, new = ({t[0]: (t[1], t[2] / x["rate"], t[3] / x["rate"]) for t in x["takes"]} for x in (was, now))
     begin, until = one_step.section(lines, "songs")
-    out, at, doubt, moved, dropped = [], [], [], False, []  # at: (start, end, place in out) of every song that stays
+    out, at, doubt, moved, dropped, stuck = [], [], [], False, [], []  # at: (start, end, place in out) of every song that stays
     for line in lines[begin:until]:
         if line.startswith(ASK):
             doubt = [line]
@@ -144,6 +144,8 @@ def _songs(lines, to, was, now, roles, news, away):
             if abs(by) >= 0.5:
                 (line, doubt), moved = _move(line, doubt, by), True
             at.append((seconds(SONG.fullmatch(line)[2]), seconds(SONG.fullmatch(line)[4]), len(out)))
+        elif line.strip() and not line.strip().startswith("#"):
+            stuck.append(line.strip())
         out += [*doubt, line]
         doubt = []
     added = [t for t in new if t not in old]
@@ -180,8 +182,11 @@ def _songs(lines, to, was, now, roles, news, away):
         news.append(f"Longer or shorter than before: {names(other, new)}. Look at the end of the last song in there.")
     if found:
         news.append(f"New in the list of songs: {', '.join(f'{clock(s.start)}-{clock(s.end)}' for s, _ in found)}.")
+    stuck = stuck if lost or any(abs(new[t][1] - old[t][1]) >= 0.5 for t in old) else []
     if moved:
-        news.append("The songs moved with their takes, so each one is at its own music again.")
+        news.append(f"The {'other ' if stuck else ''}songs moved with their takes, so each one is at its own music again.")
+    if stuck:  # load() stops at the slip, but whoever corrects it has to know that the times are old
+        news.append(f"Not moved, because the times can't be read: {', '.join(stuck)}. They are still the times from before, so look where the song is now.")
 
 
 def _move(line, doubt, by):

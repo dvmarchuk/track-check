@@ -1013,6 +1013,30 @@ def test_a_slip_in_a_time_when_a_take_goes(tmp_path):
     assert conf.read_text(encoding="utf-8").splitlines()[4:] == ["[songs]", "0:00-0:12: One"]
 
 
+def test_a_song_with_a_slip_is_not_said_to_have_moved(tmp_path):
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp, seconds in (("1003", 12), ("1021", 30)):
+        take(usb, stamp, seconds, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    lines = ["# Ann starts late", "0:00-0:12 One", "0:17-0:30: Two", "0:32-0:47 Three"]
+    conf.write_text("\n".join(["[tracks]", "Ann.wav = voice, Ann", "Ben.wav = voice, Ben", "", "[songs]", *lines, ""]), encoding="utf-8")
+    assert moved.follow(conf) == []
+
+    def again():
+        takes.join(usb, to, lambda _: None)
+        news = "\n".join(moved.follow(conf))
+        moved.seen(conf)
+        return news
+
+    take(usb, "1040", 12, Ann=440, Ben=660)  # behind the others, so every time is still right
+    assert "New takes: 10:40" in (news := again()) and "ot moved" not in news
+    for f in usb.glob("*_1003*"):
+        f.unlink()
+    news = again()
+    assert "The other songs moved" in news and "Not moved, because the times can't be read: 0:17-0:30: Two. They are still the times from before" in news
+    assert conf.read_text(encoding="utf-8").split("[songs]\n")[1].splitlines()[:3] == [lines[0], lines[2], "0:15-0:30 Three"]
+
+
 CYRILLIC = "\u0410\u043d\u043d\u0430"
 
 
