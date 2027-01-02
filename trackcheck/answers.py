@@ -69,6 +69,8 @@ def parse(line, data, ids):
     if who is None:
         return f"nobody on the site is called {part[1]}"
     if len(part) == 3:
+        if not any(t["who"] == who for g in s["songs"] for t in g["tracks"]):  # the name was corrected since, so no page would show it
+            return f"{part[1]} has no recording in {part[0]}"
         m = re.fullmatch(r"could hear themselves: (yes|a little|no)", part[2].casefold())
         return dict(what="heard", service=s, who=who, value=HEARD[m[1]], key=part[:2]) if m else "it is not an answer this site knows"
     state = STATES.get(part[5].casefold()) if len(part) == 6 else "open"

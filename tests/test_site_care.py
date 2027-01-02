@@ -1614,10 +1614,25 @@ def test_two_spaces_in_a_name(tmp_path):
 
     # with both on the site, the exact name wins
     data = [*state["data"], dict(one_service("Good Friday")["data"][0], id="t")]
+    for s in data:
+        s["songs"][0]["tracks"] += [dict(s["songs"][0]["tracks"][0], who="p2")]
     for both in ({"Ben  Smith": "p1", "Ben Smith": "p2"}, {"Ben Smith": "p2", "Ben  Smith": "p1"}):
         for services in (data, data[::-1]):
             a = answers.parse(heard, services, both)
             assert (a["who"], a["service"]["id"]) == ("p2", "t")
+
+
+def test_an_answer_of_somebody_who_has_another_name_by_now(tmp_path):
+    """the drummer sent it from the page Drums. Then the name came into setup.txt, and the answer was taken and shown to nobody, without a word"""
+    data, ids, said = [one_service("January 6")["data"][0], dict(one_service("January 13")["data"][0], id="t")], {"Ben": "p1", "Drums": "p2"}, []
+    for s, who in zip(data, ("p1", "p2")):
+        s["songs"][0]["tracks"][0]["who"] = who  # the drums are at January 13 only
+    line = "January 6 | Drums | could hear themselves: no"
+    with pytest.raises(ValueError, match="Drums has no recording in January 6"):
+        answers.paste(tmp_path, data, ids, line)
+    (tmp_path / "answers.txt").write_text(f"{line}\n{line.replace('6', '13')}\n", encoding="utf-8")
+    answers.put(tmp_path, data, ids, said.append)
+    assert [s.get("heard", {}) for s in data] == [{}, {"p2": "no"}] and len(said) == 1 and "line 1 is left out: Drums has no recording in January 6" in said[0]
 
 
 def test_the_leaders_own_words_in_the_text_to_ask_people_stay(tmp_path, capsys):
