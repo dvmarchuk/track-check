@@ -430,7 +430,10 @@ def _second_look(src, songs, every, played, tune, cache):
     todo = [u for u in every if u["state"] == 1 and u["len"] >= HELD]
     name = lambda u: _key(second.VERSION, ids[u["who"]], u["a"], u["b"], u["target"], u["off"], tune)
     path = cache / "second.json" if cache else None
-    known = json.loads(path.read_text(encoding="ascii")) if path and path.exists() else {}
+    try:
+        known = json.loads(path.read_text(encoding="ascii")) if path and path.exists() else {}
+    except ValueError:  # a run broke off while it was written
+        known = {}
 
     def sound(u):
         j, t = tracks[u["who"]]
@@ -444,7 +447,9 @@ def _second_look(src, songs, every, played, tune, cache):
         keys = [name(u) for u in new]
         known.update(zip(keys, second.check(new, sound, tune, os.cpu_count() or 1)))
         if path:
-            path.write_text(json.dumps(known), encoding="ascii")
+            part = path.with_suffix(".part")
+            part.write_text(json.dumps(known), encoding="ascii")
+            part.replace(path)
     for u in todo:
         u["first"] = u["off"]
         u["state"], u["off"] = known[name(u)]

@@ -6,6 +6,8 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1116,3 +1118,49 @@ def test_a_drive_that_cannot_be_written(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["analyze", str(usb), "--out", str(tmp_path / "here")])
     analyze.main()
     assert (tmp_path / "here" / "setup.txt").is_file()
+
+
+def test_a_half_written_file_of_a_run_that_broke_off(tmp_path, monkeypatch):
+    """running the same command again makes it again. A whole one still says that this is another recording"""
+    from trackcheck import check
+
+    usb, line = tones(tmp_path / "usb", "Anna.wav"), ["Anna.wav = voice, Anna"]
+    report = finished(tmp_path / "usb report", usb, ["Anna"], line, sources=[dict(label="Anna.wav", fingerprint="another")])
+    with pytest.raises(SystemExit, match="Another recording is in"):
+        analyzed(usb, line, ["0:00-0:12 One"], monkeypatch)
+    whole = (report / "results.json").read_bytes()
+    for half in (b"", whole[: len(whole) // 2]):
+        (report / "results.json").write_bytes(half)
+        assert len(analyzed(usb, line, ["0:00-0:12 One"], monkeypatch).tracks) == 1
+        (tmp_path / "second.json").write_bytes(half)
+        check._second_look(SimpleNamespace(voices=[], melody=[]), [], [], [], 0, tmp_path)
+
+
+def test_a_disk_that_is_full_at_the_end(tmp_path, monkeypatch):
+    """what was there before stays whole, and a half file never gets the name of a finished one"""
+    from trackcheck import check, second
+    from trackcheck import report as pages
+
+    nobody = SimpleNamespace(voices=[], melody=[], drums=[], bass=[], keys=[], guitar=[])
+    usb = tones(tmp_path / "usb", "Anna.wav")
+    somebody = SimpleNamespace(voices=[setup_file.Track(usb / "Anna.wav", None, "voice", "Anna", "Anna.wav")], melody=[])
+    note = lambda: dict(who="Anna", song=0, state=1, len=1.0, a=1.0, b=2.0, target=69, off=40.0, part="voice")
+    results = lambda: pages.write_all(tmp_path, None, nobody, [], [], None, dict(one=1))
+    look = lambda: check._second_look(somebody, [{}], [note()], [[]], 0.0, tmp_path)
+    monkeypatch.setattr(second, "check", lambda new, *_: [(0, 0.0) for _ in new])
+    write = Path.write_text
+
+    def full(self, text, **more):
+        write(self, text[: len(text) // 2], **more)
+        raise OSError("No space left on device")
+
+    for name, job in (("results.json", results), ("second.json", look)):
+        for old in (None, "{}"):
+            if old:
+                (tmp_path / name).write_text(old, encoding="utf-8")
+            with monkeypatch.context() as m, pytest.raises(OSError, match="No space"):
+                m.setattr(Path, "write_text", full)
+                job()
+            assert not (tmp_path / name).exists() if old is None else (tmp_path / name).read_text(encoding="utf-8") == old
+        job()
+        assert len(json.loads((tmp_path / name).read_text(encoding="utf-8"))) == 1

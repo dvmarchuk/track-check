@@ -23,8 +23,11 @@ def sound(found, source, report):
 
 def stop_at_another(report, source, way=""):
     """before a check: last week's names and song times must not be used for another recording in the same folder"""
-    f = report / "results.json"
-    if f.is_file() and sound(setup_file.finished(report), source, report) == "all":
+    try:
+        found = setup_file.finished(report)
+    except (OSError, ValueError):  # none yet, or a run broke off while it was written: this run makes it again
+        return
+    if sound(found, source, report) == "all":
         raise SystemExit(
             f"Another recording is in {source} now, and the report in {report} belongs to the one before. "
             f"Give the new recording a folder of its own{way}.\n"

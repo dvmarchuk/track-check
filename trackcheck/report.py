@@ -871,5 +871,7 @@ def write_all(out, setup, src, songs, offsets, stream, found):
         done.append("instruments.html")
     if src.keys and charts(new(), out / "chords.html"):
         done.append("chords.html")
-    (out / "results.json").write_text(json.dumps(found, ensure_ascii=False, default=float, indent=1), encoding="utf-8")
+    part = out / "results.part"  # a run that breaks off here leaves no half file behind
+    part.write_text(json.dumps(found, ensure_ascii=False, default=float, indent=1), encoding="utf-8")
+    part.replace(out / "results.json")
     return done
