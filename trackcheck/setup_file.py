@@ -28,6 +28,7 @@ GUESS = [
 LOW = (r"cello|виолончел|\bviola|^(?!.*сакс).*\bальт\b|\btenor|\bbari(tone|sax|\b)|\bтенор|\bбаритон|trombone|тромбон|bassoon|фагот|"
        r"\bfr(ench)? ?horn|валторн|\bbass ?clarinet|\bбас кларнет")
 NOTHING = "Nothing came in here"
+BROKEN = "can't be read, because it is empty or broken. Copy it again or take it out of the folder."
 ASK = "# ? "  # a line above a track or a song: what to look at
 HEAD = """\
 # Fix this file, then run the same command again.
@@ -167,11 +168,13 @@ def channels(path):
         return 0
 
 
-def find_tracks(source):
-    """a folder of one file per track, or one file with many channels"""
+def find_tracks(source, broken=False):
+    """a folder of one file per track, or one file with many channels. Stops at a file that can't be read. broken: that one is a track like the others"""
     source = Path(source)
     if source.is_file():
-        n = audio.info(source)[2]
+        n = channels(source)
+        if not n:
+            raise SystemExit(f"{source.name} {BROKEN}")
         if n < 3:
             raise SystemExit(
                 f"{source.name} has {n} channel(s), so it is a finished mix. This check needs one track per "
@@ -179,13 +182,16 @@ def find_tracks(source):
             )
         return [Track(source, c, "voice", f"Channel {c + 1}", f"channel {c + 1}") for c in range(n)]
     out = by_file(source)
-    wide = [t.path.name for t in out if channels(t.path) > 2]
+    many = [channels(t.path) for t in out]
+    if not all(many) and not broken:
+        raise SystemExit("\n".join(f"{t.label} {BROKEN}" for t, n in zip(out, many) if not n))
+    wide = [t.path.name for t, n in zip(out, many) if n > 2]
     if len(wide) > 1:
         raise SystemExit(
             f"{len(wide)} files in {source} have many channels each: {', '.join(wide[:4])}. Only one such file can be read at a time. "
             "If they are parts of one recording, put them together into one file first. Then give that file."
         )
-    if len(out) == 1 and channels(out[0].path) > 1:  # one file with many channels, or a finished mix
+    if len(out) == 1 and many[0] > 1:  # one file with many channels, or a finished mix
         return find_tracks(out[0].path)
     return out
 

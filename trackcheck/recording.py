@@ -5,6 +5,8 @@ import re
 import numpy as np
 import soundfile as sf
 
+from .setup_file import BROKEN, channels
+
 NOTHING, FAINT, HOT = -65, -45, -3  # dB under the top of the file
 SOUNDS = 4  # seconds of sound make a microphone that was on, also in a long recording. One thump of a cable is much shorter
 CUT = 0.003  # a sound this strong that stops dead on exact zeros was cut off; a gate on the console fades out instead
@@ -85,12 +87,16 @@ def stereo(f, g):
 def check(tracks, last=()):
     """(facts about every track, what is wrong in plain words: [{name, bad, text, also}]). last: the names of the tracks in an earlier recording"""
     tracks = [t for t in tracks if t.role != "skip"]
+    broken = [t for t in tracks if not channels(t.path)]
+    tracks = [t for t in tracks if t not in broken]
     facts, sounds = zip(*(measure(t) for t in tracks)) if tracks else ((), ())
     out = []
 
     def say(name, bad, text, also=None):
         out.append(dict(name=name, bad=bad, text=text, also=also))
 
+    for t in broken:
+        say(t.name, True, f"{t.label} {BROKEN}")
     longest = max((f["length"] for f in facts), default=0)
     rates = [f["rate"] for f in facts]
     usual = max(set(rates), key=rates.count) if rates else 0
@@ -128,7 +134,7 @@ def check(tracks, last=()):
                     say(n, False, f"is the same sound as {m}. That is fine if the two are one instrument in stereo.", m)
                 else:
                     say(n, True, f"is the same sound as {m}. One of the two is on the wrong channel.", m)
-    names = {f["name"].casefold() for f in facts}
+    names = {x.casefold() for x in [f["name"] for f in facts] + [t.name for t in broken]}
     for n in last:
         if n.casefold() not in names:
             say(n, False, "was there last time and is missing now.")

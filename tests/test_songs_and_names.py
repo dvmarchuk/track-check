@@ -4,11 +4,13 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 import numpy as np
 import pytest
 import soundfile as sf
+from helpers import ROOT
 
 from trackcheck import audio, moved, one_step, recording, setup_file, songs, takes
 
@@ -902,3 +904,24 @@ def test_a_skipped_track_is_never_opened(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
     with pytest.raises(SystemExit, match="every track is set to skip"):
         analyze.main()
+
+
+def test_a_broken_file_in_a_new_recording(tmp_path, monkeypatch, capsys):
+    """it is named in one sentence. The one minute check still looks at the others"""
+    import analyze
+
+    usb, want = tones(tmp_path / "usb", "Anna.wav", "Ben.wav"), "Cara.wav can't be read, because it is empty or broken. Copy it again"
+    (usb / "Cara.wav").write_bytes(b"")
+    (usb / "Dan.wav").write_bytes(b"\0" * 5000)
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    for start in (analyze.main, lambda: takes.look(usb), lambda: setup_file.find_tracks(usb / "Cara.wav")):
+        with pytest.raises(SystemExit, match=want):
+            start()
+    assert not (tmp_path / "usb report" / "setup.txt").exists()
+    (usb / "Ben.wav").write_bytes((usb / "Anna.wav").read_bytes())
+    old = tones(tmp_path / "old", "Ben.wav", "Cara.wav", "Eve.wav")
+    (old / "Eve.wav").write_bytes(b"")
+    r = subprocess.run([sys.executable, str(ROOT / "check_recording.py"), str(usb), "--last", str(old)], capture_output=True, text=True, encoding="utf-8")
+    now = r.stdout.partition("Look at this:")[::2]
+    assert r.returncode == 1 and f"Cara: {want}" in now[0] and "Dan: Dan.wav can't" in now[0] and "Ben: is the same sound as Anna" in now[0], r
+    assert "Eve: was there last time" in now[1] and "Cara" not in now[1]
