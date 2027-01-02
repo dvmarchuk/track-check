@@ -296,7 +296,7 @@ def load(path, source, guesses=False):
 
 def in_time(setup):
     """stops at a song after the end of the recording: a typing mistake that would be checked as a silent song"""
-    end = max((audio.info(t.path)[0] for t in setup.tracks), default=0)
+    end = max((audio.info(t.path)[0] for t in setup.tracks if t.role != "skip"), default=0)  # a skipped file may be a broken one
     for s in setup.songs:
-        if s.start >= end:
+        if end and s.start >= end:
             raise SystemExit(f"setup.txt line {s.line}: this song starts at {clock(s.start)}, but the recording ends at {clock(end)}. Check the times.")

@@ -862,3 +862,43 @@ def test_files_that_were_missing_for_one_run(tmp_path):
         f.rename(usb / f.name)
     news, got = again()
     assert "Ann.wav = melody, Anna M" in got and "kept as setup.txt.before 4." in news and len(copies) == 4
+
+
+def analyzed(usb, tracks, songs, monkeypatch):
+    """runs analyze.py with this setup.txt until the notes would be read. Returns what it was going to check"""
+    import analyze
+
+    from trackcheck import check
+
+    conf, got = usb.with_name(f"{usb.name} report") / "setup.txt", []
+    conf.parent.mkdir(exist_ok=True)
+    conf.write_text("\n".join(["[tracks]", *tracks, "", "[songs]", *songs, ""]), encoding="utf-8")
+
+    def stop(setup, *_):
+        got.append(setup)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(check, "analyze", stop)
+        m.setattr(sys, "argv", ["analyze", str(usb)])
+        with pytest.raises(KeyboardInterrupt):
+            analyze.main()
+    return got[0]
+
+
+def test_a_skipped_track_is_never_opened(tmp_path, monkeypatch):
+    """analyze.py itself says to give a broken file the role skip. And a longer one that is skipped doesn't make the recording longer"""
+    import analyze
+
+    usb = tones(tmp_path / "usb", "Anna.wav")
+    (usb / "Spare.wav").write_bytes(b"")
+    channels(usb / "Click.wav", 440, seconds=40)
+    tracks = ["Anna.wav = voice, Anna", "Spare.wav = skip, Spare", "Click.wav = skip, Click"]
+    assert [t.role for t in analyzed(usb, tracks, ["0:00-0:12 One"], monkeypatch).tracks] == ["voice", "skip", "skip"]
+    with pytest.raises(SystemExit, match="line 7: this song starts at 0:20, but the recording ends at 0:12"):
+        analyzed(usb, tracks, ["0:20-0:40 One"], monkeypatch)
+    conf = tmp_path / "usb report" / "setup.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("voice", "skip"), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    with pytest.raises(SystemExit, match="every track is set to skip"):
+        analyze.main()
