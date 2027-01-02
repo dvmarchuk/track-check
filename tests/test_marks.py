@@ -100,6 +100,9 @@ def test_a_harmonic_taken_for_the_note_is_no_proof_that_it_was_off():
     low, right = np.full(60, -548.0), np.full(60, -50.0)
     assert second.verdict(-50, [low, low, right]) == (second.UNCLEAR, -50)
     assert second.verdict(-50, [right, right, right]) == (second.IS_OFF, -50)
+    # one that took it couldn't read the note, and the other two still can
+    assert second.verdict(-50, [right, low, right]) == second.verdict(-50, [right, right, low]) == (second.IS_OFF, -50)
+    assert second.verdict(-50, [low, right, right]) == (second.UNCLEAR, -50)
 
 
 def test_planted_off_notes_are_marked_and_no_good_one(demo):
