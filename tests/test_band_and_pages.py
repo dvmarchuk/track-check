@@ -536,6 +536,8 @@ def test_a_song_in_minor_is_called_minor(tmp_path, capsys):
     assert key(*[C, ("F", 5), G, Am, C] * 4) == "C"
     assert key(*[C, G, ("F", 5), C] * 4, Am) == "C"  # the last chord alone is not enough
     assert key(*[("F", 5), C, G, Am] * 8, Am) == "C"  # a round of four chords, and the last one rings
+    assert key(*[Am, ("F", 5), C, G] * 8, Am) == "Am"  # it starts there too
+    assert key(*[*[Am, ("Dm", 2), Am, ("E", 4)] * 2, *[C, G, ("F", 5), C] * 2] * 2, Am) == "Am"  # the chorus is in the major
     assert key(*[C, G, Am, ("F", 5)] * 10, *[("D", 2), ("A", 9), ("Bm", 11), ("G", 7)] * 4, *[("Bm", 11)] * 3) == "C then Bm"
 
 
