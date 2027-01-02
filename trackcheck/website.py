@@ -149,6 +149,7 @@ class Site:
         self.title, self.password = "Our recordings", "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(3))
         self.services, self.links, self.languages, self.added, self.days = [], {}, "English", {}, None
         self.gone = set()  # services that were deleted in this run, until put_away()
+        self.news = [[], []]  # people with a new link and services that were deleted, until the pages say so: see catch_up()
         self.remarks = defaultdict(list)  # lines of site.txt with a # in front, by their part: somebody's own words, or a service that is switched off
         self.copied = set()  # notes.txt and answers.txt, once they were changed in this run: see rewrite()
         self.conf, self.kept = self.folder / "site.txt", self.folder / "cache" / "links"
@@ -617,6 +618,7 @@ def build(site, say=print):
     held = {s["id"]: [row(u) for u in q] for s, q in zip(data, notes)}  # for recount(). Never a part of data, because that goes into the pages
     state = dict(people=people, ids=ids, held=held, low=low, data=data, drums=drums, at={n: site.person(n) for n in people})
     state["origin"] = {site.id(r): origin(r, json.loads((r / "results.json").read_text(encoding="utf-8"))) for _, r in site.services}  # for another()
+    state["begun"] = site.news  # until the pages are written and the old ones are gone: see catch_up()
     put_away(site)
     follow(site, state, say)
     for name, i in ids.items():
@@ -632,6 +634,7 @@ def build(site, say=print):
         if any((site.up / "p" / k).is_dir() for k in was - {site.person(n)}):
             say(f"  An old link of {n} stopped working. Send them the one that is on the leader's page now.")
     clean(site)
+    done(site)
     return people
 
 
@@ -757,14 +760,30 @@ def follow(site, new=None, say=print):
     return True
 
 
+def halfway(site):
+    """did the last change of the upload folder stop before its end?"""
+    f = site.folder / "cache" / "state"
+    return f.is_file() and "begun" in json.loads(f.read_text(encoding="utf-8"))
+
+
+def done(site):
+    """everything that cache/state says is in the upload folder now, and nothing else"""
+    f = site.folder / "cache" / "state"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    replace(f, json.dumps({k: v for k, v in state.items() if k != "begun"}, ensure_ascii=False))
+
+
 def catch_up(site):
     """What site.txt asks for and needs no tracks. It comes before build(), which stops when the tracks of any service are away: services that
-    were taken off leave the upload folder, and so do the old page and sounds of people with a new link. Returns these people, or None
-    when it can't be done, because nothing is known from the last time"""
+    were taken off leave the upload folder, and so do the old page and sounds of people with a new link. Returns these people and these
+    services, or None when it can't be done, because nothing is known from the last time.
+    site.txt is saved first: when this stops halfway, for a full disk or a file that is opened in this moment, the next run goes on from
+    there, whatever it was started for. "begun" in cache/state says that the pages and sounds may still be the old ones, and whose they are"""
     f, home = site.folder / "cache" / "state", site.up / "p"
     if not (f.is_file() and all((site.up / d).is_dir() for d in ("a", "c", "p", "r"))):
         return None
     state = json.loads(f.read_text(encoding="utf-8"))
+    begun = state.pop("begun", None)
     was, known = state["data"], {s["id"] for s in state["data"]}
     on = {site.id(r) if site.id(r) in known else a for a, r in site.services}  # by its name only when its report was moved to another folder
     data = [s for s in was if {s["label"], s["id"]} & on]
@@ -786,9 +805,12 @@ def catch_up(site):
                 del t["then"]
     ids, at = leader_notes.ids_of(state), state.get("at", {})  # sites from before don't have it
     moved = [n for n in ids if (at[n] != site.person(n) if n in at else not (home / site.person(n)).is_dir())]
-    if not moved and len(data) == len(was):
-        return []
+    off = [s["label"] for s in was if s not in data]
+    if not moved and not off and begun is None:
+        return [], []
     free(files(site))
+    put_away(site)
+    site.save()
 
     def move(file, name):
         """whoever had the old page knows the address of this file. build() cuts it once more, at the address that stays"""
@@ -796,31 +818,32 @@ def catch_up(site):
         new = site.key("moved", file, site.person(name))
         for a, b in ((site.up / file, Path(old).suffix), (site.folder / "cache" / f"{Path(old).stem}.json", ".json")):
             if a.exists():
-                a.replace(a.with_name(new + b))
+                patient(lambda a=a, b=b: a.replace(a.with_name(new + b)))
         return f"{d}/{new}{Path(old).suffix}"
 
     for n in moved:
         if n in at and (home / at[n]).is_dir():  # with the practice pages
             shutil.rmtree(home / site.person(n), ignore_errors=True)
-            (home / at[n]).rename(home / site.person(n))
+            patient(lambda n=n: (home / at[n]).rename(home / site.person(n)))
         for t in (t for t in tracks if t["who"] == ids[n]):
             t["file"] = move(t["file"], n)
             if "tune" in t:
                 t["tune"] = {k: [move(c, n) for c in pair] for k, pair in t["tune"].items()}
     state["at"] = {n: site.person(n) for n in ids}
-    replace(f, json.dumps(state, ensure_ascii=False))
+    moved, off = ([*now, *(a for a in before if a not in now)] for now, before in zip((moved, off), begun or ([], [])))
+    replace(f, json.dumps(dict(state, begun=[moved, off]), ensure_ascii=False))
     write(site, lambda *a: None)
     clean(site)
-    return moved
+    done(site)
+    return [n for n in moved if n in ids], off
 
 
 def empty(site):
     """the last service is off the site: nothing of it may stay in the upload folder"""
-    free(files(site))
     put_away(site)
     for d in ("a", "c", "p", "r"):
         shutil.rmtree(site.up / d, ignore_errors=True)
-    for f in (site.up / "index.html", site.folder / "Open on this computer.html", *(site.folder / "cache").glob("*")):
+    for f in (site.folder / "Open on this computer.html", *(site.folder / "cache").glob("*"), site.up / "index.html"):  # the last one tells that it was online
         f.unlink(missing_ok=True)
 
 
@@ -924,14 +947,14 @@ def clean(site):
     practice = {t["practice"][1] for t in tracks if "practice" in t}
     for p in (site.up / "p").glob("*/*.html"):
         if p.name not in practice | {"index.html"}:
-            p.unlink()
+            patient(p.unlink)
     for p in [*(site.up / "a").iterdir(), *(site.up / "c").iterdir()]:
         if f"{p.parent.name}/{p.name}" not in keep | clips and p.name != "index.html":
-            p.unlink()
+            patient(p.unlink)
     for p in (site.folder / "cache").glob("*.json"):
         if f"a/{p.stem}.m4a" not in keep:
-            p.unlink()
+            patient(p.unlink)
     for d, used in (("p", pages), ("r", reports)):
         for p in (site.up / d).iterdir():
             if p.name not in used | {"index.html"}:
-                shutil.rmtree(p) if p.is_dir() else p.unlink()  # a Mac leaves files of its own in folders
+                patient(lambda p=p: shutil.rmtree(p) if p.is_dir() else p.unlink())  # a Mac leaves files of its own in folders

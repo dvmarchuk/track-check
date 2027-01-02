@@ -164,6 +164,7 @@ Note for @n, at @t = Заметка: $1, $2
 Breathe before this line = Вдох перед этой строкой
 Save = Сохранить
 Saving = Сохраняется
+Saved = Сохранено
 Cancel = Отмена
 Only @n and the leaders can see it. = Её видят только $1 и руководители.
 This did not go through. = Не отправилось.

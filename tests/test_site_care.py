@@ -532,7 +532,7 @@ def test_a_dead_link_of_a_name_from_a_mac_stays_dead(week):
     (site.up / "p" / site.person("Anna")).rename(site.up / "p" / was)
     site.conf.write_text(site.conf.read_text(encoding="utf-8").replace("Anna = 1", f"{mac} = 2"), encoding="utf-8")
     site = website.Site(home)
-    assert website.catch_up(site) == [one]
+    assert website.catch_up(site) == ([one], [])
     assert {p.name for p in (site.up / "p").iterdir()} == {"index.html", site.key("person", one, 2), *map(site.person, ("Ben", "Cara"))}
     assert not {dead, was} & {p.name for p in (site.up / "p").iterdir()}
 
@@ -1170,7 +1170,7 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
             del state["held"]
             f.write_text(json.dumps(state), encoding="utf-8")
         s.take_off([day])
-        assert website.catch_up(s) == [] and len(json.loads(f.read_text(encoding="utf-8")).get("held", {})) == kept
+        assert website.catch_up(s) == ([], [day]) and len(json.loads(f.read_text(encoding="utf-8")).get("held", {})) == kept
         assert late(shown())["fair"]["people"][ben]["k"] == 2
 
 
@@ -1683,7 +1683,7 @@ def test_a_page_that_stayed_open_while_songs_were_corrected_writes_nothing(desk)
         status, said = ask(note("Ben"), write=old["write"])
         assert status == 403 and json.loads(said)["error"] == leader_notes.OLD
     js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
-    assert "JSON.stringify({...q,made:D.made})" in js and "if(!r.ok)throw Error(b.error)" in js
+    assert "JSON.stringify({...q,made:D.made})" in js and "if(!r.ok)throw Object.assign(Error(b.error),{saved:b.saved})" in js
     russian = (ROOT / "trackcheck" / "russian.txt").read_text(encoding="utf-8")
     assert all(f"\n{q.rstrip('.')}. = " in russian for q in re.split(r"(?<=\.) ", leader_notes.OLD))
 
@@ -1857,7 +1857,7 @@ def test_a_file_that_is_opened_halfway(two, make, monkeypatch):
         raise PermissionError(13, "Access is denied", str(site.conf))
 
     monkeypatch.setattr(website.Site, "save", refuse)
-    with pytest.raises(SystemExit, match=r"(?s)site\.txt can't be opened.*It stopped halfway, so put nothing online before that is done"):
+    with pytest.raises(SystemExit, match=r"(?s)site\.txt can't be opened.*It stopped halfway, so put nothing online before this has run"):
         make("--site", home, "--new-link", "Ben")
     monkeypatch.setattr(website.Site, "save", save)
     make("--site", home, "--new-link", "Ben")
@@ -1865,6 +1865,69 @@ def test_a_file_that_is_opened_halfway(two, make, monkeypatch):
         now = pages(home)["Ben"]
         assert now[0] != old[0] and not sounds(old[1]) & on_disk(home) and website.Site(home).links["Ben"] == 2
         make("--site", home)
+
+
+def once(monkeypatch, name):
+    """a file is opened in the moment when website.py comes to this step, and closed again after the program has stopped"""
+    real = getattr(website, name)
+
+    def refuse(*a, **k):
+        monkeypatch.setattr(website, name, real)
+        raise PermissionError(13, "Access is denied", "index.html")
+
+    monkeypatch.setattr(website, name, refuse)
+
+
+@pytest.mark.parametrize("step", ("write", "clean", "done"))
+@pytest.mark.parametrize("again", (True, False))
+def test_what_stopped_halfway_is_done_by_the_next_run(two, make, monkeypatch, step, again):
+    """also when the tracks are away by then. It said that the sounds were deleted, and all of them were there; the old link came back"""
+    home = two / "recordings site"
+    old = pages(home)["Ben"]
+    gone = sounds(old[1]) | sounds(dict(data=[s for s in leads(home)["data"] if s["label"] == "next"]))
+    due(home, "next")
+    (two / "week").rename(two / "away")
+    more = ["--delete-old", "--new-link", "Ben"]
+    once(monkeypatch, step)
+    with pytest.raises(SystemExit, match="(?s)index.html can't be opened.*It stopped halfway, so put nothing online before this has run to its end"):
+        make("--site", home, *more)
+    with pytest.raises(SystemExit, match=r"(?s)Deleted from the upload folder all the same: next\..*a new one is there, for: Ben\."):
+        make("--site", home, *more * again)
+    (two / "away").rename(two / "week")
+    for _ in range(2):
+        assert not gone & on_disk(home) and [s["label"] for s in leads(home)["data"]] == ["week"]
+        assert pages(home)["Ben"][0] != old[0] and not (home / "upload" / "p" / old[0]).exists()
+        make("--site", home)
+    assert "begun" not in json.loads((home / "cache" / "state").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("step", ("write", "clean"))
+def test_halfway_when_the_last_time_is_not_known(two, make, monkeypatch, step):
+    """it said that nothing was deleted yet and that the old link still works"""
+    home = two / "recordings site"
+    old = pages(home)["Ben"]
+    due(home, "week")
+    (home / "cache" / "state").unlink()
+    once(monkeypatch, step)
+    with pytest.raises(SystemExit) as e:
+        make("--site", home, "--delete-old", "--new-link", "Ben")
+    assert "It stopped halfway" in str(e.value) and "yet" not in str(e.value) and "still" not in str(e.value)
+    said = make("--site", home)
+    assert "New link for:          Ben." in said and "Deleted from the site: week." in said
+    assert pages(home)["Ben"][0] != old[0] and not sounds(old[1]) & on_disk(home) and [s["label"] for s in leads(home)["data"]] == ["next"]
+
+
+def test_the_last_service_was_deleted_before_a_file_was_opened(week, hold, make, monkeypatch):
+    """it said that nothing was deleted yet"""
+    home, real = week / "recordings site", website.empty
+    due(home, "week")
+    monkeypatch.setattr(website, "empty", lambda site: hold("Open on this computer.html") or real(site))
+    with pytest.raises(SystemExit) as e:
+        make("--site", home, "--delete-old")
+    assert "Open on this computer.html can't be opened" in str(e.value) and "Nothing was deleted" not in str(e.value)
+    monkeypatch.setattr(website, "empty", real)
+    hold(None)
+    assert "Every service is deleted" in make("--site", home) and on_disk(home) == {"robots.txt"}
 
 
 def test_the_last_service_is_not_called_deleted_while_a_sound_of_it_is_open(week, hold, make):
@@ -1923,7 +1986,7 @@ def test_a_note_while_the_file_is_open_in_another_program(desk, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(leader_notes, "add", add)
         status, said = ask(note("Ben"))
-    assert status == 400 and "notes.txt can't be opened" in json.loads(said)["error"] and "Close it there and save again." in said
+    assert status == 400 and "notes.txt can't be opened" in json.loads(said)["error"] and "Close it there and save again." in said and json.loads(said)["saved"] is False
 
     def locked(*_):
         raise PermissionError(13, "Permission denied", str(home / "upload" / "index.html"))
@@ -1931,7 +1994,7 @@ def test_a_note_while_the_file_is_open_in_another_program(desk, monkeypatch):
     with monkeypatch.context() as m:  # the note was there twice after the second try
         m.setattr(website_page, "locked", locked)
         status, said = ask(note("Ben"))
-        assert status == 400 and "It is saved, only the pages are not made again yet. " in said and "index.html can't be opened" in said
+        assert status == 400 and json.loads(said)["saved"] is True and "It is saved, only the pages are not made again yet. " in said and "index.html can't be opened" in said
         assert "save again" not in said and "Close it there and load this page again." in said
         status, said = ask()
         assert status == 400 and "index.html can't be opened" in said and "Close it there and load this page again." in said

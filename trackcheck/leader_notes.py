@@ -252,7 +252,7 @@ def server(site, write, port=0):
                 self.say(400, dict(error=str(e)))
             except PermissionError as e:
                 but = f"It is saved, only the pages are not made again yet. {busy(e, 'load this page again')}"
-                self.say(400, dict(error=but if saved else busy(e, "save again")))  # a second try would write the note twice
+                self.say(400, dict(error=but if saved else busy(e, "save again"), saved=saved))  # a second try would write the note twice
 
     class Server(http.server.ThreadingHTTPServer):
         allow_reuse_address = os.name != "nt"  # there it lets a second site share the address of the first one, and the browser shows the wrong one

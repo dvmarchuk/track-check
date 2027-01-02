@@ -96,21 +96,25 @@ def main():
     gone = take_off(site, a.delete_old)
     if gone or a.new_link:  # catch_up() looks too, but not when nothing is known from the last time
         website.free(website.files(site))
+    halfway = "It stopped halfway, so put nothing online before this has run to its end."
     try:
-        moved = website.catch_up(site)
-        if moved is not None:
+        moved, off = website.catch_up(site) or (None, [])
+        if gone and moved is not None:  # also a service that was in site.txt and never in the upload folder
             website.put_away(site)
-        wait = moved is None and not first and (gone or a.new_link)  # site.txt says it only when it is done, so that it isn't forgotten
-        if moved or gone and not wait:
             site.save()
     except PermissionError as e:  # opened in this very moment
-        raise SystemExit(f"{busy(e)}\nIt stopped halfway, so put nothing online before that is done.") from None
+        raise SystemExit(f"{busy(e)}\n{halfway}") from None
+    gone += [label for label in off if label not in gone]  # by hand in site.txt, or by the last run, which stopped halfway
+    wait = moved is None and not first and (gone or a.new_link)  # site.txt says it only when it is done, so that it isn't forgotten
+    site.news = [[a.new_link] * bool(a.new_link) if moved is None else moved, gone]
     report, fresh = Path(a.report).expanduser().resolve() if a.report else None, None
     if report and (report not in was or report in [r for _, r in site.services]):  # not the one that was deleted just now
         fresh = site.add(report, a.label)
     before = website.from_before(site, fresh) if fresh else 0
     if not site.services:
         had = gone or (site.up / "index.html").is_file()  # a site that only has its folder never was online
+        if moved is None:
+            website.free(website.files(site))
         website.empty(site)
         site.links = links
         site.save()
@@ -130,7 +134,9 @@ def main():
         people = website.build(site)
     except BaseException as e:  # a full disk and Ctrl+C too
         e = SystemExit(busy(e)) if isinstance(e, PermissionError) else e
-        last = stopped(a.new_link, gone, moved)
+        last = halfway if website.halfway(site) else stopped(a.new_link, gone, moved)
+        if wait and last == halfway:  # then the next run goes on from here
+            site.save()
         if not last:
             raise e
         if not isinstance(e, SystemExit):
