@@ -2,6 +2,7 @@
 """Makes a private site from finished reports: the leader hears everyone, each person hears only themselves. See README.md."""
 
 import argparse
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -65,7 +66,7 @@ def main():
     p.add_argument("--permission", action="store_true", help="write a text to ask people first, in English and Russian, and stop")
     p.add_argument("--delete-old", action="store_true", help="delete what is due without asking (only with \"delete after\" in site.txt)")
     a = p.parse_args()
-    from trackcheck import leader_notes, permission, setup_file, website
+    from trackcheck import busy, leader_notes, permission, setup_file, website
 
     if not a.report and not a.site:
         p.error("give a report folder, or --site with the folder of a site you made before")
@@ -93,7 +94,10 @@ def main():
         a.new_link = setup_file.nfc(a.new_link.strip())
         site.links[a.new_link] = site.number(a.new_link) + 1
     gone = take_off(site, a.delete_old)
-    moved = website.catch_up(site)
+    try:
+        moved = website.catch_up(site)
+    except PermissionError as e:
+        raise SystemExit(f"{busy(e)}\nNothing was deleted yet, and no link was changed.") from None
     if moved is not None:
         website.put_away(site)
     wait = moved is None and not first and (gone or a.new_link)  # site.txt says it only when it is done, so that it isn't forgotten
@@ -123,9 +127,10 @@ def main():
             site.save()
         people = website.build(site)
     except BaseException as e:  # a full disk and Ctrl+C too
+        e = SystemExit(busy(e)) if isinstance(e, PermissionError) else e
         last = stopped(a.new_link, gone, moved)
         if not last:
-            raise
+            raise e
         if not isinstance(e, SystemExit):
             traceback.print_exc()
         raise SystemExit(f"{e}\n\n{last}".strip()) from None
@@ -148,9 +153,10 @@ def main():
     print(f"  Look at it here:       {folder / 'Open on this computer.html'}")
     print(f"  Put this online:       {site.up}")
     print(f"  The leader's password: {site.password}   (change it in site.txt)")
+    python = "venv\\Scripts\\python" if os.name == "nt" else "venv/bin/python"
     if first:
-        print(f'  Ask everyone first:    make_site.py --site "{folder}" --permission   writes a text for that')
-    print(f'  The next service:      new_service.py "folder on the USB drive" --site "{folder}" --label "its day"')
+        print(f'  Ask everyone first:    {python} make_site.py --site "{folder}" --permission   writes a text for that')
+    print(f'  The next service:      {python} new_service.py "folder on the USB drive" --site "{folder}" --label "its day"')
     if fresh and len(site.services) > 1:
         print(f"  Latest service:        {fresh}. It is new and on top, and the pages compare it with the one under it.")
         print("                         If it is older, move its line down under [services] in site.txt and run make_site.py again.")
@@ -174,4 +180,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from trackcheck import run
+
+    sys.exit(run(main))

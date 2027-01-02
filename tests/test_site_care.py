@@ -5,9 +5,11 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -17,6 +19,7 @@ import pytest
 import soundfile as sf
 
 import make_site
+import trackcheck
 from helpers import ROOT, unlock
 from trackcheck import answers, leader_notes, permission, practice_page, setup_file, takes, unchanged, website, website_page
 from trackcheck.check import Sources
@@ -1730,3 +1733,198 @@ def test_the_leaders_own_words_in_the_text_to_ask_people_stay(tmp_path, capsys):
     said = capsys.readouterr().out.splitlines()
     assert len(said) == 2 and "Ask first, English.txt.before 3 and Ask first, Russian.txt.before 2." in said[1]
     assert all("30" in f.read_text(encoding="utf-8") for f in (english, russian)) and len([*tmp_path.iterdir()]) == 7
+
+
+# ---- files that another program has open -----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def hold(monkeypatch):
+    """hold(file): another program has it open, and this is what Windows says to who wants to rename, write over or delete it. hold(None): closed again"""
+    at, real = [None], {n: getattr(os, n) for n in ("rename", "replace", "unlink")}
+
+    def refuse(n):
+        def do(*a, **k):
+            if at[0] in [Path(f).name for f in a]:
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process", str(a[0]), None, *map(str, a[1:]))
+            return real[n](*a, **k)
+
+        return do
+
+    for n in real:
+        monkeypatch.setattr(os, n, refuse(n))
+    monkeypatch.setattr(website.time, "sleep", lambda _: None)
+    return lambda file: at.__setitem__(0, file and Path(file).name)
+
+
+@pytest.fixture
+def make(monkeypatch, capsys):
+    """make_site.py in this process, because hold() doesn't reach another one. Returns what it printed"""
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["make_site.py", *map(str, args)])
+        capsys.readouterr()
+        trackcheck.run(make_site.main)
+        return capsys.readouterr().out
+
+    return run
+
+
+def test_notes_move_once_when_the_answers_were_open_in_another_program(tmp_path, hold):
+    """notes.txt was written already, and the next run moved every note once more, to a wrong moment"""
+    s, rows = first_week(tmp_path)
+    noted(tmp_path / "band", ONE, "0:01-0:12 One")
+    for busy in ("answers.txt", "state"):
+        hold(busy)
+        with pytest.raises(PermissionError):
+            website.build(s, lambda *a: None)
+        assert both(s.folder) == rows
+    hold(None)
+    s = website.Site(s.folder)
+    for _ in range(2):
+        website.build(s, lambda *a: None)
+        assert "January 6 | One | Anna | 0:00.5 | You were late here" in both(s.folder)
+    assert (s.folder / "notes.txt.before").read_text(encoding="utf-8").splitlines() == rows[:1]
+    assert by_service(s.folder, "Anna")["January 6"][:3] == (0, [(0.5, "You were late here")], ["no"])
+
+
+def test_a_new_name_waits_for_the_program_that_has_site_txt_open(two, hold, make):
+    """the day a service was added was lost, so it stayed online for longer than the people were told"""
+    home = two / "recordings site"
+    write_to_ben(home)
+    make("--site", home)
+    was = by_service(home)
+    by_hand(home, week="January 6")
+    before = everything(home)
+    hold("site.txt")
+    with pytest.raises(SystemExit, match=r"site\.txt can't be opened or changed\. Most likely another program has it open\. Close it there and run the same command again"):
+        make("--site", home)
+    assert everything(home) == before
+    hold(None)
+    make("--site", home)
+    assert by_service(home) == {"January 6": was["week"], "next": was["next"]}
+
+
+def test_no_link_is_half_changed_while_a_sound_is_open(two, hold, make):
+    """the old link was back after the next ordinary run, and nobody had said so"""
+    home = two / "recordings site"
+    make("--site", home)
+    old, before = pages(home), everything(home)
+    hold(sorted(sounds(old["Ben"][1]))[-1])
+    with pytest.raises(SystemExit, match=r"(?s)Close it there and run the same command again\.\nNothing was deleted yet, and no link was changed"):
+        make("--site", home, "--new-link", "Ben")
+    due(home, "week")
+    with pytest.raises(SystemExit, match="Nothing was deleted yet"):
+        make("--site", home, "--delete-old")
+    conf = home / "site.txt"
+    conf.write_text(re.sub(r"(?m)^(week = )\d{4}-.*$", rf"\g<1>{date.today()}", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    now = everything(home)
+    assert {f for f in now if now[f][1] != before[f][1]} == {"site.txt"} and set(now) == set(before)
+    hold(None)
+    said = make("--site", home, "--new-link", "Ben")
+    assert pages(home)["Ben"][0] != old["Ben"][0] and not sounds(old["Ben"][1]) & on_disk(home)
+    assert ("venv\\Scripts\\python" if os.name == "nt" else "venv/bin/python") + " new_service.py" in said
+
+
+def test_the_last_service_is_not_called_deleted_while_a_sound_of_it_is_open(week, hold, make):
+    home = week / "recordings site"
+    conf, sound = home / "site.txt", next((home / "upload" / "a").glob("*.m4a"))
+    conf.write_text(re.sub(rf"(?m)^week = {FOLDER}.*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    hold(sound)
+    with pytest.raises(SystemExit, match="Nothing was deleted yet"):
+        make("--site", home)
+    (home / "cache" / "state").unlink()
+    with pytest.raises(SystemExit, match=f"{sound.stem}.* another program has it open"):
+        make("--site", home)
+    hold(None)
+    assert "Every service is deleted" in make("--site", home) and on_disk(home) == {"robots.txt"}
+
+
+def test_a_folder_that_was_typed_with_other_capitals(tmp_path):
+    """for Windows it is the same folder, and the notes stayed with the old name"""
+
+    class Typed(type(Path())):
+        __eq__ = lambda a, b: str(a).lower() == str(b).lower()
+        __hash__ = lambda a: hash(str(a).lower())
+
+    s = website.Site(tmp_path / "site")
+    report = empty_report(tmp_path / "week report").resolve()
+    s.services = [("week", Typed(report.parent / "WEEK report"))]
+    was = s.id(s.services[0][1])
+    s.add(report, "January 6")
+    assert [a for a, _ in s.services] == ["January 6"] and s.id(s.services[0][1]) == was
+
+
+def test_a_folder_in_quotes_in_site_txt(tmp_path):
+    """Windows copies a path with quotes around it"""
+    s = website.Site(tmp_path / "site")
+    report = empty_report(tmp_path / "a = b report").resolve()
+    s.add(report, "January 6")
+    s.save()
+    s.conf.write_text(s.conf.read_text(encoding="utf-8").replace(f"{report}", f'"{report}"'), encoding="utf-8")
+    assert f'= "{report}"\n' in s.conf.read_text(encoding="utf-8")
+    assert website.Site(s.folder).services == [("January 6", report)]
+
+
+def test_a_note_while_the_file_is_open_in_another_program(desk, monkeypatch):
+    """the page asked whether the program was still running"""
+    home, ask, note = desk
+
+    def add(*_):
+        raise PermissionError(13, "Permission denied", str(home / "notes.txt"))
+
+    monkeypatch.setattr(leader_notes, "add", add)
+    status, said = ask(note("Ben"))
+    assert status == 400 and "notes.txt can't be opened" in json.loads(said)["error"] and "Close it there and save again." in said
+
+
+@pytest.fixture
+def served(week):
+    """the page with the notes, as the browser sees it: (the folder of the site, the server, get)"""
+    home = week / "recordings site"
+    h = leader_notes.server(website.Site(home), website.write)
+    threading.Thread(target=h.serve_forever, daemon=True).start()
+
+    def get(path, **more):
+        s = socket.create_connection(("127.0.0.1", h.server_port), timeout=20)
+        head = {"Host": f"127.0.0.1:{h.server_port}", "Connection": "close", **more}
+        s.sendall("\r\n".join([f"GET {path} HTTP/1.1", *(f"{k}: {v}" for k, v in head.items()), "", ""]).encode())
+        return s
+
+    yield home, h, get
+    h.shutdown()
+    h.server_close()
+
+
+def in_use(file):
+    """does this program have it open? A Mac doesn't say"""
+    if os.name != "nt":
+        return any(os.path.realpath(f"/proc/self/fd/{n}") == str(file) for n in (os.listdir("/proc/self/fd") if Path("/proc/self/fd").is_dir() else ()))
+    try:
+        os.rename(file, file)
+    except PermissionError:
+        return True
+
+
+@pytest.mark.parametrize("more", ({}, {"Range": "bytes=5-"}))
+def test_a_sound_is_closed_before_it_is_sent(served, more):
+    """a player that is paused doesn't take all of it, and Windows deletes no file that is open"""
+    home, _, get = served
+    sound, x = (home / "upload" / "a" / "long.m4a").resolve(), np.random.default_rng(1).bytes(40_000_000)
+    sound.write_bytes(x)
+    with get("/upload/a/long.m4a", **more) as s:
+        got = s.recv(1000)
+        time.sleep(0.5)
+        assert got and not in_use(sound)
+        while b := s.recv(1 << 20):
+            got += b
+    head, _, body = got.partition(b"\r\n\r\n")
+    assert body == x[5 if more else 0 :] and (b" 206 " if more else b" 200 ") in head and b"Content-Type: audio/mp4" in head
+    assert (b"Content-Range: bytes 5-39999999/40000000" in head) == bool(more)
+
+
+def test_two_sites_are_not_open_at_one_address(served):
+    """Windows lets a second program have the same one, and the browser showed the first site"""
+    home, h, _ = served
+    with pytest.raises(OSError):
+        leader_notes.server(website.Site(home), website.write, h.server_port)

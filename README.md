@@ -48,6 +48,8 @@ Windows:
     venv\Scripts\pip install -r requirements.txt
     venv\Scripts\python analyze.py --demo
 
+On Windows, also type `venv\Scripts\python` wherever it says `venv/bin/python` below, and `venv\Scripts\pip` for `venv/bin/pip`.
+
 `--demo` makes a small computer-made recording with mistakes put in on purpose and checks it, so you can see the pages before
 you have a recording. They land in `demo/report`.
 

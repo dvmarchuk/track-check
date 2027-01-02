@@ -108,7 +108,7 @@ def clips(out, songs, found, rate):
     folder `in tune` and puts their names into the note as u["clips"]. songs: what check.analyze gave, in the order of the voices.
     """
     shutil.rmtree(out / "in tune", ignore_errors=True)
-    (out / "in tune").mkdir(parents=True)
+    (out / "in tune").mkdir(parents=True, exist_ok=True)  # it is still there when a player has one of them open
     for u in found["voice_notes"]:
         u.pop("clips", None)
     who = found["tracks"]

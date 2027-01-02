@@ -88,4 +88,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from trackcheck import run
+
+    sys.exit(run(main))

@@ -8,12 +8,13 @@ serve() opens the leader's page on this computer with a button to write notes. I
 import hashlib
 import http.server
 import json
+import os
 import re
 import secrets
 import threading
 from pathlib import Path
 
-from . import website_page
+from . import busy, website_page
 from .setup_file import nfc, typed
 
 LONGEST = 500
@@ -193,17 +194,18 @@ def server(site, write, port=0):
                 return self.send_error(404)
             part = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
             size = file.stat().st_size
-            if not part or int(part[1]) >= size:
-                return super().do_GET()
-            a, b = int(part[1]), min(int(part[2] or size - 1), size - 1)
-            self.send_response(206)
-            self.send_header("Content-Type", self.guess_type(str(file)))
-            self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
-            self.send_header("Content-Length", str(b - a + 1))
-            self.end_headers()
-            with file.open("rb") as f:
+            part = part if part and int(part[1]) < size else None
+            a, b = (int(part[1]), min(int(part[2] or size - 1), size - 1)) if part else (0, size - 1)
+            with file.open("rb") as f:  # closed before it is sent: a player that is paused doesn't take it all, and Windows deletes no open file
                 f.seek(a)
-                self.wfile.write(f.read(b - a + 1))
+                sound = f.read(b - a + 1)
+            self.send_response(206 if part else 200)
+            self.send_header("Content-Type", self.guess_type(str(file)))
+            if part:
+                self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            self.send_header("Content-Length", str(len(sound)))
+            self.end_headers()
+            self.wfile.write(sound)
 
         def do_HEAD(self):
             self.send_error(405)
@@ -245,8 +247,13 @@ def server(site, write, port=0):
                 self.say(400, dict(error=str(e) if type(e) is ValueError else "Not understood."))
             except SystemExit as e:  # a line in site.txt is wrong
                 self.say(400, dict(error=str(e)))
+            except PermissionError as e:
+                self.say(400, dict(error=busy(e, "save again")))
 
-    return http.server.ThreadingHTTPServer(("127.0.0.1", port), Desk)
+    class Server(http.server.ThreadingHTTPServer):
+        allow_reuse_address = os.name != "nt"  # there it lets a second site share the address of the first one, and the browser shows the wrong one
+
+    return Server(("127.0.0.1", port), Desk)
 
 
 def serve(site, write):

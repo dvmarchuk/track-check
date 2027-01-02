@@ -91,7 +91,7 @@ def main():
     say(5, "Online")
     up, vercel = website.Site(site).up, shutil.which("vercel")
     if a.online and vercel:
-        return subprocess.run([vercel, "deploy", "--prod", "--yes"], cwd=up).returncode
+        return subprocess.run([vercel, "deploy", "--prod", "--yes", "--cwd", str(up)], cwd=up).returncode
     if a.online:
         print("  The vercel program is not installed, so this last step is yours.")
     print(f"  Look at the pages first. Then drop this folder on your host (README, \"Put it online\"):\n  {up}")
@@ -104,4 +104,6 @@ def run(script, *args):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from trackcheck import run as start
+
+    sys.exit(start(main))

@@ -323,7 +323,7 @@ def load(path, source, guesses=False, mix=True):
             if s.songs[-1].end - s.songs[-1].start < 10:
                 raise SystemExit(f"setup.txt line {n}: this song is shorter than 10 seconds. Check the times.")
         elif part == "stream":
-            p = Path(line).expanduser()
+            p = Path(line.strip('"')).expanduser()  # Windows puts quotes around a path that is copied
             p = p if p.is_absolute() else (source if source.is_dir() else source.parent) / p
             if mix and not p.is_file():
                 raise SystemExit(f"setup.txt line {n}: the stream file is not there: {p}")

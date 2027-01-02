@@ -21,6 +21,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 import unicodedata
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -64,7 +65,21 @@ def replace(file, text):
     part = file.with_name(file.name + ".part")
     part.write_text(text, encoding="utf-8")
     os.chmod(part, 0o600)
-    part.replace(file)
+    for wait in (0.1, 0.3, 0.6, 1, 0):
+        try:
+            return part.replace(file)
+        except PermissionError:  # on Windows while another program has it open, and a virus scanner has it only for a moment
+            if not wait:
+                part.unlink(missing_ok=True)
+                raise
+            time.sleep(wait)
+
+
+def free(files):
+    """stops before anything is changed when another program has one of these files open: Windows lets nobody rename or delete it then"""
+    for f in files:
+        if f.is_file():
+            os.rename(f, f)  # refused there, and does nothing elsewhere
 
 
 hide = lambda name: "\\" + name if re.match(r"\\*#", name) else name  # a line in site.txt that starts with # is a comment
@@ -73,7 +88,7 @@ hide = lambda name: "\\" + name if re.match(r"\\*#", name) else name  # a line i
 def halves(line, path):
     """a line of site.txt in two. " = " may be in a name, and in the path of a report too: that one begins at the top of the disk"""
     at = [m.start() for m in re.finditer("(?= = )", line)]
-    top = [k for k in at if path and (line[k + 3 :].startswith(("~/", "~\\")) or Path(line[k + 3 :]).is_absolute())]
+    top = [k for k in at if path and (line[k + 3 :].startswith(("~/", "~\\")) or Path(line[k + 3 :].lstrip('"')).is_absolute())]
     cut = (top[:1] or at[-1:] or [len(line)])[0]
     return re.sub(r"^\\(?=\\*#)", "", line[:cut].strip()), line[cut + 3 :].strip()
 
@@ -161,7 +176,7 @@ class Site:
                 except ValueError:
                     raise SystemExit(f"site.txt line {n}: write the day as 2030-01-06") from None
             elif part == "services":
-                self.services.append((left, Path(right).expanduser()))
+                self.services.append((left, Path(right.strip('"')).expanduser()))  # Windows puts quotes around a path that is copied
             elif part == "links" and right.isdigit():
                 name = setup_file.nfc(left)
                 self.links[name] = max(int(right), self.links.get(name, 0))  # two lines for one person: a link that was taken back stays dead
@@ -227,7 +242,7 @@ class Site:
             raise SystemExit(f"{report} is not a finished report. Run analyze.py first and give the folder it wrote.")
         at = next((i for i, (_, r) in enumerate(self.services) if r == report), None)
         label = re.sub(r"\s+", " ", label).strip() if label else None
-        was = self.services[at][0] if at is not None else None
+        was, report = self.services[at] if at is not None else (None, report)  # as it is written in site.txt: for Windows e:\week and E:\Week are one folder
         if was and (not label or re.fullmatch(re.escape(label) + r"( \(\d+\))?", was)):  # the same command again: the second of a day stays (2)
             return
         if was and self.replaced(report):
@@ -661,6 +676,8 @@ def follow(site, new=None, say=print):
     taken = set(other.values()) - set(names)  # lines with such a name are about a service that has left, now or long ago: this one had another name
     if not new and not other:
         return False
+    if other:
+        free([site.conf])  # the caller can't save it later, and the day a service was added would be lost
     days = {b: site.added.pop(a) for a, b in other.items() if a in site.added}
     site.added.update(days)
 
@@ -705,15 +722,22 @@ def follow(site, new=None, say=print):
             off.append(dict(id=ids[was], line=line, drums=before(ids[was]), songs=[dict(title=g["title"], span=g["span"]) for g in songs[was][0]]))
         return there
 
-    rewrite(site, change, say)
+    texts = {g: g.read_bytes() for g in (site.folder / n for n in ("notes.txt", "answers.txt")) if g.is_file()}
+    try:
+        rewrite(site, change, say)
+        for s in stay:
+            s["label"] = now.get(s["id"], s["label"])
+        replace(f, json.dumps(dict(new or old, off=off), ensure_ascii=False))
+    except BaseException:  # all or nothing: the next run would move the same lines once more
+        for g, text in texts.items():
+            if g.read_bytes() != text:
+                g.write_bytes(text)
+        raise
     for a in gone & set(alien):
         say(f"  The folder of {a} holds another recording now. {alien.pop(a)} line(s) about the one before have a # in front in notes.txt and answers.txt.")
     for a, n in alien.items():
         say(f"  notes.txt and answers.txt hold {n} line(s) from before about another service called {a}. They have a # in front now and are not shown.")
         say("  Take the # away if they are about this one.")
-    for s in stay:
-        s["label"] = now.get(s["id"], s["label"])
-    replace(f, json.dumps(dict(new or old, off=off), ensure_ascii=False))
     return True
 
 
@@ -748,6 +772,7 @@ def catch_up(site):
     moved = [n for n in ids if (at[n] != site.person(n) if n in at else not (home / site.person(n)).is_dir())]
     if not moved and len(data) == len(was):
         return []
+    free(site.up.rglob("*"))
 
     def move(file, name):
         """whoever had the old page knows the address of this file. build() cuts it once more, at the address that stays"""
@@ -775,6 +800,7 @@ def catch_up(site):
 
 def empty(site):
     """the last service is off the site: nothing of it may stay in the upload folder"""
+    free(site.up.rglob("*"))
     put_away(site)
     for d in ("a", "c", "p", "r"):
         shutil.rmtree(site.up / d, ignore_errors=True)

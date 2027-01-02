@@ -12,6 +12,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 GAP = 5  # seconds of silence between two takes
+WINDOWS = os.name == "nt"
+DEVICE = re.compile(r"con|prn|aux|nul|(com|lpt)\d", re.I)  # no file can have such a name there, whatever comes after the dot
 NAME = re.compile(r"(.+?)[\s_\-\[(]*(?:start[\s_\-]*)?(\d{4}-\d\d-\d\d|\d{8}|\d{6})[\s_\-]+(\d{6}|\d{4})[\])]*", re.I)
 WRITTEN = {6: ("%d%m%y", "%y%m%d", "%m%d%y"), 8: ("%Y%m%d", "%d%m%Y", "%m%d%Y"), 10: ("%Y-%m-%d",)}
 
@@ -48,6 +50,8 @@ def plan(source, on=None, one=False):
     short = lambda who: re.sub(r"[\s_\-]+ch\d+$", "", who, flags=re.I)
     names = [short(w).casefold() for w in by]
     called, seen = {w: short(w) if names.count(short(w).casefold()) == 1 else w for w in by}, {}
+    if WINDOWS:
+        called = {w: name if not DEVICE.fullmatch(name) else w if w != name else f"{w}_" for w, name in called.items()}
     for w, name in called.items():  # Anna.wav and anna.wav are one file on a Mac and on Windows
         other = seen.setdefault(name.casefold(), w)
         twice += [(f"{called[other]} and {name}", *(min(by[x].values()).name for x in (other, w)))] if other != w else []
