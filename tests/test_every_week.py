@@ -81,3 +81,21 @@ def test_the_site_of_last_week_is_found(tmp_path, monkeypatch, start):
     command = shlex.split(line[line.index("new_service.py") :])
     said = start(command[0], usb, *command[2:])
     assert "No site found" not in said and names(band / "its day report") == known
+
+
+def test_a_service_keeps_its_name(tmp_path, start):
+    """without --label nobody asked for another one: not after a name was written into site.txt, and not when a track was exported again"""
+    week, conf = tracks(tmp_path / "week", CH1=440, CH2=660), tmp_path / "recordings site" / "site.txt"
+    start("make_site.py", report(tmp_path / "before report"))
+    labels = lambda: [label for label, _ in website.Site(conf.parent).services]
+    for f in week.iterdir():
+        os.utime(f, (1894900000, 1894900000))  # January 17, 2030
+    start("new_service.py", week)  # the first run stops for the names
+    start("new_service.py", week, "--yes")
+    assert labels() == [one_step.day(week), "before"] and "2030" in labels()[0]
+    conf.write_text(conf.read_text(encoding="utf-8").replace(labels()[0], "Easter morning"), encoding="utf-8")
+    os.utime(week / "CH1.wav", (1895100000, 1895100000))
+    start("new_service.py", week, "--yes")
+    assert labels() == ["Easter morning", "before"]
+    start("new_service.py", week, "--yes", "--label", "Easter")
+    assert labels() == ["Easter", "before"]

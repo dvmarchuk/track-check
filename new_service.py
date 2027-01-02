@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("tracks", help="the folder with one file per microphone or instrument, on the USB drive or on this computer")
-    p.add_argument("--label", help='what to call this service, such as "Sunday, January 6" (default: the day the files were made)')
+    p.add_argument("--label", help='what to call this service, such as "Sunday, January 6" (default: its name on the site, or the day the files were made)')
     p.add_argument("--site", help='the folder of your site (default: "recordings site" next to the tracks, or else in the folder that keeps the recordings)')
     p.add_argument("--keep", help='the folder on this computer that keeps the recordings (default: where the last one is, or "Recordings")')
     p.add_argument("--stream", help="the finished mix of the same service, to see how loud everyone was in it")
@@ -74,7 +74,8 @@ def main():
     say(4, "The pages")
     if a.practice or last and any((last / "practice").glob("*.html")):
         run("make_practice.py", report)
-    run("make_site.py", report, "--label", label, "--site", site)
+    named = a.label or report.resolve() not in [r for _, r in website.Site(site).services]  # a name it has on the site already stays
+    run("make_site.py", report, *["--label", label] * bool(named), "--site", site)
     say(5, "Online")
     up, vercel = website.Site(site).up, shutil.which("vercel")
     if a.online and vercel:
