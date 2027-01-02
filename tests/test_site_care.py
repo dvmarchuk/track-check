@@ -1500,3 +1500,22 @@ def test_a_page_that_stayed_open_while_songs_were_corrected_writes_nothing(desk)
     assert "JSON.stringify({...q,made:D.made})" in js and "if(!r.ok)throw Error(b.error)" in js
     russian = (ROOT / "trackcheck" / "russian.txt").read_text(encoding="utf-8")
     assert all(f"\n{q.rstrip('.')}. = " in russian for q in re.split(r"(?<=\.) ", leader_notes.OLD))
+
+
+def test_two_spaces_in_a_name(tmp_path):
+    """a browser shows one, so the message named exactly the name that stands on the page"""
+    state, ids, said = one_service("Good  Friday"), {"Ben  Smith": "p1"}, []
+    heard, mark = "Good Friday | Ben Smith | could hear themselves: no", "Good Friday | Ben Smith | 1 One | 0:02.0 | this mark is wrong"
+    assert answers.paste(tmp_path, state["data"], ids, f"Ben Smith: {heard}\n{mark.replace('n S', 'n  S').replace('d F', 'd  F')}") == 2
+    assert [q for q in (tmp_path / "answers.txt").read_text(encoding="utf-8").splitlines() if q[0] != "#"] == [heard, mark]
+    answers.settle(tmp_path, answers.parse(mark, state["data"], ids)["id"], keep=False)
+    answers.put(tmp_path, state["data"], ids, said.append)
+    s = state["data"][0]
+    assert not said and s["heard"] == {"p1": "no"} and s["songs"][0]["tracks"][0]["marks"] == []  # what was taken away stays away
+
+    # with both on the site, the exact name wins
+    data = [*state["data"], dict(one_service("Good Friday")["data"][0], id="t")]
+    for both in ({"Ben  Smith": "p1", "Ben Smith": "p2"}, {"Ben Smith": "p2", "Ben  Smith": "p1"}):
+        for services in (data, data[::-1]):
+            a = answers.parse(heard, services, both)
+            assert (a["who"], a["service"]["id"]) == ("p2", "t")
