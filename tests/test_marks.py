@@ -239,11 +239,16 @@ def judged(V, *played):
     return [(u["target"], round(u["off"]), u["state"]) for u in V]
 
 
-def test_two_voices_far_off_are_no_proof_for_each_other():
+def test_two_voices_far_off_together_outside_the_key_are_too_unclear_to_call():
     chord = [(0, 4, m) for m in (48, 55, 60, 64, 67)]
-    # both nearly on F sharp, which is not in the key, while two others and the piano hold G
-    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.22), held("Cara", 0, 4, 67), held("Dan", 0, 4, 55)], *chord)[:2] == [
-        (67, -80, 1), (67, -78, 1)]
+    others = lambda: [held("Cara", 0, 4, 67), held("Dan", 0, 4, 55)]
+    # both nearly on F sharp, which is not in the key, while two others and the piano hold G: both missed it or both meant it
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.22), *others()], *chord)[:2] == [(67, -80, 2), (67, -78, 2)]
+    # Ben is somewhere else, or there only for a moment: he says nothing about Anna
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.4), *others()], *chord)[0] == (67, -80, 1)
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 1.2, 66.22), *others()], *chord)[0] == (67, -80, 1)
+    # the piano has the F sharp too: it was meant
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.22), *others()], *chord, (0, 4, 54))[0] == (66, 20, 0)
     # both a little low on F, which is in the key, while the others hold E: another part, not a miss
     assert judged([held("Anna", 0.5, 3.5, 64.72), held("Ben", 0.5, 3.5, 64.7), held("Cara", 0, 4, 64.02), held("Dan", 0, 4, 52)], *chord)[:2] == [
         (65, -28, 0), (65, -30, 0)]
