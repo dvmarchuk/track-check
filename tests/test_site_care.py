@@ -1249,6 +1249,27 @@ def test_what_was_written_to_the_drums_goes_along_to_the_drummer(tmp_path):
         assert not any("drums" in q for q in said) and (s.folder / "notes.txt").read_bytes() == words
 
 
+def test_a_note_to_the_drums_that_comes_back_finds_the_drummer(tmp_path):
+    """its moment was in no song for a while, and the drummer got a name meanwhile, or at the same time"""
+    for n, names in enumerate((("Kick", "Tom", "Tom"), ("Tom", "Tom", "Tom"), ("Kick", "Kick", "Tom"), ("Kick", "Kick", "Kick"))):
+        s, said = website.Site(tmp_path / f"{n}"), []
+        report = lambda name, song: drummed(tmp_path / f"{n} day", "Mic.wav = voice, Anna", f"Kick.wav = drums, {name}", song=song)
+        s.add(report("Kick", "0:00-0:12 One"), "day")
+        website.build(s, said.append)
+        rows = "day | One | Drums | 0:00.5 | early\n", "day | Drums | 1 One | 0:00.5 | this mark is wrong\n"
+        for f, row in zip(("notes.txt", "answers.txt"), rows):
+            (s.folder / f).write_text(row, encoding="utf-8")
+        words = lambda: tuple((s.folder / f).read_text(encoding="utf-8") for f in ("notes.txt", "answers.txt"))
+        for name, song in zip(names, ("0:02-0:12 One", "0:02-0:12 One", "0:00-0:12 One")):
+            said.clear()
+            report(name, song)
+            website.build(s, said.append)
+            assert song[3] == "0" or words() == tuple(f"# {q}" for q in rows)
+        who = "Drums" if names[2] == "Kick" else "Tom"
+        assert words() == tuple(q.replace("Drums", who) for q in rows) and not any("notes.txt" in q for q in said), (names, said)
+        assert "early" in json.dumps(pages(s.folder)[who][1])
+
+
 def test_what_was_written_to_one_drummer_is_shown_to_nobody_else(tmp_path):
     """a private note to Tom stood on the page of Jerry, or on the page called Drums, whose link other drummers have"""
     s, said = website.Site(tmp_path / "site"), []

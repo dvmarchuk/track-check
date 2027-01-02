@@ -625,12 +625,20 @@ def follow(site, new=None, say=print):
     songs = {s["label"]: (s["songs"], found[s["id"]]) for s in stay if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
     songs = {a: q for a, q in songs.items() if all("span" in g for g in q[0])}  # sites from before don't know where a song was
     # who the drums of a service belong to: "Drums" on sites from before, and until setup.txt has the drummer's name
-    drums = {s["label"]: (old.get("drums", {}).get(s["id"], "Drums"), (new or old).get("drums", {}).get(s["id"])) for s in stay}
+    before, today = (lambda i: old.get("drums", {}).get(i, "Drums")), (lambda i: (new or old).get("drums", {}).get(i))
+    drums = {s["label"]: (before(s["id"]), today(s["id"])) for s in stay}
     drums = {a: (b, c) for a, (b, c) in drums.items() if b and c and b != c}
     for b, c in sorted(set(drums.values())):
         say(f"  The drums that were on the page of {b} are on the page of {c} now. Send {c} the link of that page: it is on the leader's page.")
     alien = Counter()
     ids, off = {s["label"]: s["id"] for s in stay}, []  # off: lines whose moment is in no song, with the songs they were written for
+
+    def to_drummer(rest, key, move, was, name):
+        """what was written to "Drums", for the drummer who has a name now. A line to a drummer by name was for nobody else, so it stays"""
+        part, at = rest.split("|"), 0 if move is answers.move else 1
+        if was == "Drums" and name and len(part) > at and key(part[at]) == key(was):
+            part[at] = f" {leader_notes._plain(name)} "
+        return "|".join(part)
 
     def change(line, key, move):
         label, _, rest = line.partition("|")
@@ -639,18 +647,19 @@ def follow(site, new=None, say=print):
             back = q and move(q["line"], q["songs"], found[q["id"]])
             if q and not back:
                 off.append(q)
-            return f"{leader_notes._service(now[q['id']])} |{back.partition('|')[2]}" if back else line
+            if not back:
+                return line
+            rest = to_drummer(back.partition("|")[2], key, move, q.get("drums", "Drums"), today(q["id"]))
+            return f"{leader_notes._service(now[q['id']])} |{rest}"
         was = next((a for a in [*names, *taken, *gone] if key(leader_notes._service(a)) == key(label)), None)
         if was in taken | gone:
             alien[was] += 1
             return f"# {line}"
-        part, at = rest.split("|"), 0 if move is answers.move else 1
-        if was in drums and drums[was][0] == "Drums" and len(part) > at and key(part[at]) == key("Drums"):
-            part[at] = f" {leader_notes._plain(drums[was][1])} "  # a line to a drummer by name was for nobody else, so it stays and is left out
-        there = "|".join([f"{leader_notes._service(other[was])} " if was in other else label, *part])
+        rest = to_drummer(rest, key, move, *drums[was]) if was in drums else rest
+        there = f"{leader_notes._service(other[was])} |{rest}" if was in other else f"{label}|{rest}"
         there = move(there, *songs[was]) if was in songs else there
         if there is None:
-            off.append(dict(id=ids[was], line=line, songs=[dict(title=g["title"], span=g["span"]) for g in songs[was][0]]))
+            off.append(dict(id=ids[was], line=line, drums=before(ids[was]), songs=[dict(title=g["title"], span=g["span"]) for g in songs[was][0]]))
         return there
 
     rewrite(site, change, say)
