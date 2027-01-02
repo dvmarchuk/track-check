@@ -88,7 +88,9 @@ Do that after every change in `setup.txt`: the site and the practice pages (furt
 
 Once you have a first report, and a site if you want one (further down), a new service takes one command. Give it the folder on the USB drive:
 
-    venv/bin/python new_service.py "folder on the USB drive" --label "Sunday, January 13"
+    venv/bin/python new_service.py "folder on the USB drive" --site "path/to/recordings site" --label "Sunday, January 13"
+
+`make_site.py` prints this command with the real path of your site. Leave `--site` out if you have no site yet: then this starts one.
 
 It copies the tracks to your computer, says which microphone was broken or too loud, takes the names and roles from the service before, finds the
 songs, and stops **once** so you can look at the names and the songs. Then it checks every note and puts the service on your site. Press Enter

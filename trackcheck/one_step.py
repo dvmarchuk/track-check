@@ -14,8 +14,10 @@ SITE = "recordings site"
 LOOK = 1 << 20  # bytes
 
 
-def places(site, keep):
+def places(site, keep, source):
     """(report folder of the last service or None, the folder that keeps the recordings, the folder of the site)"""
+    if not site and not keep and (source.parent / SITE / "site.txt").is_file():  # where make_site.py puts it
+        site = source.parent / SITE
     keep = Path(keep).expanduser().resolve() if keep else None
     site = Path(site).expanduser().resolve() if site else (keep or Path.home() / "Recordings") / SITE
     last = None

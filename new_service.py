@@ -18,7 +18,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("tracks", help="the folder with one file per microphone or instrument, on the USB drive or on this computer")
     p.add_argument("--label", help='what to call this service, such as "Sunday, January 6" (default: the day the files were made)')
-    p.add_argument("--site", help='the folder of your site (default: "recordings site" in the folder that keeps the recordings)')
+    p.add_argument("--site", help='the folder of your site (default: "recordings site" next to the tracks, or else in the folder that keeps the recordings)')
     p.add_argument("--keep", help='the folder on this computer that keeps the recordings (default: where the last one is, or "Recordings")')
     p.add_argument("--stream", help="the finished mix of the same service, to see how loud everyone was in it")
     p.add_argument("--practice", action="store_true", help="make practice pages too (done by itself when the last service had them)")
@@ -32,11 +32,14 @@ def main():
     if not source.exists():
         p.error(f"not found: {source}")
     takes.look(source)  # says right away when this is not a recording with separate tracks
-    last, keep, site = one_step.places(a.site, a.keep)
+    last, keep, site = one_step.places(a.site, a.keep, source)
     label = a.label or one_step.day(source)
     say = lambda n, what: print(f"\n{n} of 5  {what}", flush=True)
 
     say(1, "The tracks")
+    if not (site / "site.txt").is_file():
+        print(f'  No site found in {site}, so this starts a new one, without the names from before.')
+        print('  If you have a site already, stop here and add --site "its folder".')
     tracks = one_step.bring(source, keep, label)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     copied = tracks != source
