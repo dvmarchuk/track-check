@@ -896,5 +896,7 @@ def write_all(out, setup, src, songs, offsets, stream, found):
         done.append("instruments.html")
     if src.keys and charts(new(), out / "chords.html"):
         done.append("chords.html")
+    for f in {"singers.html", "instruments.html", "chords.html"} - set(done):
+        (out / f).unlink(missing_ok=True)  # from an earlier check, of a track that is skipped now
     (out / "results.json").write_text(json.dumps(found, ensure_ascii=False, default=float, indent=1), encoding="utf-8")
     return done

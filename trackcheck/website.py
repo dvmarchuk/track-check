@@ -375,6 +375,8 @@ def read_service(site, label, report, say):
             page = (report / f).read_text(encoding="utf-8").replace("<head>", "<head>" + website_page.PRIVATE, 1)
             (site.up / "r" / r / f).write_text(page, encoding="utf-8")
             reports.append(dict(title=title, note=note, file=f"r/{r}/{f}"))
+        else:
+            (site.up / "r" / r / f).unlink(missing_ok=True)  # the last check didn't write it any more
     notes = [u for n in names for u in held[n]]
     made = list((report / "practice").glob("*.html"))
     old = bool(made) and max(f.stat().st_mtime for f in made) < (report / "results.json").stat().st_mtime

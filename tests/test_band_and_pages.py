@@ -567,6 +567,38 @@ def test_who_moves_on_early_is_not_on_both_sides():
     assert told("Anna", "Cara") == [([["Ben"], ["Anna", "Cara"]], [61, 59], "Ben")]
 
 
+def test_pages_of_a_track_that_is_skipped_now_are_gone(tmp_path, monkeypatch):
+    """from the report, from the leader's list and from the folder that goes online"""
+    pages = ["singers.html", "instruments.html", "chords.html"]
+    for name in ("singers", "instruments", "charts"):
+        monkeypatch.setattr(report, name, lambda page, path: path.write_text("<head></head>", encoding="utf-8") > 0)
+    home, source = tmp_path / "week report", tmp_path / "week"
+    home.mkdir()
+    source.mkdir()
+    for n in ("Anna", "Piano"):
+        sf.write(source / f"{n}.wav", 0.1 * np.sin(np.arange(12 * RATE) * 0.05), RATE)
+    (home / "own.html").write_text("mine", encoding="utf-8")
+    site = website.Site(tmp_path / "site")
+    for d in ("upload/a", "upload/c", "cache"):
+        (tmp_path / "site" / d).mkdir(parents=True)
+
+    def again(role):
+        conf = home / "setup.txt"
+        conf.write_text(f"[tracks]\nAnna.wav = voice, Anna\nPiano.wav = {role}, Piano\n\n[songs]\n0:00-0:12 One\n", encoding="utf-8")
+        setup = setup_file.load(conf, source)
+        src = check.Sources(setup)
+        found = dict(source=str(source), tracks=src.names, places=[], voice_notes=[], melody_notes=[], apart={}, songs=[dict(start=0, end=12, title="One")])
+        done = report.write_all(home, setup, src, [], [None], None, found)
+        listed = [r["file"] for r in website.read_service(site, "Sunday", home, lambda _: None)[0]["reports"]]
+        online = sorted(f.name for f in (site.up / "r").glob("*/*"))
+        assert sorted(f.name for f in home.glob("*.html")) == sorted([*done, "own.html"])
+        assert [f.split("/")[-1] for f in listed] == done and online == sorted(done)
+        return done
+
+    assert again("keys") == pages
+    assert again("skip") == pages[:1]
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_song_titles_stay_as_they_are_in_russian(tmp_path):
     """also a title that starts like a button ("Open ...") or is one of the words on the page ("Practice")"""
