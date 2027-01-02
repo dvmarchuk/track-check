@@ -925,3 +925,19 @@ def test_a_broken_file_in_a_new_recording(tmp_path, monkeypatch, capsys):
     now = r.stdout.partition("Look at this:")[::2]
     assert r.returncode == 1 and f"Cara: {want}" in now[0] and "Dan: Dan.wav can't" in now[0] and "Ben: is the same sound as Anna" in now[0], r
     assert "Eve: was there last time" in now[1] and "Cara" not in now[1]
+
+
+def test_two_songs_that_overlap(tmp_path, monkeypatch):
+    """a forgotten or wrong end would count every note in between twice. A few seconds are fine, and so is any order in the file"""
+    usb, anna = tmp_path / "usb", ["Anna.wav = voice, Anna"]
+    channels(usb / "Anna.wav", 440, seconds=150)
+    for good in (["0:00-1:15 One", "1:11-2:23 Two"], ["1:11-2:23 Two", "0:00-1:21 One"]):
+        assert [s.title for s in analyzed(usb, anna, good, monkeypatch).songs] == [line.split()[1] for line in good]  # the order of the file stays
+    for bad, want in (
+        (["0:00-2:23 One", "1:11-2:23 Two"], "line 6: this song starts at 1:11, but the one on line 5 ends at 2:23"),
+        (["1:11-2:23 Two", "0:00-1:22 One"], "line 5: this song starts at 1:11, but the one on line 6 ends at 1:22"),
+        (["0:05-0:20 One", "1:11-2:23 Two", "0:00-2:23 All"], "line 5: this song starts at 0:05, but the one on line 7 ends at 2:23"),
+        (["0:00-1:40 One", "1:31-1:45 Two", "1:34-2:20 Three"], "line 7: this song starts at 1:34, but the one on line 6 ends at 1:45"),
+    ):
+        with pytest.raises(SystemExit, match=want):
+            analyzed(usb, anna, bad, monkeypatch)

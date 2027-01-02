@@ -27,6 +27,7 @@ GUESS = [
 # melody instruments that play far under F#3 are read with other settings (pitch.KINDS). The track has to say what it is
 LOW = (r"cello|виолончел|\bviola|^(?!.*сакс).*\bальт\b|\btenor|\bbari(tone|sax|\b)|\bтенор|\bбаритон|trombone|тромбон|bassoon|фагот|"
        r"\bfr(ench)? ?horn|валторн|\bbass ?clarinet|\bбас кларнет")
+OVERLAP = 10  # seconds that two songs may share
 NOTHING = "Nothing came in here"
 BROKEN = "can't be read, because it is empty or broken. Copy it again or take it out of the folder."
 ASK = "# ? "  # a line above a track or a song: what to look at
@@ -301,8 +302,19 @@ def load(path, source, guesses=False):
 
 
 def in_time(setup):
-    """stops at a song after the end of the recording: a typing mistake that would be checked as a silent song"""
+    """
+    stops at typing mistakes in the times: a song after the end of the recording would be checked as a silent one, and where two songs overlap
+    every note would count twice. Only for a new check, so that one old service can't block the whole site
+    """
     end = max((audio.info(t.path)[0] for t in setup.tracks if t.role != "skip"), default=0)  # a skipped file may be a broken one
     for s in setup.songs:
         if end and s.start >= end:
             raise SystemExit(f"setup.txt line {s.line}: this song starts at {clock(s.start)}, but the recording ends at {clock(end)}. Check the times.")
+    last = None  # the song that ends last so far
+    for s in sorted(setup.songs, key=lambda s: s.start):
+        if last and last.end - s.start > OVERLAP:
+            raise SystemExit(
+                f"setup.txt line {s.line}: this song starts at {clock(s.start)}, but the one on line {last.line} ends at {clock(last.end)}. "
+                "Check the times: where two songs overlap, every note would be counted twice."
+            )
+        last = s  # none is shorter than what two may share, so it ends after all before it
