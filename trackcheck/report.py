@@ -778,18 +778,27 @@ prove that every note was right. A wrong note that comes back three times is tak
 
 
 def bar_lines(song, L):
-    """the first beat of every bar: the place in the count where most chords change"""
+    """
+    The first beat of every bar: the place in the count where most chords change. It may move in the song, after a bar of two beats or when
+    the count slipped by one, but a move has to win as much as four chords that last a bar: a few early or late chords are no new count.
+    """
     if not song["tempo"]:
         return None, 0.6
     b = np.array(song["tempo"]["beats"])
     beat, n = float(np.median(np.diff(b))), song["beats"]
-    starts = [(c["s"], min(c["e"] - c["s"], 4 * beat)) for c in L if not c["walk"]]
-    score = np.zeros(n)
-    for s, w in starts:
-        i = int(np.abs(b - s).argmin())
-        if abs(b[i] - s) < 0.3 * beat:
-            score[i % n] += w
-    return b[int(score.argmax()) :: n], beat
+    score, moves = np.zeros(n), []
+    for c in L:
+        i = int(np.abs(b - c["s"]).argmin())
+        if c["walk"] or abs(b[i] - c["s"]) >= 0.3 * beat:
+            continue
+        stay, best = score, score.max() - 4
+        moves.append((i, np.where(stay >= best, np.arange(n), score.argmax())))
+        score = np.maximum(stay, best)
+        score[i % n] += min((c["e"] - c["s"]) / beat, 4) / 4
+    place = np.full(len(b), score.argmax())
+    for i, before in moves[::-1]:
+        place[:i] = before[place[0]]
+    return b[np.arange(len(b)) % n == place], beat
 
 
 def charts(page, path):

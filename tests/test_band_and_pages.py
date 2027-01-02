@@ -295,6 +295,27 @@ def test_one_chord_a_bar_in_a_slow_song_is_one_chord_a_bar_on_the_chord_page(tmp
     assert [re.sub("<.*?>", "", b) for b in bars] == ["G", "D", "Em", "C"] * 4
 
 
+def test_a_bar_of_two_beats_moves_the_bar_lines_after_it_and_early_chords_do_not():
+    def firsts(short=(), early=(), slip=None):
+        """one chord a bar at 100 a minute: how many bar lines there are, and the chords that begin at none of them"""
+        t, beats, L = 1.0, [], []
+        for k in range(40):
+            n = 2 if k in short else 4
+            L.append(dict(s=t - 0.6 * (k in early), e=t + n * 0.6, name="C", walk=False))
+            beats += [t + 0.6 * i for i in range(n)]
+            t += n * 0.6
+        if slip:
+            beats.pop(slip)
+        d, _ = report.bar_lines(dict(tempo=dict(beats=beats), beats=4), L)
+        return len(d), [k for k, c in enumerate(L) if np.abs(d - c["s"]).min() > 0.1]
+
+    assert firsts() == (40, [])
+    assert firsts(short=[16]) == (40, [])
+    assert firsts(short=[8, 24]) == (40, [])
+    assert firsts(slip=82) == (40, [])
+    assert firsts(early=[12, 13, 20, 31]) == (40, [12, 13, 20, 31])
+
+
 def sung(*notes):
     """a voice at 24 kHz and its notes from (start, length, cents off)"""
     x, N = np.zeros(int((max(a + d for a, d, _ in notes) + 1) * check.R24), np.float32), []
