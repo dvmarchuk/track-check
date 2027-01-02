@@ -196,6 +196,11 @@ class Site:
         name = setup_file.nfc(name)
         return self.key("person", name, self.number(name))
 
+    def replaced(self, report):
+        """does this folder hold another recording than the one that is on the site?"""
+        f = self.folder / "cache" / "state"
+        return f.is_file() and another(json.loads(f.read_text(encoding="utf-8")), self.id(report), report)
+
     def add(self, report, label=None):
         """returns the name of a service that is new here"""
         report = Path(report).expanduser().resolve()
@@ -206,8 +211,7 @@ class Site:
         was = self.services[at][0] if at is not None else None
         if was and (not label or re.fullmatch(re.escape(label) + r"( \(\d+\))?", was)):  # the same command again: the second of a day stays (2)
             return
-        f = self.folder / "cache" / "state"
-        if was and f.is_file() and another(json.loads(f.read_text(encoding="utf-8")), self.id(report), report):
+        if was and self.replaced(report):
             raise SystemExit(
                 f"The folder of \"{was}\" holds another recording now: {report}\n"
                 f"If you moved its report, write the new folder in {self.conf}, and run analyze.py on its tracks if you moved them too. "

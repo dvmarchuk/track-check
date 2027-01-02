@@ -85,7 +85,8 @@ def main():
     say(4, "The pages")
     if a.practice or last and any((last / "practice").glob("*.html")):
         run("make_practice.py", report)
-    named = a.label or report.resolve() not in [r for _, r in website.Site(site).services]  # a name it has on the site already stays
+    here, at = website.Site(site), report.resolve()
+    named = a.label or at not in [r for _, r in here.services] or here.replaced(at)  # a name it has on the site already stays, for the same recording
     run("make_site.py", report, *["--label", label] * bool(named), "--site", site)
     say(5, "Online")
     up, vercel = website.Site(site).up, shutil.which("vercel")

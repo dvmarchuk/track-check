@@ -1,5 +1,6 @@
 """new_service.py, week after week: it finds the site, keeps the names, and says what to do when something on the drive changed."""
 
+import json
 import os
 import shlex
 import sys
@@ -34,7 +35,7 @@ def report(folder):
 
 @pytest.fixture
 def start(tmp_path, monkeypatch, capsys):
-    """runs new_service.py or make_site.py without a terminal and returns what it printed. The check and the sounds of the site are left out"""
+    """runs new_service.py or make_site.py without a terminal and returns what it printed. The check finds start.found, and no sounds are made"""
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     monkeypatch.setattr(sys, "stdin", open(os.devnull))
     monkeypatch.setattr(website, "ready", lambda *_: None)
@@ -46,7 +47,7 @@ def start(tmp_path, monkeypatch, capsys):
 
     def run(script, *args):
         if script == "analyze.py":
-            (Path(args[args.index("--out") + 1]) / "results.json").write_text("{}", encoding="utf-8")
+            (Path(args[args.index("--out") + 1]) / "results.json").write_text(json.dumps(go.found), encoding="utf-8")
         else:
             call(make_site.main, script, *args)
 
@@ -57,6 +58,7 @@ def start(tmp_path, monkeypatch, capsys):
         call(dict(make_site=make_site, new_service=new_service)[script.removesuffix(".py")].main, script, *args)
         return capsys.readouterr().out
 
+    go.found = {}
     return go
 
 
@@ -127,6 +129,25 @@ def test_a_service_keeps_its_name(tmp_path, start):
     assert labels() == ["Easter morning", "before"]
     start("new_service.py", week, "--yes", "--label", "Easter")
     assert labels() == ["Easter", "before"]
+
+
+def test_another_recording_in_the_folder_of_last_week(tmp_path, start):
+    """without --label it came onto the site under last week's name, in the place of last week's service, and nothing was said"""
+    week, home = tracks(tmp_path / "week", CH1=440, CH2=660), tmp_path / "recordings site"
+    start("make_site.py", report(tmp_path / "week report"), "--label", "January 6")
+    notes = lambda at: [dict(a=t + at, b=t + at + 0.6, len=0.6) for t in range(11)]
+    i = website.Site(home).id(tmp_path / "week report")
+    state = dict(data=[dict(id=i, label="January 6", songs=[dict(title="One", span=[0, 12])])], held={i: [["Anna", 0, u["a"], u["b"], 0, True] for u in notes(0)]})
+    (home / "cache" / "state").write_text(json.dumps(state), encoding="utf-8")
+    labels = lambda: [label for label, _ in website.Site(home).services]
+
+    start.found.update(source=str(week), songs=[dict(start=0, end=12)], melody_notes=[], voice_notes=notes(0.3))
+    with pytest.raises(SystemExit, match='The folder of "January 6" holds another recording now'):
+        start("new_service.py", week, "--yes")
+    assert labels() == ["January 6"]
+    start.found.update(voice_notes=notes(0))  # one track was exported again
+    start("new_service.py", week, "--yes")
+    assert labels() == ["January 6"]
 
 
 def test_a_track_that_was_exported_again_onto_the_drive(tmp_path, monkeypatch):
