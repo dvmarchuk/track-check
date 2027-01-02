@@ -48,7 +48,7 @@ HEAD = """\
 # [links]     a person = a number. Everyone starts at 1. Raise the number to make that person's old link stop working.
 #             The number of a line that was deleted is not forgotten: that person's old link stays dead.
 # [added]     the day a service was put on the site.
-# A line that starts with # does nothing. A name that starts with # has a \\ in front of it here: \\#2 Youth night
+# A line that starts with # does nothing, and it stays here. A name that starts with # has a \\ in front of it here: \\#2 Youth night
 #
 # Nothing is ever deleted unless you ask for it. To have every service taken off the site some time after it was added, write under [site]:
 #   delete after = 90 days
@@ -84,6 +84,7 @@ class Site:
         self.title, self.password = "Our recordings", "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(3))
         self.services, self.links, self.languages, self.added, self.days = [], {}, "English", {}, None
         self.gone = set()  # services that were deleted in this run, until put_away()
+        self.remarks = defaultdict(list)  # lines of site.txt with a # in front, by their part: somebody's own words, or a service that is switched off
         self.copied = set()  # notes.txt and answers.txt, once they were changed in this run: see rewrite()
         self.conf, self.kept = self.folder / "site.txt", self.folder / "cache" / "links"
         self.last = json.loads(self.kept.read_text(encoding="utf-8")) if self.kept.is_file() else {}  # numbers of lines that are gone from site.txt
@@ -104,6 +105,8 @@ class Site:
             line = raw.strip()
             person = part == "links" and re.fullmatch(r"#.* = \d+", line)  # somebody can be called "#4", and a link that was taken back stays dead
             if not line or line.startswith("#") and not person:
+                if line and part:  # what stands above the first part is HEAD
+                    self.remarks[part].append(line)
                 continue
             if re.fullmatch(r"\[\w+\]", line):
                 part = line[1:-1].lower()
@@ -140,9 +143,10 @@ class Site:
 
     def save(self):
         rows = [HEAD, "[site]", f"title = {self.title}", f"password = {self.password}", f"languages = {self.languages}"]
-        rows += [f"delete after = {self.days} days"] * bool(self.days) + ["", "[services]"]
-        rows += [f"{hide(a)} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{hide(a)} = {b}" for a, b in self.links.items()]
-        rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a, _ in self.services]
+        rows += [f"delete after = {self.days} days"] * bool(self.days) + self.remarks["site"] + ["", "[services]"]
+        rows += [f"{hide(a)} = {b}" for a, b in self.services] + self.remarks["services"]
+        rows += ["", "[links]"] + [f"{hide(a)} = {b}" for a, b in self.links.items()] + self.remarks["links"]
+        rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a, _ in self.services] + self.remarks["added"]
         replace(self.conf, "\n".join(rows) + "\n")
         self.last = {**self.last, **self.links}
         self.kept.parent.mkdir(exist_ok=True)

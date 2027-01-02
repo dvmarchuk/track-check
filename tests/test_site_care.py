@@ -1243,3 +1243,26 @@ def test_a_link_that_was_taken_back_stays_dead_when_its_line_is_deleted(week):
     assert make()[0] == first
     edit("Anna = 1\n", "")
     assert make()[0] == first and make("--new-link", "Anna")[0] == second
+
+
+def test_lines_that_are_switched_off_in_site_txt_stay(tmp_path):
+    """a service with a # in front was gone from the file after the next run, with the path of its report"""
+    s = website.Site(tmp_path / "site")
+    for n in ("Easter", "Sunday"):
+        s.add(empty_report(tmp_path / n), n)
+    s.links["Ben"] = 2
+    s.save()
+    text, easter = s.conf.read_text(encoding="utf-8"), f"Easter = {tmp_path / 'Easter'}"
+    text = text.replace("[site]\ntitle", "[site]\n# title = Youth\ntitle").replace(easter, f"# {easter}")
+    s.conf.write_text(text.replace("\nBen = 2", "\n# Ben left in May\nBen = 2\n# Ben = 3") + "# days\n", encoding="utf-8")
+    for _ in range(3):
+        t = website.Site(s.folder)
+        assert [a for a, _ in t.services] == ["Sunday"] and t.links == {"Ben": 2, "# Ben": 3}  # somebody can be called "# Ben"
+        t.save()
+    text = t.conf.read_text(encoding="utf-8")
+    parts = dict(re.findall(r"(?ms)^\[(\w+)\]\n(.*?)(?=^\[|\Z)", text))
+    for part, line in (("site", "# title = Youth"), ("services", f"# {easter}"), ("links", "# Ben left in May"), ("added", "# days")):
+        assert text.count(f"\n{line}\n") == 1 and line in parts[part]
+    assert text.startswith(website.HEAD + "\n[site]") and text.count(website.HEAD) == 1
+    t.conf.write_text(text.replace(f"# {easter}", easter), encoding="utf-8")
+    assert [a for a, _ in website.Site(s.folder).services] == ["Sunday", "Easter"]
