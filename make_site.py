@@ -116,9 +116,16 @@ def main():
         if not isinstance(e, SystemExit):
             traceback.print_exc()
         raise SystemExit(f"{e}\n\n{last}".strip()) from None
-    for n in people:
-        site.links.setdefault(n, site.number(n))  # so that everyone has a number to raise
-    site.save()
+    if wait:
+        site.save()
+    try:
+        now = website.Site(folder)  # cutting the sound takes a while, and somebody may have changed site.txt since
+        if set(people) - set(now.links):
+            for n in people:
+                now.links.setdefault(n, now.number(n))  # so that everyone has a number to raise
+            now.save()
+    except SystemExit:  # a line is only half written. The next run does it
+        pass
     if a.new_link and a.new_link not in people:
         print(f"Nobody on the site is called {a.new_link}, so no link was changed. The names are: {', '.join(people)}")
     new = [n for n in people if n in (moved or []) or n == a.new_link]

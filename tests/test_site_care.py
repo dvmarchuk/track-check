@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+import make_site
 from helpers import ROOT, unlock
 from trackcheck import answers, leader_notes, practice_page, setup_file, unchanged, website, website_page
 from trackcheck.check import Sources
@@ -469,6 +470,47 @@ def test_a_corrected_name_has_a_new_link_and_the_program_says_so(week):
     said = re.sub(r"\s+", " ", r.stdout)
     assert not (home / "upload" / "p" / dead).exists() and "Kara" in links(home) and "Not on the site now: Cara." in said
     assert "link was changed" not in said and "the old link stopped working: send that person the new one from the leader's page." in said
+
+
+def building(monkeypatch, *args, meanwhile=lambda: None, people=("Ben", "Cara")):
+    """make_site.py with a stand-in for the work with the sound: meanwhile is what somebody does on the computer in this time"""
+    monkeypatch.setattr(website, "ready", lambda *service: None)
+    monkeypatch.setattr(website, "build", lambda site: (meanwhile(), [*people])[1])
+    monkeypatch.setattr(sys, "argv", ["make_site.py", *map(str, args)])
+    make_site.main()
+
+
+def test_what_changes_in_site_txt_while_the_sound_is_cut_stays(tmp_path, monkeypatch):
+    """it was written over at the end: a link that was taken back was alive again, and the old password was back"""
+    home = tmp_path / "recordings site"
+    s = website.Site(home)
+    for n in ("Easter", "Sunday"):
+        s.add(empty_report(tmp_path / n), n)
+    s.links["Ben"] = 1
+    s.save()
+    easter, sunday = (f"{n} = {tmp_path / n}\n" for n in ("Easter", "Sunday"))
+
+    def edit():
+        text = s.conf.read_text(encoding="utf-8").replace("Ben = 1", "Ben = 2").replace(s.password, "a new password")
+        s.conf.write_text(text.replace(sunday + easter, easter + sunday), encoding="utf-8")
+
+    building(monkeypatch, "--site", home, meanwhile=edit)
+    now = website.Site(home)
+    assert now.links == {"Ben": 2, "Cara": 1} and now.password == "a new password" and [a for a, _ in now.services] == ["Easter", "Sunday"]
+
+    half = s.conf.read_text(encoding="utf-8") + "\n[services]\nChristm"
+    building(monkeypatch, "--site", home, meanwhile=lambda: s.conf.write_text(half, encoding="utf-8"), people=("Ben", "Dan"))
+    assert s.conf.read_text(encoding="utf-8") == half
+
+
+def test_a_new_link_is_written_down_when_nothing_is_known_from_the_last_time(tmp_path, monkeypatch):
+    """without cache/state the number is saved only once the new link is there"""
+    s = website.Site(tmp_path / "recordings site")
+    s.add(empty_report(tmp_path / "Sunday"), "Sunday")
+    s.links["Ben"] = 1
+    s.save()
+    building(monkeypatch, "--site", s.folder, "--new-link", "Ben")
+    assert website.Site(s.folder).links == {"Ben": 2, "Cara": 1}
 
 
 # ---- services by their names -----------------------------------------------------------------------------------------------
