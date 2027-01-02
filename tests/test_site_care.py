@@ -1389,6 +1389,37 @@ def test_lines_that_are_switched_off_in_site_txt_stay(tmp_path):
     assert [a for a, _ in website.Site(s.folder).services] == ["Sunday", "Easter"]
 
 
+def test_a_service_that_is_switched_off_for_a_while_keeps_its_day(tmp_path):
+    """it counted as added today when it came back, so it stayed online longer than the people were told"""
+    s, day = website.Site(tmp_path / "site"), date.today() - timedelta(30)
+    names = ["Easter", "#2 Youth = night", "Sunday"]
+    for n in names:
+        s.add(empty_report(tmp_path / n.strip("#")), n)
+        s.added[n] = day
+    s.save()
+    whole = s.conf.read_text(encoding="utf-8")
+    lines = [f"{q} = {r}" for q, r in zip(("\\#2 Youth = night", "Easter"), [r for _, r in s.services[1:]])]
+    assert all(f"\n{q}\n" in whole for q in lines)
+    s.conf.write_text(whole.replace(lines[0], f"# {lines[0]}\n# not yet").replace(lines[1], f"#{lines[1]}"), encoding="utf-8")
+    for _ in range(2):
+        t = website.Site(s.folder)
+        t.days = 30
+        assert [a for a, _ in t.services] == ["Sunday"] and [a for a, _ in t.due()[0]] == ["Sunday"]
+        t.save()
+    text = t.conf.read_text(encoding="utf-8")
+    for q in lines:
+        text = text.replace(f"# {q}", q).replace(f"#{q}", q)
+    t.conf.write_text(text, encoding="utf-8")
+    t = website.Site(s.folder)
+    t.save()
+    assert t.added == dict.fromkeys(names, day)
+
+    # a line that is gone takes its day along
+    s.conf.write_text(whole.replace(f"{lines[1]}\n", ""), encoding="utf-8")
+    website.Site(s.folder).save()
+    assert "Easter" not in website.Site(s.folder).added
+
+
 # ---- a folder that is used again -------------------------------------------------------------------------------------------
 
 

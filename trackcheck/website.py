@@ -157,7 +157,10 @@ class Site:
         rows += [f"delete after = {self.days} days"] * bool(self.days) + self.remarks["site"] + ["", "[services]"]
         rows += [f"{hide(a)} = {b}" for a, b in self.services] + self.remarks["services"]
         rows += ["", "[links]"] + [f"{hide(a)} = {b}" for a, b in self.links.items()] + self.remarks["links"]
-        rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a, _ in self.services] + self.remarks["added"]
+        on = [a for a, _ in self.services]
+        off = {halves(re.sub(r"^#+\s*", "", q), True)[0] for q in self.remarks["services"]} - {*on}  # switched off: its day counts when it comes back
+        rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a in [*on, *sorted(off & {*self.added})]]
+        rows += self.remarks["added"]
         replace(self.conf, "\n".join(rows) + "\n")
         self.last = {**self.last, **self.links}
         self.kept.parent.mkdir(exist_ok=True)
