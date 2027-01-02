@@ -288,7 +288,8 @@ def split(sung, start):
 
 def from_file(t):
     """Did nobody type this name? It is made from the name of the file, and in one big file from the number of the channel, such as Channel 9"""
-    return t.name.casefold() == setup_file.pretty(Path(t.label).stem).casefold()
+    bare = lambda name: setup_file.pretty(name).casefold()  # an older version left the day and the time of the recording in the name
+    return bare(t.name) == bare(Path(t.label).stem)
 
 
 def persons(src):

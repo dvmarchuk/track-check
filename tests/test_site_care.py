@@ -1215,6 +1215,8 @@ def test_drums_without_a_drummers_name_keep_their_link(tmp_path):
         (["Kit.wav = drums, Kit"], False),
         (["Djembe.wav = drums, Djembe"], False),
         (["Bongos.wav = drums, Bongos"], False),
+        (["04-Drums-240107_1003.wav = drums, Drums-240107 1003"], False),  # what older versions made of such a file
+        (["04-Drums-240107_100312.wav = drums, Drums-240107"], False),
         (["Kick.wav = drums, Dan", "Snare.wav = drums, Snare"], True),
         (["Mic.wav = voice, Dan", "Kick.wav = drums, Dan"], True),  # the drummer sings too
     )):  # fmt: skip
