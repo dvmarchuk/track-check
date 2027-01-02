@@ -78,12 +78,14 @@ def main():
     if website.follow(site):  # before anything asks for the day a service was added
         site.save()
     if a.permission:
+        if not site.conf.is_file():
+            print(f"There was no site in {folder}, so a new one starts there. If you have one already, give its folder with --site.\n")
         site.save()
         print("Send one of these to everyone you record, and wait for their yes. Change the words as you like:")
         for f in permission.write(folder, site.title, site.days):
             print(f"  {f}")
         return
-    first, was = not site.services, [r for _, r in site.services]
+    first, was, links = not site.services, [r for _, r in site.services], dict(site.links)
     if a.new_link:
         a.new_link = setup_file.nfc(a.new_link.strip())
         site.links[a.new_link] = site.links.get(a.new_link, 1) + 1
@@ -99,9 +101,17 @@ def main():
         fresh = site.add(report, a.label)
     before = website.from_before(site, fresh) if fresh else 0
     if not site.services:
+        had = gone or (site.up / "index.html").is_file()  # a site that only has its folder never was online
         website.empty(site)
+        site.links = links
         site.save()
-        print("Every service is deleted from the site, so there is nothing to put online. Take the old site off your host.")
+        if had:
+            print("Every service is deleted from the site, so there is nothing to put online. Take the old site off your host.")
+        else:
+            print(f"There is no service on this site: {folder}")
+            print('Add one with make_site.py "folder report", or give the folder of your real site with --site.')
+        if a.new_link:
+            raise SystemExit("No link was changed.")
         return
     try:
         for service in site.services:  # all of them before anything is cut, so that a stop leaves the rest of the site as it was

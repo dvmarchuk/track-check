@@ -151,7 +151,8 @@ Make it from a report, and run it again for every new service:
 
 The sound of every service is cut from its tracks, so keep them where they are and don't record over them.
 
-It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
+It writes a folder called `recordings site` next to the report and prints where it is, and the leader's password. In the commands below, give
+that whole path after `--site`. Open `Open on this computer.html` in it to look around.
 Title, password and the order of the services are in `site.txt`. The one on top counts as the latest, and "more than the service before" is said from
 top to bottom: if you add an older service later, move its line down. You can also give a service another name there. What was written about it
 goes along, and `notes.txt.before` and `answers.txt.before` hold these files as they were before the last such change.

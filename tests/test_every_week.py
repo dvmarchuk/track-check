@@ -183,3 +183,28 @@ def test_a_track_that_is_not_wav(tmp_path, monkeypatch, start):
     said = []
     one_step.bring(usb, tmp_path / "keep", "January 6", said.append, usb / "stream.m4a")
     assert said[-1] == "  Not read, because they are not wav, aif or flac: Ben.m4a, Cara.AAC. If a track is among them, export it again."
+
+
+def test_a_site_that_never_had_a_service(tmp_path, capsys, start):
+    """asking people first made one in the wrong folder, without a word. Then it said that every service was deleted, and the old link still worked"""
+    home = tmp_path / "recordings site"
+    assert f"There was no site in {home}" in start("make_site.py", "--site", home, "--permission")
+    assert "There was no site" not in start("make_site.py", "--site", home, "--permission")
+    said = start("make_site.py", "--site", home)
+    assert f"There is no service on this site: {home}" in said and "deleted" not in said and "--site" in said
+
+    def no_link():
+        with pytest.raises(SystemExit, match="No link was changed"):
+            start("make_site.py", "--site", home, "--new-link", "Anna")
+        return capsys.readouterr().out
+
+    said = no_link()
+    assert "There is no service on this site" in said and "deleted" not in said and website.Site(home).links == {}
+
+    # all of them were deleted
+    start("make_site.py", report(tmp_path / "week report"))
+    (home / "upload" / "index.html").write_text("the site", encoding="utf-8")
+    (home / "cache").mkdir()
+    conf = home / "site.txt"
+    conf.write_text("".join(line for line in conf.read_text(encoding="utf-8").splitlines(True) if "week report" not in line), encoding="utf-8")
+    assert "Every service is deleted from the site" in no_link() and website.Site(home).links == {"Anna": 1, "Ben": 1}
