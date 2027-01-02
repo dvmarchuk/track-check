@@ -929,6 +929,21 @@ def test_a_broken_file_in_a_new_recording(tmp_path, monkeypatch, capsys):
     assert "Eve: was there last time" in now[1] and "Cara" not in now[1]
 
 
+def test_a_broken_file_in_one_of_several_takes(tmp_path):
+    """a recorder that lost its power leaves one. It is named before anything is copied or joined"""
+    usb, to = tmp_path / "usb", tmp_path / "report" / "joined"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Anna=440, Ben=660)
+    bad = usb / "Ben_Ch1_Start_060130_1021.wav"
+    bad.write_bytes(b"")
+    for start in (lambda: takes.look(usb), lambda: takes.join(usb, to, lambda _: None)):
+        with pytest.raises(SystemExit, match=f"^{bad.name} can't be read, because it is empty or broken. Copy it again"):
+            start()
+    assert not to.exists()
+    bad.unlink()
+    assert takes.join(usb, to, lambda _: None) == to
+
+
 def test_a_broken_click_in_a_new_recording(tmp_path, monkeypatch, capsys):
     """nobody opens it, so it stops nothing, until somebody gives it a role"""
     import analyze

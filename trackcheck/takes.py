@@ -67,6 +67,8 @@ def look(source):
     by = plan(source) if Path(source).is_dir() else None
     if not by or max(map(len, by.values())) < 2:
         setup_file.one_take(setup_file.find_tracks(source))
+    else:
+        setup_file.stop_at_broken(f for takes in by.values() for f in takes.values())  # before anything is copied
 
 
 def read(to):
@@ -181,6 +183,7 @@ def join(source, to, say=print, on=None, one=False):
         if kept and conf.exists() and Path(source).is_dir() and to != Path(source) and not any(NAME.fullmatch(p.stem) for p in Path(source).iterdir()):
             raise SystemExit(another)  # names without a time
         return None
+    setup_file.stop_at_broken(f for takes in by.values() for f in takes.values())
     info = {f: sf.info(str(f)) for takes in by.values() for f in takes.values()}
     rates = {i.samplerate for i in info.values()}
     if len(rates) > 1:
