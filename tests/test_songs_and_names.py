@@ -1086,3 +1086,19 @@ def test_files_that_come_back_with_their_names_traded(tmp_path):
     want = "They were there before, so they have the names from then: Anna.wav is Ben, Ben.wav is Anna. Is each name still right?"
     assert want in news(Anna=660, Ben=440)
     assert not any("there before" in n for n in news(Anna=660, Ben=440, Cara=330))  # she is new
+
+
+def test_an_instrument_that_plays_when_the_recorder_starts(tmp_path):
+    """a long intro, or soft music under a prayer? The sound can't say it, so the start stays and it is a question. An ordinary intro is none"""
+    late = lambda song: re.findall(r"singing start at ([\d:]+)\. Does the song start later\?", song.ask)
+    for seconds, want in ((40, ["0:38"]), (20, [])):
+        got = find(tmp_path, seconds + 70, (0, seconds, 0, ["Piano"]), (seconds, seconds + 70, 0, ALL))
+        assert near([(s.start, s.end) for s in got], [(0, seconds + 70)], 2) and late(got[0]) == want, got
+    sound = play(190, (0, 70, 0, ALL), (76, 116, 0, ["Piano"]), (116, 190, 6, ALL))
+    for k, y in sound.items():
+        y[70 * RATE : 76 * RATE] = 0  # the recorder was stopped
+        sf.write(tmp_path / f"{k}.wav", y, RATE)
+    got = songs.find(setup_file.find_tracks(tmp_path))
+    assert near([(s.start, s.end) for s in got], [(0, 70), (76, 190)], 2) and [late(s) for s in got] == [[], ["1:54"]], got
+    got = find(tmp_path, 120, (6, 46, 0, ["Piano"]), (46, 120, 0, ALL))  # it began while the recorder was on: that is an intro
+    assert near([(s.start, s.end) for s in got], [(6, 120)], 2) and not got[0].ask, got

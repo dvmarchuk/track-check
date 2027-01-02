@@ -14,6 +14,7 @@ REST = 6  # bass, drums and singers are all quiet for this long, and 2 seconds m
 ALONE = 20  # the same without bass and drums, where singers often pause while the piano plays
 HUM = 15  # nobody holds a note this long: that is a cable
 LATER = "An instrument plays on after this. Does the song end later?"
+INTRO = 20  # a longer one from the moment the recorder starts is a question: it may be a prayer with soft music
 BREATH = 12  # a singer may pause this long inside a song
 SUNG = 0.2  # held notes are at least this share of the time a voice is on: singing has a third and more, talking has next to none
 
@@ -208,7 +209,10 @@ def find(tracks):
             ask.append(f"{stop(out[-1].end / STEP, a)}. Is this a new song?")
         elif alone and a - first - alone[0][0] > 4:  # an instrument plays already
             if alone[0][0] * STEP >= 3 or not k or dead[first + alone[0][0] - 1]:
-                a = first + alone[0][0]  # it began out of silence: that is the intro
+                i = first + alone[0][0]
+                if (a - i) * STEP > INTRO and (i < 2 or dead[i - 2 : i].any()):  # it was on already when the recorder started
+                    ask.append(f"{what.replace('stop', 'start')} at {clock(a * STEP)}. Does the song start later?")
+                a = i  # it began out of silence: that is the intro
             else:
                 ask.append("An instrument plays before this. Does the song start earlier?")
         begin = max([q for _, q in _runs(dead) if q <= a], default=0)
