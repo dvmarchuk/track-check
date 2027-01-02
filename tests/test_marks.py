@@ -12,7 +12,7 @@ import soundfile as sf
 
 from helpers import run
 from test_more import choir, singer
-from trackcheck import check, fair, meant, pitch, report, second, setup_file, spots, together
+from trackcheck import check, fair, meant, notes, pitch, report, second, setup_file, spots, together
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -112,10 +112,11 @@ def test_planted_off_notes_are_marked_and_no_good_one(demo):
     assert len(good) == 245 and good.count(1) == 0
 
 
-def keys_song(*tracks):
-    """a song of one singer and some keys tracks, each: cents, how sure, notes, dB"""
-    bands = np.stack([np.full((9, 4), 10 ** (db / 10)) for db in (0, *(t[3] for t in tracks))])
-    return dict(bands=bands, keys=[dict(tuning=(c, w), notes=np.zeros((n, 5))) for c, w, n, _ in tracks])
+def keys_song(*tracks, guitar=()):
+    """a song of one singer, some keys tracks and some guitars, each: cents, how sure, notes, dB"""
+    bands = np.stack([np.full((9, 4), 10 ** (db / 10)) for db in (0, *(t[3] for t in (*tracks, *guitar)))])
+    guitars = [dict(tuning=(c, w), attacks=np.zeros(n)) for c, w, n, _ in guitar]
+    return dict(bands=bands, keys=[dict(tuning=(c, w), notes=np.zeros((n, 5))) for c, w, n, _ in tracks], guitar=guitars)
 
 
 def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
@@ -131,9 +132,29 @@ def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
     assert tuning(keys_song(played), keys_song((*hum, 1, -20))) == pytest.approx(0.7)  # as loud, but nobody played
     assert tuning(keys_song(played), keys_song((*hum, 127, -70))) == pytest.approx(0.7)  # a whine that reads as notes
     assert tuning(keys_song(played, (*hum, 0, -60))) == pytest.approx(0.7)  # an organ nobody touched
-    assert tuning(keys_song((12, 0.9, 6, -20))) == pytest.approx(12)  # a few notes are better than none
+    assert tuning(keys_song((12, 0.9, 6, -20))) == 0  # a few notes can be hum as well, so they say nothing
     assert tuning(keys_song((*hum, 0, -60))) == 0
     assert abs(tuning(keys_song((48, 0.9, 200, -20)), keys_song((-48, 0.9, 200, -20)))) == pytest.approx(50)  # neighbors, not 0
+
+
+@pytest.mark.parametrize("mains", [50, 60])
+def test_a_channel_that_hums_and_was_never_played_sets_no_tuning(mains):
+    t = np.arange(4 * RATE) / RATE
+    hum = 0.003 * sum(np.sin(2 * np.pi * mains * h * t + h) / h**0.7 for h in range(1, 13))
+    x = np.r_[np.zeros(2 * RATE), hum].astype(np.float32)  # a song at the very start of the recording: silence is put in front of it
+    cents, clear = pitch.tuning(x, RATE)
+    strums = len(notes.attacks(x, RATE, notes.note_list(*notes.basic_pitch(x, RATE)), "guitar"))
+    assert abs(cents) > 25 and clear > 0.5 and 1 <= strums < 10 and 1 <= len(notes.keys_notes(x, RATE, False)) < 10
+
+    def tuning(*songs):
+        src = SimpleNamespace(voices=["Anna"], melody=[], keys=["Keys"] * len(songs[0]["keys"]), guitar=["Guitar"] * len(songs[0]["guitar"]))
+        return check._band_tuning(src, songs, [])
+
+    once, never = (cents, clear, strums, -20), (cents, clear, 0, -20)
+    assert tuning(keys_song(guitar=[once]), keys_song(guitar=[never])) == (0.0, "")
+    assert tuning(keys_song(once)) == tuning(keys_song(once), keys_song(never)) == (0.0, "")
+    guitar = [(1.0, 0.9, 240, -20)]
+    assert tuning(keys_song(once, guitar=guitar), keys_song(never, guitar=guitar)) == (pytest.approx(1.0), "guitar")  # it was played, so it says
 
 
 def without_keys(demo, monkeypatch, moved, singers=3):

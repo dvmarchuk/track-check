@@ -338,10 +338,10 @@ def judge(setup, src, songs, cache=None):
 def _band_tuning(src, songs, sung, melody=()):
     """
     (cents the group sits from A440, what says so: "keys", "guitar", "voices" or "" for nothing). Electric keys are at 0, a real piano may
-    not be. Hum is at a clear pitch too, so a song counts only when the keys or the guitar were played in it. sung: the held notes of
-    every singer in every song. They count only when nothing else does, and one singer as much as another: who sings most of the notes and
-    is always flat would be excused, and the others marked. melody: the same of every melody instrument. One that isn't tuned like the
-    singers shows that they may have moved away from it, so then they say nothing
+    not be. Hum is at a clear pitch too, and where it sets in it reads as a note or two, so only songs count in which the keys or the guitar
+    were really played. sung: the held notes of every singer in every song. They count only when nothing else does, and one singer as much as
+    another: who sings most of the notes and is always flat would be excused, and the others marked. melody: the same of every melody
+    instrument. One that isn't tuned like the singers shows that they may have moved away from it, so then they say nothing
     """
     first = len(src.voices) + len(src.melody)
     for part, hits in (("keys", "notes"), ("guitar", "attacks")):
@@ -350,8 +350,7 @@ def _band_tuning(src, songs, sung, melody=()):
             loud = [s["bands"][first + j].sum(1).mean() for s in songs]
             T += [(*s[part][j]["tuning"], len(s[part][j][hits])) for s, x in zip(songs, loud) if x > max(loud) * 10 ** (-QUIET / 10)]
         first += len(getattr(src, part))
-        T = [(c, w, n) for c, w, n in T if w > 0.3 and n]
-        T = [(c, w) for c, w, n in T if n >= PLAYED] or [(c, w) for c, w, _ in T]
+        T = [(c, w) for c, w, n in T if w > 0.3 and n >= PLAYED]
         if T:
             return pitch.middle(*zip(*T))[0], part
     each, apart = _usual(sung), lambda a, b: abs(pitch.off_grid(a, b))
