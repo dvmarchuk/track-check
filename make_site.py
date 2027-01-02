@@ -86,7 +86,7 @@ def main():
     first, was = not site.services, [r for _, r in site.services]
     if a.new_link:
         a.new_link = setup_file.nfc(a.new_link.strip())
-        site.links[a.new_link] = site.links.get(a.new_link, 1) + 1
+        site.links[a.new_link] = site.number(a.new_link) + 1
     gone = take_off(site, a.delete_old)
     moved = website.catch_up(site)
     if moved is not None:
@@ -117,7 +117,7 @@ def main():
             traceback.print_exc()
         raise SystemExit(f"{e}\n\n{last}".strip()) from None
     for n in people:
-        site.links.setdefault(n, 1)  # so that everyone has a number to raise
+        site.links.setdefault(n, site.number(n))  # so that everyone has a number to raise
     site.save()
     if a.new_link and a.new_link not in people:
         print(f"Nobody on the site is called {a.new_link}, so no link was changed. The names are: {', '.join(people)}")

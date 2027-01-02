@@ -46,6 +46,7 @@ HEAD = """\
 # [services]  what the service is called on the site = its report folder. The first one is shown first. Delete a line to take it off.
 #             The first one counts as the latest: pages say "more than the service before" from top to bottom. An older one belongs further down.
 # [links]     a person = a number. Everyone starts at 1. Raise the number to make that person's old link stop working.
+#             The number of a line that was deleted is not forgotten: that person's old link stays dead.
 # [added]     the day a service was put on the site.
 # A line that starts with # does nothing. A name that starts with # has a \\ in front of it here: \\#2 Youth night
 #
@@ -84,7 +85,8 @@ class Site:
         self.services, self.links, self.languages, self.added, self.days = [], {}, "English", {}, None
         self.gone = set()  # services that were deleted in this run, until put_away()
         self.copied = set()  # notes.txt and answers.txt, once they were changed in this run: see rewrite()
-        self.conf = self.folder / "site.txt"
+        self.conf, self.kept = self.folder / "site.txt", self.folder / "cache" / "links"
+        self.last = json.loads(self.kept.read_text(encoding="utf-8")) if self.kept.is_file() else {}  # numbers of lines that are gone from site.txt
         if self.conf.exists():
             self.load()
         elif self.up.exists() or any((self.folder / f).exists() for f in ("results.json", "setup.txt", "cache")):
@@ -142,6 +144,9 @@ class Site:
         rows += [f"{hide(a)} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{hide(a)} = {b}" for a, b in self.links.items()]
         rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a, _ in self.services]
         replace(self.conf, "\n".join(rows) + "\n")
+        self.last = {**self.last, **self.links}
+        self.kept.parent.mkdir(exist_ok=True)
+        replace(self.kept, json.dumps(self.last, ensure_ascii=False))
 
     @property
     def more(self):
@@ -160,9 +165,14 @@ class Site:
         on a phone, know a track by it when the next service is there. It says nothing about the person's link"""
         return f"p{self.key('id', name)[:8]}"
 
+    def number(self, name):
+        """how many links a person has had. site.txt says it, also when somebody made it smaller there. Without a line it is the last one from there,
+        because a link that was taken back must not open again"""
+        return self.links.get(name, self.last.get(name, 1))
+
     def person(self, name):
         name = setup_file.nfc(name)
-        return self.key("person", name, self.links.get(name, 1))
+        return self.key("person", name, self.number(name))
 
     def add(self, report, label=None):
         """returns the name of a service that is new here"""
@@ -321,7 +331,7 @@ def read_service(site, label, report, say):
         s, tracks, mix = setup.songs[i], [], 0
         say(f"  {label}: {s.title}")
         own = [k for k in range(len(names)) if level[k] is not None and (L[i][k] > level[k] - 25).sum() >= 4]
-        place = lambda who, of=stamp: site.key("sound", str(report), of, names, i, s.start, s.end, who, site.links.get(who, 1))
+        place = lambda who, of=stamp: site.key("sound", str(report), of, names, i, s.start, s.end, who, site.number(who))
         made = lambda f: (site.up / "a" / f"{f}.m4a").exists() and (site.folder / "cache" / f"{f}.json").exists()
 
         def track(who, x, of=stamp):
@@ -522,7 +532,7 @@ def build(site, say=print):
             (home / f).write_text(page, encoding="utf-8")
     write(site, say)
     for n in people:  # catch_up() did this already, unless cache/state is missing. An older version kept a name as the Mac wrote it
-        was = {site.key("person", form, k) for form in (n, unicodedata.normalize("NFD", n)) for k in range(1, site.links.get(n, 1) + 1)}
+        was = {site.key("person", form, k) for form in (n, unicodedata.normalize("NFD", n)) for k in range(1, site.number(n) + 1)}
         if any((site.up / "p" / k).is_dir() for k in was - {site.person(n)}):
             say(f"  An old link of {n} stopped working. Send them the one that is on the leader's page now.")
     clean(site)

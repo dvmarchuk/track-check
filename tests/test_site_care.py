@@ -1208,3 +1208,38 @@ def test_no_folder_of_the_site_can_be_listed(week):
     now = links(home)
     assert set(now) == set(before) == {"Anna", "Ben", "Cara"} and now["Ben"] == before["Ben"] and now["Anna"] != before["Anna"]
     assert sounds(pages(home)["Anna"][1]) <= on_disk(home)
+
+
+def test_a_link_that_was_taken_back_stays_dead_when_its_line_is_deleted(week):
+    """without a line everybody started at 1 again, and that was the link that had got into the wrong hands"""
+    home = week / "recordings site"
+    conf, first = home / "site.txt", links(home)["Anna"][0]
+    edit = lambda old, new: conf.write_text(conf.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+    def make(*args):
+        r = tool("make_site.py", "--site", home, *args)
+        assert r.returncode == 0, r.stderr
+        return links(home)["Anna"][0], r.stdout
+
+    second, _ = make("--new-link", "Anna")
+    assert second != first
+    edit("Anna = 2\n", "")
+    now, said = make()
+    assert now == second and "New link" not in said and website.Site(home).links["Anna"] == 2
+
+    site = website.Site(home)  # she leaves, her line goes, and she comes back later
+    service = site.services.pop()
+    del site.links["Anna"]
+    website.empty(site)
+    site.save()
+    site = website.Site(home)
+    site.add(service[1], service[0])
+    website.build(site, lambda *a: None)
+    assert links(home)["Anna"][0] == second and "Anna" not in site.links
+
+    site.links["Anna"] = 2
+    site.save()
+    edit("Anna = 2\n", "Anna = 1\n")  # the leader had raised the number of the wrong person, and the link that was sent has to work again
+    assert make()[0] == first
+    edit("Anna = 1\n", "")
+    assert make()[0] == first and make("--new-link", "Anna")[0] == second
