@@ -203,6 +203,11 @@ def find_tracks(source, broken=False):
     """
     source = Path(source)
     if source.is_file():
+        if not is_track(source) and not channels(source):  # from a phone, a video or a zip: copying it again wouldn't help
+            raise SystemExit(
+                f"{source.name} is not wav, aif or flac. This check needs one track per microphone or instrument: a folder with one such file for "
+                "each, or one file with many channels. A finished mix can't show who was off."
+            )
         stop_at_broken([source])
         n = channels(source)
         if n < 3:

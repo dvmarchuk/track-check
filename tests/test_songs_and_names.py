@@ -944,6 +944,14 @@ def test_a_broken_file_in_one_of_several_takes(tmp_path):
     assert takes.join(usb, to, lambda _: None) == to
 
 
+def test_a_file_from_a_phone_is_not_called_broken(tmp_path):
+    """the advice was to copy it again"""
+    for name, want in (("service.m4a", "service.m4a is not wav, aif or flac. This check needs one track per"), ("tracks.zip", "not wav"), ("band.wav", "empty or broken")):
+        (tmp_path / name).write_bytes(b"some bytes" * 100)
+        with pytest.raises(SystemExit, match=want):
+            setup_file.find_tracks(tmp_path / name)
+
+
 def test_a_broken_click_in_a_new_recording(tmp_path, monkeypatch, capsys):
     """nobody opens it, so it stops nothing, until somebody gives it a role"""
     import analyze
