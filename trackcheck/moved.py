@@ -85,7 +85,8 @@ def _tracks(lines, to, was, now, last, known, news, away):
     new = [t for t in setup_file.find_tracks(to) if t.label not in roles and (t.path.stem not in was["people"] or was.get("single"))]
     here = {name.casefold() for _, name in roles.values()}
     old = one_step.remembered(last / "setup.txt", {t.label for t in new}) if last and (last / "setup.txt").is_file() else {}
-    old.update({t.label: away.pop(t.label) for t in new if t.label in away})
+    back = {t.label: away.pop(t.label) for t in new if t.label in away}
+    old.update(back)
     free = {n: role for n, role in known.items() if n.casefold() not in here}
     one_step.carry(new, {k: v for k, v in old.items() if v[1].casefold() not in here}, free)
     end = next((i for i in range(len(out), 0, -1) if out[i - 1].strip()), 0)
@@ -94,6 +95,9 @@ def _tracks(lines, to, was, now, last, known, news, away):
     lines[begin:until] = out
     if new:
         news.append(f"New, with a line of their own: {', '.join(t.label for t in new)}.")
+    called = ", ".join(f"{t.label} is {t.name}" for t in new if t.label in back and t.name == back[t.label][1])
+    if called:  # nobody compared the sound: two files may have traded their names while they were away
+        news.append(f"They were there before, so they have the names from then: {called}. Is each name still right?")
     if gone:
         news.append(f"Not in the list any more, because there is no sound from them now: {', '.join(gone)}.")
     _sounds(was, now, roles, news)

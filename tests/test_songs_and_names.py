@@ -1064,3 +1064,25 @@ def test_two_names_that_differ_only_in_capitals(tmp_path):
         with pytest.raises(SystemExit, match=r"Two tracks are called Anna and anna: Anna 0008 .*\.wav and anna 0003 .*\.wav\. They can't be told apart"):
             takes.plan(live, one=one)
         quiet_files(live, "Anna 0009 [2024-01-07 102112].wav")
+
+
+def test_files_that_come_back_with_their_names_traded(tmp_path):
+    """the names from before come back with them, and somebody has to look whether they are still right"""
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+
+    def news(**who):
+        shutil.rmtree(usb, ignore_errors=True)
+        for stamp in ("1003", "1021"):
+            take(usb, stamp, 3, Dan=550, **who)
+        takes.join(usb, to, lambda _: None)
+        told = moved.follow(conf)
+        moved.seen(conf)
+        return told
+
+    news(Anna=440, Ben=660)
+    conf.write_text("[tracks]\nAnna.wav = voice, Ben\nBen.wav = voice, Anna\nDan.wav = voice, Dan\n\n[songs]\n0:00-0:11 One\n", encoding="utf-8")
+    news(Anna=440, Ben=660)
+    assert not any("there before" in n for n in news())
+    want = "They were there before, so they have the names from then: Anna.wav is Ben, Ben.wav is Anna. Is each name still right?"
+    assert want in news(Anna=660, Ben=440)
+    assert not any("there before" in n for n in news(Anna=660, Ben=440, Cara=330))  # she is new
