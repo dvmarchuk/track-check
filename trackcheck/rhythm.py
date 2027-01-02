@@ -66,7 +66,8 @@ def tempo(hits, curve, a, z):
     loc = np.array([(t, grid[near][h[near].argmax()]) for t, h in W])
     if bpm >= 120:
         # eighths on the hi-hat make a slow beat look twice as fast: then every second "beat" is only half as strong (0.35 to 0.55).
-        # In a fast beat of nothing but kick and snare the kick is the weaker one, but not by that much (0.6).
+        # In a fast beat of nothing but kick and snare the kick is the weaker one, but mostly not by that much (0.6).
+        # A soft kick without any hi-hat can't be told from the slow beat here (0.4 to 0.55) and comes out at half speed.
         # Compared 16 beats at a time: when the drums rest, the count can slip by one, and then the strong beats are the other ones
         top = np.array([x[max(0, i - 8) : i + 8].max() for i in _beats(x, bpm)])
         two = np.sort(top[: len(top) // 16 * 16].reshape(-1, 8, 2).mean(1), 1).sum(0)

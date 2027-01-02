@@ -274,7 +274,8 @@ def test_a_slow_beat_is_not_read_at_double_speed(bpm, hats):
 
 
 def test_a_slow_beat_stays_slow_when_the_drums_rest():
-    """after 16 bars of nothing the count can be one beat off. A fast beat with a soft kick stays fast"""
+    """after 16 bars of nothing the count can be one beat off. A fast beat with a soft kick and a hi-hat stays fast.
+    (Without the hi-hat it doesn't: kick and snare alone, with a soft kick or a rest, are read at half speed.)"""
     assert [drums(72, 145, seed=k, still=range(20, 36))["bpm"] for k in range(6)] == pytest.approx([72] * 6, rel=0.02)
     assert drums(134, 78, kick=0.5, still=range(20, 36))["bpm"] == pytest.approx(134, rel=0.02)
 
