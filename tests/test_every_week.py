@@ -145,6 +145,9 @@ def test_another_recording_in_the_folder_of_last_week(tmp_path, start):
     with pytest.raises(SystemExit, match='The folder of "January 6" holds another recording now'):
         start("new_service.py", week, "--yes")
     assert labels() == ["January 6"]
+    with pytest.raises(SystemExit, match='only cut or exported again, add --label "January 6"'):
+        start("new_service.py", week, "--yes")
+    start("new_service.py", week, "--yes", "--label", "January 6")
     start.found.update(voice_notes=notes(0))  # one track was exported again
     start("new_service.py", week, "--yes")
     assert labels() == ["January 6"]

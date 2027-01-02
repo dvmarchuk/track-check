@@ -78,28 +78,35 @@ def halves(line, path):
     return re.sub(r"^\\(?=\\*#)", "", line[:cut].strip()), line[cut + 3 :].strip()
 
 
-def stamps(report):
-    """the day and time of every take, when a mixer wrote several and they were put together"""
-    return [t[0] for t in takes.read(report / "joined").get("takes", [])]
+def origin(report, found):
+    """what tells a recording apart besides its notes: the day and time of its takes, when a mixer named the files, and the fingerprints of the tracks"""
+    used, joined = found.get("sources", []), Path(found["source"]) == report / "joined"
+    names = [Path(q["label"]).stem for q in used]
+    made = [t[0] for t in takes.read(report / "joined").get("takes", [])] if joined else {takes._stamp(n) for n in names if takes.NAME.fullmatch(n)}
+    return dict(takes=sorted(made), files=[q["fingerprint"] for q in used])
 
 
 def another(state, service, report):
     """Is the report in this place about another recording than at the last run? Not the files tell it, because all of them are new when every track
     was exported again, but the long notes: they stay at their times. Nearly, because the pitch is read every 0.02 seconds from the start of a song.
-    A few notes are not enough to say it, and a part that is no song now or wasn't one then says nothing. The takes of a mixer have a day and a time,
-    and there one more take moves all notes"""
+    A few notes are not enough to say it. A part that is no song now or wasn't one then says nothing, and when no song is at its time any more the
+    files have to tell it. One more take moves all notes, but the takes of a mixer have a day and a time"""
     rows, f = state.get("held", {}).get(service), report / "results.json"
     found = setup_file.finished(report) if rows and f.is_file() else None
     if not found:
         return False
-    if Path(found["source"]) == report / "joined":
-        was, now = state.get("takes", {}).get(service), stamps(report)
-        return bool(was and now) and not {*was} & {*now}
+    old, new = state.get("origin", {}).get(service, dict(takes=[], files=[])), origin(report, found)
+    differ = lambda what: bool(old[what] and new[what]) and not {*old[what]} & {*new[what]}
+    if Path(found["source"]) == report / "joined" or len(old["takes"]) > 1:
+        return differ("takes")
     spans = [g["span"] for s in state["data"] if s["id"] == service for g in s["songs"]], [(g["start"], g["end"]) for g in found["songs"]]
     both = lambda L: np.array([t for t in L if all(any(a <= t[0] < b for a, b in q) for q in spans)])
-    was, now = both([r[2:4] for r in rows]), both([(u["a"], u["b"]) for u in found["voice_notes"] + found["melody_notes"] if u["len"] >= HELD])
+    was, now = [r[2:4] for r in rows], [(u["a"], u["b"]) for u in found["voice_notes"] + found["melody_notes"] if u["len"] >= HELD]
+    a, b = both(was), both(now)
     near = lambda a, b: np.mean([np.abs(b - t).max(1).min() < 0.015 for t in a])
-    return min(len(was), len(now)) >= 10 and max(near(was, now), near(now, was)) < 0.1
+    if min(len(was), len(now)) < 10:
+        return False
+    return max(near(a, b), near(b, a)) < 0.1 if min(len(a), len(b)) >= 10 else differ("files")
 
 
 class Site:
@@ -224,7 +231,7 @@ class Site:
             raise SystemExit(
                 f"The folder of \"{was}\" holds another recording now: {report}\n"
                 f"If you moved its report, write the new folder in {self.conf}, and run analyze.py on its tracks if you moved them too. "
-                "If it is gone, delete its line there. Then run this again."
+                f"If it is gone, delete its line there. Then run this again. If it is the same recording, only cut or exported again, add --label \"{was}\"."
             )
         label = label or re.sub(r"\s*report$", "", report.name) or "Recording"
         taken, name, n = {a for a, _ in self.services}, label, 2
@@ -574,7 +581,7 @@ def build(site, say=print):
     row = lambda u: [u["who"], u["song"], u["a"], u["b"], u["state"], u["part"] == "voices"]
     held = {s["id"]: [row(u) for u in q] for s, q in zip(data, notes)}  # for recount(). Never a part of data, because that goes into the pages
     state = dict(people=people, ids=ids, held=held, low=low, data=data, drums=drums, at={n: site.person(n) for n in people})
-    state["takes"] = {site.id(r): stamps(r) for _, r in site.services}
+    state["origin"] = {site.id(r): origin(r, json.loads((r / "results.json").read_text(encoding="utf-8"))) for _, r in site.services}  # for another()
     put_away(site)
     follow(site, state, say)
     for name, i in ids.items():

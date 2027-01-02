@@ -1503,23 +1503,36 @@ def test_corrected_song_times_are_not_another_recording(tmp_path):
     assert both(s.folder) == rows and by_service(s.folder, "Anna")["January 6"][:3] == (0, [(1.5, "You were late here")], ["no"])
     assert not any("another recording" in q for q in said)
 
+    f = noted(tmp_path / "part" / "band", [t + 12 for t in TWO], "0:12-0:24 One", long=24) / "results.json"  # no song is at its time any more
+    found = json.loads(f.read_text(encoding="utf-8"))
+    f.write_text(json.dumps(dict(found, sources=[dict(q, fingerprint="other") for q in found["sources"]])), encoding="utf-8")
+    with pytest.raises(SystemExit, match="holds another recording now"):  # and the files are others
+        s.add(f.parent, "January 13")
+
 
 def test_the_takes_of_another_day_are_another_recording(tmp_path):
     """last week's notes went on to the next service, and took its place on the site. One more take is no other recording, though it moves every note"""
     s, _ = first_week(tmp_path)
     report, i = tmp_path / "band" / "report", s.id(tmp_path / "band" / "report")
     joined = lambda *stamps: takes.save(report / "joined", dict(takes=[[t, "10:03", 0, 1] for t in stamps]))
-    joined("060130_1003", "060130_1021")
-    website.build(s, lambda *a: None)
-    f = report / "results.json"
+    f, kept = report / "results.json", s.folder / "cache" / "state"
     f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(report / "joined"))), encoding="utf-8")
+    joined("060130_1003", "060130_1021")
+    state = json.loads(kept.read_text(encoding="utf-8"))
+    state["origin"][i] = website.origin(report, json.loads(f.read_text(encoding="utf-8")))
+    kept.write_text(json.dumps(state), encoding="utf-8")
     joined("060130_0955", "060130_1003", "060130_1021")
     assert not s.replaced(report)
     joined("130130_1005", "130130_1024")
     with pytest.raises(SystemExit, match='folder of "January 6" holds another recording now'):
         s.add(report, "January 13")
-    state = json.loads((s.folder / "cache" / "state").read_text(encoding="utf-8"))
-    assert not website.another(dict(state, takes={}), i, report)  # a site from before doesn't know it yet
+    was = lambda *stamps: website.another(dict(state, origin={i: dict(takes=stamps, files=[])}), i, report)
+    assert not website.another(dict(state, origin={}), i, report)  # a site from before doesn't know it yet
+    assert was("060130_1003") and not was("130130_1005")  # it was a single take
+    used = [dict(label="Anna_Ch1_Start_130130_1005.wav", fingerprint="f")]
+    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(tmp_path / "band" / "tracks"), sources=used)), encoding="utf-8")
+    assert was("060130_1003", "060130_1021") and not was("130130_0950", "130130_1005")  # and now it is one
+    assert website.origin(report, json.loads(f.read_text(encoding="utf-8"))) == dict(takes=["130130_1005"], files=["f"])
 
 
 def test_the_next_recording_in_the_folder_of_a_report_that_was_moved(tmp_path):
