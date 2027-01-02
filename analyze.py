@@ -15,7 +15,7 @@ from pathlib import Path
 
 def moment(out, t):
     """prints everything that was heard within 4 seconds of a moment"""
-    from trackcheck import NOTE_NAMES, check, note_name, setup_file, spell
+    from trackcheck import check, note_name, report, setup_file, spell
 
     f = out / "results.json"
     if not f.exists():
@@ -33,7 +33,7 @@ def moment(out, t):
         for part in ("bass", "keys"):
             for q in r[part][i]["suspects"]:
                 lines.append((q["t"], q["t"] + q["len"], part, f"{note_name(q['note'], q['key'])} doesn't fit"))
-        print(f"{r['songs'][i]['title']}, key of {' then '.join(spell(NOTE_NAMES[k], k) for k in r['songs'][i]['keys'])}")
+        print(f"{r['songs'][i]['title']}, key of {report.keys_named(r['songs'][i]['keys'], r['chords'][i])}")
     for a, b, who, what in sorted(lines):
         if b > t - 4 and a < t + 4:
             at = round(a, 2)

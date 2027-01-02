@@ -500,6 +500,29 @@ def test_after_a_change_of_key_the_chords_are_named_for_the_new_key(tmp_path, ca
     assert {c["key"] for c in chart if c["s"] < change - 8} == {4} and {c["key"] for c in chart if c["s"] > change + 8} == {5}
 
 
+def test_a_song_in_minor_is_called_minor(tmp_path, capsys):
+    """on the chord page and by analyze.py --at. Only where the song ends on that chord and holds it longer than the major one"""
+    TRIADS["E"] = (4, 8, 11)
+
+    def key(*bars):
+        K, B, end = given(list(bars), 90)
+        path, key_at = keys_of(K, B, end)
+        L = [dict(c, key=key_at(c["s"])) for c in chords.read(K, B, 1, end)]
+        keys = [int(k) for k in path[np.diff(path, prepend=-1) != 0]]
+        found = dict(songs=[dict(title="One", start=1, end=end, keys=keys, tempo=None)], chords=[L], voice_notes=[], melody_notes=[])
+        (tmp_path / "results.json").write_text(json.dumps(dict(found, bass=[dict(suspects=[])], keys=[dict(suspects=[])])), encoding="utf-8")
+        analyze.moment(tmp_path, 9)
+        said = report.Page(None, None, [], [0], None, found).key(0)
+        assert capsys.readouterr().out.startswith(f"One, key of {said}\n")
+        return said
+
+    Am, C, G = ("Am", 9), ("C", 0), ("G", 7)
+    assert key(*[Am, ("Dm", 2), ("E", 4), Am] * 4) == "Am"
+    assert key(*[C, ("F", 5), G, Am, C] * 4) == "C"
+    assert key(*[C, G, ("F", 5), C] * 4, Am) == "C"  # the last chord alone is not enough
+    assert key(*[C, G, Am, ("F", 5)] * 10, *[("D", 2), ("A", 9), ("Bm", 11), ("G", 7)] * 4, *[("Bm", 11)] * 3) == "C then Bm"
+
+
 def test_who_sang_what_is_named_as_the_key_has_it():
     """on the singers' page and on the site: in F, one singer on A while the others are on Bb"""
     tune = [60, 62, 64, 65, 67, 69, 70] * 6

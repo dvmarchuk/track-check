@@ -93,6 +93,20 @@ def plural(n, one, many=None):
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
+def keys_named(keys, L):
+    """
+    The keys of a song in words: "C then D". A key here is a set of notes, which C and Am share. The last one is called minor when the song
+    ends on that chord and it is held longer there than the major one. L: the chords of the song
+    """
+    names = [spell(NOTE_NAMES[k], k) for k in keys]
+    k = keys[-1]
+    there = [(c.get("r"), c.get("k"), c["e"] - c["s"]) for c in L if not c["walk"] and c.get("key", k) == k]
+    held = lambda r, kind: sum(n for *q, n in there if q == [r % 12, kind])
+    if there and there[-1][:2] == ((k + 9) % 12, "m") and held(k + 9, "m") > held(k, "M"):
+        names[-1] = spell(NOTE_NAMES[(k + 9) % 12] + "m", k)
+    return " then ".join(names)
+
+
 class Page:
     def __init__(self, setup, src, songs, offsets, stream, found):
         self.setup, self.src, self.songs, self.offsets, self.stream, self.found = setup, src, songs, offsets, stream, found
@@ -108,7 +122,7 @@ class Page:
         return escape(self.setup.songs[i].title)
 
     def key(self, i):
-        return " then ".join(spell(NOTE_NAMES[k], k) for k in self.found["songs"][i]["keys"])
+        return keys_named(self.found["songs"][i]["keys"], self.found["chords"][i])
 
     # ---- sound
 
