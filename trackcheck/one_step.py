@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import recording, setup_file, songs
+from . import audio, recording, setup_file, songs
 from .setup_file import nfc
 
 SITE = "recordings site"
@@ -55,10 +55,10 @@ def day(source):
     return f"{d:%A, %B} {d.day}, {d.year}"
 
 
-def bring(source, keep, label, say=print):
+def bring(source, keep, label, say=print, mix=None):
     """
     copies the tracks from a drive that will be unplugged. Tracks that are on this computer already stay where they are. Never writes over
-    a file: it may be the only copy of another recording
+    a file: it may be the only copy of another recording. mix: the finished mix, when it was given with --stream
     """
     keep.mkdir(parents=True, exist_ok=True)
     if _same_drive(source, keep):
@@ -94,6 +94,9 @@ def bring(source, keep, label, say=print):
         shutil.copystat(f, part)
         os.replace(part, g)
     say(f"  The tracks are in {home if source.is_dir() else todo[0][1]}. Nothing was deleted from the drive.")
+    more = unread(source, mix and Path(mix).expanduser().resolve())
+    if more:
+        say(f"  {more}")
     return home if source.is_dir() else todo[0][1]
 
 
@@ -183,15 +186,26 @@ def write_setup(conf, tracks, last, stream=None, known=()):
     return new
 
 
+def unread(source, mix):
+    """one sentence about the files of the folder that hold sound but can't be a track, such as one from a phone, "" without any. Not the mix"""
+    files = sorted(source.iterdir()) if source.is_dir() else []
+    some = [nfc(f.name) for f in files if f.suffix.lower() in audio.CONVERT and not f.name.startswith(".") and f.resolve() != mix]
+    if not some:
+        return ""
+    it, track = ("it is", "it is one of the tracks") if len(some) == 1 else ("they are", "a track is among them")
+    return f"Not read, because {it} not wav, aif or flac: {', '.join(some)}. If {track}, export it again."
+
+
 def left_out(setup, source):
-    """one sentence about the files of the folder that are in no line of setup.txt, broken ones too, "" without any. Not the mix, and nothing silent"""
+    """what to say about the files of the folder that are in no line of setup.txt, broken ones too, "" without any. Not the mix, and nothing silent"""
     used, mix = {t.path for t in setup.tracks}, setup.stream and setup.stream.resolve()
     some = [t for t in setup_file.known_tracks(source) if t.path not in used and t.channel is None and t.path.resolve() != mix]
     some = [t.label for t in some if not setup_file.channels(t.path) or recording.measure(t)[0]["loud"] >= recording.NOTHING]
+    more = unread(Path(source), mix)
     if not some:
-        return ""
-    it = "it is" if len(some) == 1 else "they are"
-    return f"In the folder but not in setup.txt, so {it} left out: {', '.join(some)}. Add a line for each, with the role skip if that is right."
+        return more
+    it, more = "it is" if len(some) == 1 else "they are", more and f"{more} "
+    return f"{more}In the folder but not in setup.txt, so {it} left out: {', '.join(some)}. Add a line for each, with the role skip if that is right."
 
 
 def show(conf, tracks, new=(), guesses=True, mix=True):

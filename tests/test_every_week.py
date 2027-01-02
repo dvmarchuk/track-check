@@ -161,3 +161,25 @@ def test_the_finished_mix_is_gone(tmp_path, start):
     assert "Anna.wav  Anna" in start("new_service.py", week, "--yes", "--stream", tmp_path / "mix.wav")
     with pytest.raises(SystemExit):
         start("new_service.py", week, "--yes", "--stream", usb / "mix.wav")
+
+
+def test_a_track_that_is_not_wav(tmp_path, monkeypatch, start):
+    """an m4a from a phone was passed over without a word, and the singer was missing. A mix of that kind is right where it is"""
+    usb, conf = tracks(tmp_path / "usb", Anna=440, Dan=550), tmp_path / "usb report" / "setup.txt"
+    for name in ("Ben.m4a", "stream.m4a", "._Ben.m4a"):
+        (usb / name).write_bytes(b"sound")
+    conf.parent.mkdir()
+    conf.write_text("[tracks]\nAnna.wav = voice, Anna\nDan.wav = voice, Dan\n\n[songs]\n0:00-0:12 One\n\n[stream]\nstream.m4a\n", encoding="utf-8")
+    want = "Not read, because it is not wav, aif or flac: Ben.m4a. If it is one of the tracks, export it again."
+    shown = one_step.show(conf, usb)
+    assert f"\n  {want}\n" in shown and "left out" not in shown
+    conf.write_text(conf.read_text(encoding="utf-8").replace("Dan.wav = voice, Dan\n", ""), encoding="utf-8")
+    assert f"{want} In the folder but not in setup.txt, so it is left out: Dan.wav." in one_step.show(conf, usb)
+
+    monkeypatch.setattr(one_step, "_same_drive", lambda a, b: False)  # after copying, the folder on the computer doesn't have it
+    said = start("new_service.py", usb, "--label", "January 6", "--stream", usb / "stream.m4a").split("2 of 5")[0]
+    assert said.count(want) == 1
+    (usb / "Cara.AAC").write_bytes(b"sound")
+    said = []
+    one_step.bring(usb, tmp_path / "keep", "January 6", said.append, usb / "stream.m4a")
+    assert said[-1] == "  Not read, because they are not wav, aif or flac: Ben.m4a, Cara.AAC. If a track is among them, export it again."

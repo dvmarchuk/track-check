@@ -42,7 +42,7 @@ def main():
     if not (site / "site.txt").is_file():
         print(f'  No site found in {site}, so this starts a new one, without the names from before.')
         print('  If you have a site already, stop here and add --site "its folder".')
-    tracks = one_step.bring(source, keep, label)
+    tracks = one_step.bring(source, keep, label, mix=a.stream)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     copied = tracks != source
     tracks = takes.join(tracks, report / "joined") or tracks
