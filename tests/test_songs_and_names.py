@@ -978,3 +978,62 @@ def test_a_slip_in_a_time_when_a_take_goes(tmp_path):
     takes.join(usb, to, lambda _: None)
     assert any("out of the list: Two" in n for n in moved.follow(conf))
     assert conf.read_text(encoding="utf-8").splitlines()[4:] == ["[songs]", "0:00-0:12: One"]
+
+
+CYRILLIC = "\u0410\u043d\u043d\u0430"
+
+
+def test_a_file_from_an_old_editor(tmp_path):
+    """UTF-16 says what it is and is read. Everything else is named, never guessed, and new_service.py asks again"""
+    usb, conf = quiet_files(tmp_path / "usb", "1.wav"), tmp_path / "setup.txt"
+    text = f"[tracks]\r\n1.wav = voice, {CYRILLIC}\r\n\r\n[songs]\r\n0:00-0:30 One\r\n"
+    for kind in ("utf-16", "utf-16-be", "utf-8", "utf-8-sig"):
+        conf.write_bytes(b"\xfe\xff" * (kind == "utf-16-be") + text.encode(kind))
+        assert setup_file.load(conf, usb).tracks[0].name == CYRILLIC and one_step.remembered(conf) == {"1.wav": ("voice", CYRILLIC)}
+    conf.write_bytes(text.encode("cp1251"))
+    said, enter = [], iter([lambda: None, lambda: conf.write_bytes(text.encode("utf-16"))])
+    one_step.ask(conf, usb, lambda _: next(enter)(), said.append)
+    assert [s for s in said if "encoding to UTF-8" in s and str(conf) in s] and CYRILLIC in said[-1]
+
+
+@pytest.mark.parametrize("kind", ["utf-16", "cp1251"])
+def test_every_file_that_is_written_by_hand(tmp_path, monkeypatch, kind):
+    """none of them ends in an error of Python"""
+    from trackcheck import answers, leader_notes, website
+
+    site, line = website.Site(tmp_path / "site"), f"January | {CYRILLIC} | One"
+    site.save()
+    (site.folder / "notes.txt").write_bytes(line.encode(kind))
+    (site.folder / "answers.txt").write_bytes(line.encode(kind))
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    conf.write_text("[tracks]\nAnn.wav = voice, Ann\nBen.wav = voice, Ben\n\n[songs]\n0:00-0:12 One\n", encoding="utf-8")
+    moved.follow(conf)
+    for f in usb.glob("*_1021*"):
+        f.unlink()
+    takes.join(usb, to, lambda _: None)
+    conf.write_bytes(conf.read_text(encoding="utf-8").replace("One", CYRILLIC).encode(kind))
+    site.conf.write_bytes(site.conf.read_text(encoding="utf-8").replace("Our recordings", CYRILLIC).encode(kind))
+    track = setup_file.Track(to / "Ann.wav", None, "voice", "Ann?", "Ann.wav")
+    jobs = dict(
+        notes=lambda: leader_notes._lines(site.folder),
+        answers=lambda: answers._read(site.folder),
+        rewrite=lambda: website.rewrite(site, lambda line, key, move: line),
+        site=lambda: website.Site(site.folder),
+        parts=lambda: one_step.part_songs(conf, None),
+        moved=lambda: moved.follow(conf),
+        answer=lambda: one_step.answer(conf, track, True),
+    )
+
+    def end(job):
+        try:
+            job()
+            return "read"
+        except (SystemExit, UnicodeDecodeError) as e:
+            return "named" if "encoding to UTF-8" in str(e) else "error"
+
+    assert {name: end(job) for name, job in jobs.items()} == dict.fromkeys(jobs, "read" if kind == "utf-16" else "named")
+    if kind == "utf-16":
+        assert leader_notes._lines(site.folder) == [line] and website.Site(site.folder).title == CYRILLIC and CYRILLIC in conf.read_text(encoding="utf-8")

@@ -46,7 +46,7 @@ def seen(conf):
 
 def _bring(conf, to, was, now, last, known, away):
     """away: {"tracks": {file: (role, name)}, "songs": {take: (where it started, [(line, its question), ...])}} of files that were there before"""
-    text = conf.read_text(encoding="utf-8-sig")
+    text = setup_file.typed(conf)
     lines, news = text.splitlines(), []
     roles = _tracks(lines, to, was, now, last, known, news, away["tracks"])
     _songs(lines, to, was, now, roles, news, away["songs"])

@@ -1,5 +1,6 @@
 """setup.txt: which track is what, where the songs are. Written on the first run, then corrected by a person."""
 
+import codecs
 import json
 import re
 import unicodedata
@@ -124,6 +125,16 @@ def is_time(*texts):
         return bool([seconds(s) for s in texts])
     except ValueError:
         return False
+
+
+def typed(path):
+    """the text of a file that somebody may have edited by hand. An old editor saves it in letters of its own: a guess which ones would spoil names"""
+    path = Path(path)
+    marks = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+    try:
+        return path.read_text(encoding="utf-16" if path.read_bytes()[:2] in marks else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise SystemExit(f"The letters in {path} can't be read. Open it, choose Save as, set the encoding to UTF-8 and save it under the same name.") from None
 
 
 def _words(name):
@@ -259,7 +270,7 @@ def load(path, source, guesses=False):
     source = Path(source)
     known = {t.label: t for t in known_tracks(source)}
     s, part, ask, used = Setup(), None, "", {}
-    for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
+    for n, raw in enumerate(typed(path).splitlines(), 1):
         line = raw.strip()
         named = part == "tracks" and nfc(line.rpartition(" = ")[0].strip()) in known  # a file can be called "#1 Anna.wav"
         if not line or line.startswith("#") and not named:

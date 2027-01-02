@@ -64,7 +64,7 @@ def main():
                 print(f"{s.title}: reading the words of {w}")
                 H[w], lang = words.transcribe(model, words.audio_16k(x), lang, r["start"])
             on = {w: words.active(x, r["start"], R24) for w, x in zip(singers, C)}
-            heard = words.fit(sheet.read_text(encoding="utf-8-sig"), H, on)
+            heard = words.fit(setup_file.typed(sheet), H, on)
         T, g, end = list(C), None, r["start"] + C.shape[1] / R24
         if a.around:
             T += [src.one(t, r["start"], end, R24)[: C.shape[1]] for t in src.single[len(singers) :]]
