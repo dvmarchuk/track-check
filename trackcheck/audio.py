@@ -1,6 +1,8 @@
 """Reading tracks in pieces, resampling, small play clips, and lining the stream up with the tracks."""
 
 import base64
+import functools
+import hashlib
 import io
 import subprocess
 from pathlib import Path
@@ -44,6 +46,28 @@ def read(path, start, stop, rate, channel=None):
     y = soxr.resample(x, sr, rate) if sr != rate else x
     n = int(round((stop - start) * rate))
     return np.pad(y, (0, max(0, n - len(y))))[:n].astype(np.float32)
+
+
+@functools.lru_cache(4096)
+def _pieces(path, size, *changed):
+    h = hashlib.sha256(str(size).encode())
+    with open(path, "rb") as f:
+        for k in range(16):
+            f.seek(k * max(0, size - 65536) // 15)
+            h.update(f.read(65536))
+    return h.hexdigest()[:16]
+
+
+def fingerprint(path):
+    """Tells two recordings apart by their sound: 16 short pieces from start to end. Copying or renaming a file keeps it."""
+    st = Path(path).stat()
+    return _pieces(str(path), st.st_size, st.st_mtime_ns, st.st_ino)
+
+
+def identity(path):
+    """Changes when another sound is under the same name, also when size and time are the same (a mixer closes all its files at once)."""
+    st = Path(path).stat()
+    return [str(path), st.st_size, int(st.st_mtime), fingerprint(path)]
 
 
 def clipped(path, start, stop, channel=None):
@@ -159,10 +183,10 @@ def align(rough, times, mix_path):
 
 
 def refine(rough, a, b, mix_path, off):
-    """the same for one song, near a known offset: recorders with their own clock drift apart slowly"""
+    """the same for one song, near a known offset: recorders with their own clock drift apart slowly. None when the song isn't there"""
     m = max(a, (a + b) / 2 - 10)
     e = min(b, m + 20)
     y = sosfiltfilt(SOS, rough(m, e)).astype(np.float32)
     big = sosfiltfilt(SOS, read(mix_path, m + off - 1, e + off + 1, RATE)).astype(np.float32)
     p, c = _match(big, y)
-    return off - 1 + p if c > 0.1 else off
+    return off - 1 + p if c > 0.1 else None  # 0.4 and more at the right place, under 0.05 anywhere else

@@ -108,7 +108,7 @@ def clips(out, songs, found, rate):
     folder `in tune` and puts their names into the note as u["clips"]. songs: what check.analyze gave, in the order of the voices.
     """
     shutil.rmtree(out / "in tune", ignore_errors=True)
-    (out / "in tune").mkdir(parents=True)
+    (out / "in tune").mkdir(parents=True, exist_ok=True)  # it is still there when a player has one of them open
     for u in found["voice_notes"]:
         u.pop("clips", None)
     who = found["tracks"]
@@ -126,6 +126,8 @@ def clips(out, songs, found, rate):
         if abs(_reads(y[m], rate, 440 * 2 ** (((u["target"] - 69) * 100 + found["tuning"]) / 1200))) > GOOD:
             continue
         name = f"in tune/{u['song'] + 1}-{j + 1}-{round(u['a'] * 100)}"
+        while any((out / f"{name} {what}.mp3").exists() for what in ("sung", "in tune")):  # the one from the last check is open in a player
+            name += "b"
         u["clips"] = [f"{name} sung.mp3", f"{name} in tune.mp3"]
         for f, z in zip(u["clips"], (x, y)):
             (out / f).write_bytes(audio.mp3(z, rate))

@@ -18,13 +18,13 @@ from .fair import OFF
 RATE = 16000
 SIZE = 1024
 HOP = 160
-VERSION = 2  # raise it when a verdict can come out differently: what was found before is kept in the cache
+VERSION = 3  # raise it when a verdict can come out differently: what was found before is kept in the cache
 AGREE = 30  # cents every reading has to be off, all to the same side
 EDGE = 2  # cents the readings are usually wrong by: this close to the limit it is too unclear to call
 THROUGH = 25  # cents every third of the note has to be off
 SURE = 0.5  # how sure CREPE has to be of a moment
 CLEAR = 0.6  # the same for YIN
-RANGE = {"voices": (70, 1000), "melody": (170, 1900)}  # Hz
+RANGE = {"voice": (70, 1000), "melody": (170, 1900), "low": (55, 1900)}  # Hz, for every kind of pitch.KINDS
 
 FINE, IS_OFF, UNCLEAR = 0, 1, 2
 CENTS = 20 * np.arange(360) + 1997.3794084376191  # what the 360 outputs of CREPE stand for, above 10 Hz
@@ -45,25 +45,25 @@ def _frames(x, size, first, count):
     return np.where((i >= 0) & (i < len(x)), x[np.clip(i, 0, len(x) - 1)], 0).astype(np.float32)
 
 
-def crepe(x, first, count, part):
+def crepe(x, first, count, kind):
     """Hz at every moment, nan where it isn't sure"""
     y = _frames(x, SIZE, first, count)
     y = (y - y.mean(1, keepdims=True)) / np.maximum(y.std(1, keepdims=True), 1e-8)
     P = _model().run(None, {"frames": y})[0].reshape(count, 360)
     hz = 10 * 2 ** (CENTS / 1200)
-    j = np.where((hz >= RANGE[part][0]) & (hz <= RANGE[part][1]), P, -1).argmax(1)
+    j = np.where((hz >= RANGE[kind][0]) & (hz <= RANGE[kind][1]), P, -1).argmax(1)
     k = np.clip(j[:, None] + np.arange(-4, 5), 0, 359)
     w = np.take_along_axis(P, k, 1)
     c = (w * CENTS[k]).sum(1) / np.maximum(w.sum(1), 1e-9)
     return np.where(P[np.arange(count), j] >= SURE, 10 * 2 ** (c / 1200), np.nan)
 
 
-def yin(x, first, count, part):
+def yin(x, first, count, kind):
     """the same from how the wave repeats"""
-    up = 4 if part == "melody" else 2
+    up = 2 if kind == "voice" else 4
     rate = RATE * up
     x = soxr.resample(x, RATE, rate)
-    n, lo, hi = int((0.03 if part == "melody" else 0.05) * rate), int(rate / RANGE[part][1]), int(rate / RANGE[part][0])
+    n, lo, hi = int((0.03 if kind == "melody" else 0.05) * rate), int(rate / RANGE[kind][1]), int(rate / RANGE[kind][0])
     x = np.r_[np.zeros(n + hi), x, np.zeros(n + hi + 2)].astype(float)
     out = np.full(count, np.nan)
     for f in range(count):
@@ -86,7 +86,7 @@ def yin(x, first, count, part):
     return out
 
 
-def look(raw, clean, rate, length, target, part="voices", tune=0.0):
+def look(raw, clean, rate, length, target, kind="voice", tune=0.0):
     """
     raw, clean: the same piece of sound, from 0.1 seconds before the note to 0.1 after. length in seconds, target a MIDI number. Three
     times the cents from the target at every moment of the settled part, whatever the octave, or None where too little could be read
@@ -95,7 +95,7 @@ def look(raw, clean, rate, length, target, part="voices", tune=0.0):
     first, count = int((0.1 + 0.15 * length) * RATE), max(6, int(0.7 * length * RATE / HOP))
     out = []
     for f, x in ((crepe, raw), (crepe, clean), (yin, raw)):
-        hz = f(x, first, count, part)
+        hz = f(x, first, count, kind)
         hz = hz[np.isfinite(hz)]
         c = 1200 * np.log2(hz / 440) - tune - (target - 69) * 100
         out.append((c + 600) % 1200 - 600 if len(hz) >= max(5, count / 2) else None)
@@ -104,6 +104,7 @@ def look(raw, clean, rate, length, target, part="voices", tune=0.0):
 
 def verdict(off, readings):
     """off: cents of the first check. Returns the state (FINE, IS_OFF, UNCLEAR) and the cents all readings together give"""
+    readings = [r if r is not None and abs(np.median(r) - off) <= 300 else None for r in readings]  # further: a loud harmonic taken for the note
     R = [r for r in readings if r is not None]
     if readings[0] is None or len(R) < 2:
         return UNCLEAR, off
@@ -125,10 +126,10 @@ def verdict(off, readings):
 
 
 def check(notes, sound, tune=0.0, workers=4):
-    """notes: the ones that seem off. sound(u): raw, clean and their rate for look(). [(state, cents)], one for each note"""
+    """notes: the ones that seem off. sound(u): raw, clean, their rate and the kind for look(). [(state, cents)], one for each note"""
     def one(u):
-        raw, clean, rate = sound(u)
-        return verdict(u["off"], look(raw, clean, rate, u["len"], u["target"], u["part"], tune))
+        raw, clean, rate, kind = sound(u)
+        return verdict(u["off"], look(raw, clean, rate, u["len"], u["target"], kind, tune))
 
     _model()
     with ThreadPoolExecutor(workers) as pool:

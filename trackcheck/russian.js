@@ -6,6 +6,8 @@
 //   # a number    @t a time, 1:07    @c a clock, 10:05 AM    @d a date, December 20    @w a day of the week    @n names    * anything
 //   {0} {1}  pieces of the page inside the sentence (a bold number, a button), which may change places
 // and in the Russian: $1 $2 ... in the order they stand in the English, [$1|нота|ноты|нот] for 1, 2 and 5 of something.
+// Keep the words around a * special: "Open *" would also change a song called "Open the Gates". The title of a song is never changed:
+// what holds one is marked translate="no".
 // Names are never bent ("у Анны"), because they are written as the group writes them. A word for "they" is left out, so it fits everyone.
 (()=>{let now;try{now=localStorage.getItem('language')}catch(e){}now=now||(/^ru/i.test(navigator.language||'')?'ru':'en');
 const R=document.documentElement,css='.lg{font:600 15px/1.2 inherit;font-family:inherit;color:var(--soft);background:none;border:0;border-radius:0;padding:12px 0;margin:0 0 0 auto;min-height:44px;cursor:pointer;text-decoration:underline;text-underline-offset:4px}.lg.top{position:absolute;top:8px;right:max(20px,env(safe-area-inset-right))}';
@@ -40,18 +42,18 @@ add('Your note(?: for (.+))?: “([^]*)”',m=>'Ваша заметка'+(m[1]?'
 add('(.*?)at (\\d+:\\d\\d)(?:\\. (.+) worked on it)?',m=>date(m[1])+m[2]+(m[3]?'. Отработано':''));
 add('In (.+), this '+N+' leaned (flat|sharp) all ([a-z0-9 ]+)\\.',m=>'«'+m[1]+'»: нота '+m[2]+' '+(TI[m[4]]||'каждый раз')+' уходила '+(m[3]==='flat'?'вниз':'вверх')+'.');
 add('(.+): '+N+'\\. (.+): '+N,m=>names(m[1])+': '+m[2]+'. '+names(m[3])+': '+m[4]);add(N+', the others '+N,m=>m[1]+', у других '+m[2]);
-add('(.+) \\| (.+)',m=>(words(m[1])||m[1])+' | '+(words(m[2])||m[2]));add('([A-Za-z ,&]+)',m=>{const p=pw(m[1]);return p&&(/^[A-Z]/.test(m[1])?up(p):p)});
+add('(.+) \\| (.+)',m=>{const h=document.querySelector('h1[translate=no]');return(h&&h.textContent===m[1]?m[1]:words(m[1])||m[1])+' | '+(words(m[2])||m[2])});add('([A-Za-z ,&]+)',m=>{const p=pw(m[1]);return p&&(/^[A-Z]/.test(m[1])?up(p):p)});
 add('([A-Za-z ]+), (?:(\\d+) to check|all in tune)',m=>{const p=pw(m[1]);return p&&up(p)+', '+(m[2]?'проверить: '+m[2]:'всё чисто')});add('(.+), ([a-z ,&]+)',m=>{const p=pw(m[2]);return p&&m[1]+', '+p});
-add('(.+), (@d|'+MO+' \\d{1,2})',m=>names(m[1])+', '+date(m[2]));add(MO+' \\d{1,2}',m=>date(m[0]));
+add('(.+), (@d|'+MO+' \\d{1,2})',m=>(m[1].includes(' and ')?m[1]:names(m[1]))+', '+date(m[2]));add(MO+' \\d{1,2}',m=>date(m[0]));
 add('That was the right tune, but it started (.+) too (high|low)\\.',m=>'Мелодия верная, но начало '+(FAR[m[1]]||'на '+count(parseInt(m[1]),['полутон','полутона','полутонов']))+HI(m[2])+'.');
 add('The tune was right, but all of it was (.+) (high|low)\\.',m=>'Мелодия верная, но вся она '+FAR[m[1]]+HI(m[2])+'.');
 add('On (?:“(.+)”|the (.+) note) you were (.+) (high|low)\\.',m=>(m[1]?'На слове «'+m[1]+'»':'Нота '+nth(m[2]))+(m[1]?' было ':': ')+FAR[m[3]]+HI(m[4])+'.');
-add('From (.+) breath',m=>'Вдох '+nth(m[1]));add('Your tries: (.*)',m=>'Ваши попытки: '+m[1].replace(/ of /g,' из '));
+add('Your tries: (.*)',m=>'Ваши попытки: '+m[1].replace(/ of /g,' из '));
 const known=new Map(),missing=window.ruMissing=new Set();
 const one=s=>{if(same.has(s))return same.get(s);for(const[r,f]of rules){const m=r.exec(s);if(m){const x=f(m);if(x)return x}}return null};
 function words(s){if(known.has(s))return known.get(s);let r=one(s);if(r===null){const a=s.split(/(?<=[.?!]) (?=[A-ZА-ЯЁ“{\d])/);if(a.length>1){const b=a.map(one);if(b.some(x=>x!==null))r=b.map((x,i)=>x===null?a[i]:x).join(' ')}}
  if(known.size>4000)known.clear();known.set(s,r);return r}
-const SKIP='script,style,svg,textarea,.ln p,.lg',A=['aria-label','placeholder','title','aria-valuetext'],put=s=>{const m=/^(\s*)([^]*?)(\s*)$/.exec(s),r=m[2]&&/[A-Za-z]/.test(m[2])?words(m[2]):null;if(r===null&&/[a-z]{2}/.test(s)&&!/[А-Яа-я]/.test(s))missing.add(m[2]);return r===null?null:m[1]+r+m[3]};
+const SKIP='script,style,svg,textarea,.ln p,.lg,[translate=no]',A=['aria-label','placeholder','title','aria-valuetext'],put=s=>{const m=/^(\s*)([^]*?)(\s*)$/.exec(s),r=m[2]&&/[A-Za-z]/.test(m[2])?words(m[2]):null;if(r===null&&/[a-z]{2}/.test(s)&&!/[А-Яа-я]/.test(s))missing.add(m[2]);return r===null?null:m[1]+r+m[3]};
 function look(e){if(e.nodeType!==1||e.matches(SKIP))return;
  for(const a of A){const v=e.getAttribute(a),r=v&&put(v);if(r&&r!==v)e.setAttribute(a,r)}
  const k=[...e.childNodes],t=k.filter(n=>n.nodeType===3&&/[A-Za-z]/.test(n.data));if(!t.length)return;

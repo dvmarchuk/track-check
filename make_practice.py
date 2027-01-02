@@ -25,20 +25,24 @@ def main():
     p.add_argument("--language", help="the language of the songs, such as en or ru. Better given: close languages get mixed up")
     p.add_argument("--model", default="small", help="the faster-whisper model, its name or folder (default: small)")
     a = p.parse_args()
-    from trackcheck import check, practice, practice_page, setup_file, words
+    from trackcheck import check, practice, practice_page, setup_file, takes, unchanged, words
     from trackcheck.check import R24
 
     report = Path(a.report).expanduser().resolve()
     if not (report / "results.json").is_file():
         p.error(f"{report} is not a finished report. Run analyze.py first and give the folder it wrote")
-    found = check.json.loads((report / "results.json").read_text(encoding="utf-8"))
+    if takes.unchecked(report):
+        raise SystemExit("The files of this recording were changed after the check. Run analyze.py again, then this.")
+    found = setup_file.finished(report)
     if a.notes:
         found["voice_notes"] = check.json.loads(Path(a.notes).read_text(encoding="utf-8"))
-    setup = setup_file.load(report / "setup.txt", Path(found["source"]))
-    setup.stream = Path(found["stream"]["file"]) if found.get("stream") else None  # as it was in the check, so that its cache fits
+    setup = unchanged.load(found, report, Path(found["source"]), report.name)
+    mix = Path(found["stream"]["file"]) if found.get("stream") else None  # as it was in the check, so that its cache fits
+    setup.stream = mix if mix and mix.is_file() else None
     src, songs, _, _ = check.analyze(setup, report / "cache", 1, found.get("piano", True))
     singers = [t.name for t in src.voices]
-    for w in a.who or []:
+    a.who = [setup_file.nfc(w) for w in a.who or []]
+    for w in a.who:
         if w not in singers:
             p.error(f"nobody is called {w}. The singers are: {', '.join(singers)}")
     model = None
@@ -61,7 +65,7 @@ def main():
                 print(f"{s.title}: reading the words of {w}")
                 H[w], lang = words.transcribe(model, words.audio_16k(x), lang, r["start"])
             on = {w: words.active(x, r["start"], R24) for w, x in zip(singers, C)}
-            heard = words.fit(sheet.read_text(encoding="utf-8-sig"), H, on)
+            heard = words.fit(setup_file.typed(sheet), H, on)
         T, g, end = list(C), None, r["start"] + C.shape[1] / R24
         if a.around:
             T += [src.one(t, r["start"], end, R24)[: C.shape[1]] for t in src.single[len(singers) :]]
@@ -74,7 +78,7 @@ def main():
             if a.around:
                 k = [q for q in range(len(T)) if q != j and (a.around == "everyone" or q >= len(singers))]
                 around = practice.mix([T[q] for q in k], [src.roles[q] for q in k], R24, g=g[k]) if k else None
-            d = practice_page.song(s.title, w, C[j], r["start"], N, found["tuning"], heard, around)
+            d = practice_page.song(s.title, w, C[j], r["start"], N, found["tuning"], heard, around, s.start)
             if not d["lines"]:
                 continue
             f = out / practice_page.name(i, j)
@@ -84,4 +88,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from trackcheck import run
+
+    sys.exit(run(main))

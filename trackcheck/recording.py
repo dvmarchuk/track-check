@@ -5,10 +5,15 @@ import re
 import numpy as np
 import soundfile as sf
 
+from .setup_file import BROKEN, channels
+
 NOTHING, FAINT, HOT = -65, -45, -3  # dB under the top of the file
+SOUNDS = 4  # seconds of sound make a microphone that was on, also in a long recording. One thump of a cable is much shorter
 CUT = 0.003  # a sound this strong that stops dead on exact zeros was cut off; a gate on the console fades out instead
 ZEROS = 64
 SAME = 0.995
+LEFT, RIGHT = r"l|left|л|лев|лев(?:ый|ая|ое|ые)|слева", r"r|right|п|прав|прав(?:ый|ая|ое|ые)|справа"
+SIDE = re.compile(rf"(.*\S)(?:[\s_\-]+|\s*[(\[]\s*)(?:({LEFT})|({RIGHT}))\s*[)\]]?", re.I)
 
 
 def measure(track, every=8):
@@ -35,6 +40,9 @@ def measure(track, every=8):
             thin.append(x[::every])
             at += len(x)
             tail = x[-ZEROS - 1 :]
+    top, there = float(np.percentile(loud, 95)) if loud else -120.0, [v for v in loud if v >= NOTHING]
+    if top < NOTHING and len(there) >= SOUNDS * 2:  # one song in a long service: how loud it is there counts, not the time around it
+        top = float(np.percentile(there, 95))
     return dict(
         name=track.name,
         label=track.label,
@@ -42,7 +50,7 @@ def measure(track, every=8):
         rate=rate,
         length=at / rate,
         peak=20 * np.log10(peak + 1e-7),
-        loud=float(np.percentile(loud, 95)) if loud else -120.0,
+        loud=top,
         tops=_apart(tops),
         cuts=_apart(cuts),
         empty=empty / max(at, 1),
@@ -70,15 +78,25 @@ def nameless(name):
     return bool(re.fullmatch(r"(track|audio|channel|ch|input|in|tr)?[\s_\-]*\d*", name.strip(), flags=re.I))
 
 
+def stereo(f, g):
+    """are these the left and the right of one instrument, such as Drums L and Drums R? Guitar 1 and Guitar 2 are two players"""
+    a, b = (SIDE.fullmatch(x["name"].strip()) for x in (f, g))
+    return bool(a and b and "voice" not in (f["role"], g["role"]) and a[1].casefold() == b[1].casefold() and bool(a[2]) != bool(b[2]))
+
+
 def check(tracks, last=()):
     """(facts about every track, what is wrong in plain words: [{name, bad, text, also}]). last: the names of the tracks in an earlier recording"""
     tracks = [t for t in tracks if t.role != "skip"]
+    broken = [t for t in tracks if not channels(t.path)]
+    tracks = [t for t in tracks if t not in broken]
     facts, sounds = zip(*(measure(t) for t in tracks)) if tracks else ((), ())
     out = []
 
     def say(name, bad, text, also=None):
         out.append(dict(name=name, bad=bad, text=text, also=also))
 
+    for t in broken:
+        say(t.name, True, f"{t.label} {BROKEN}")
     longest = max((f["length"] for f in facts), default=0)
     rates = [f["rate"] for f in facts]
     usual = max(set(rates), key=rates.count) if rates else 0
@@ -88,7 +106,10 @@ def check(tracks, last=()):
             say(n, True, "nothing is coming in. Is the microphone on, and is this the right channel?")
             continue
         if f["tops"]:
-            say(n, True, f"too loud, it hit the top at {_when(f['tops'])}. Turn the gain down about 6 dB. This can't be repaired later.")
+            # only a 32-bit float file (or an mp3) can go over the top, and it may still hold every wave whole
+            later = "It goes over the top of the scale: listen if it is distorted. In a 32-bit float file it may still be whole."
+            later = later if f["peak"] > 0.01 else "This can't be repaired later."
+            say(n, True, f"too loud, it hit the top at {_when(f['tops'])}. Turn the gain down about 6 dB. {later}")
         elif f["peak"] > HOT:
             say(n, False, f"close to the top, {max(0.0, -f['peak']):.0f} dB of room left. People sing and play louder in the service, so turn it down about 6 dB.")
         if f["loud"] < FAINT:
@@ -112,8 +133,11 @@ def check(tracks, last=()):
             a, b = a[:k], b[:k]
             if k and abs(a @ b) / np.sqrt((a @ a) * (b @ b) + 1e-20) > SAME:
                 n, m = facts[i]["name"], facts[j]["name"]
-                say(n, True, f"is the same sound as {m}. One of the two is on the wrong channel.", m)
-    names = {f["name"].casefold() for f in facts}
+                if stereo(facts[i], facts[j]):  # drums and keys in stereo can be nearly the same on both sides
+                    say(n, False, f"is the same sound as {m}. That is fine if the two are one instrument in stereo.", m)
+                else:
+                    say(n, True, f"is the same sound as {m}. One of the two is on the wrong channel.", m)
+    names = {x.casefold() for x in [f["name"] for f in facts] + [t.name for t in broken]}
     for n in last:
         if n.casefold() not in names:
             say(n, False, "was there last time and is missing now.")

@@ -13,23 +13,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(ROOT))
-
-from trackcheck import setup_file  # noqa: E402
-
-
-def run(*args):
-    return subprocess.run([sys.executable, str(ROOT / "analyze.py"), *map(str, args)], capture_output=True, text=True, encoding="utf-8")
-
-
-@pytest.fixture(scope="session")
-def demo(tmp_path_factory):
-    d = tmp_path_factory.mktemp("demo")
-    r = run("--demo", "--out", d, "--workers", 2, "--no-piano-model")
-    assert r.returncode == 0, r.stderr
-    truth = json.loads((d / "tracks" / "truth.json").read_text())
-    return d, truth, json.loads((d / "report" / "results.json").read_text(encoding="utf-8"))
+from helpers import ROOT, run, site, unlock
+from trackcheck import setup_file
 
 
 def overlap(u, p):
@@ -167,6 +152,7 @@ def test_roles_from_names():
     want = {
         "01 Kick": "drums", "OH L": "drums", "Bass DI": "bass", "Violin": "melody", "ElectricPno": "keys", "Nord L": "keys",
         "Ac Gtr": "guitar", "Click": "skip", "Pastor": "skip", "Maria": "voice", "Скрипка": "melody", "Tom": "drums",
+        "Kit": "drums", "Djembe": "drums", "Bongos": "drums", "Congas": "drums", "Kitty": "voice",
         "Tomas": "voice", "Grace": "voice", "Lead Vox": "voice",
         "Morgan": "voice", "Marcello": "voice", "Amber": "voice", "Mickey": "voice", "Percy": "voice", "Room L": "skip",
     }
@@ -185,17 +171,6 @@ def test_mistakes_in_setup_are_explained(tmp_path, bad, say):
     (tmp_path / "setup.txt").write_text(f"[tracks]\n{bad}\n[songs]\n0:00-1:00 A\n")
     with pytest.raises(SystemExit, match=say):
         setup_file.load(tmp_path / "setup.txt", tmp_path)
-
-
-def site(d, *args):
-    r = subprocess.run([sys.executable, str(ROOT / "make_site.py"), *map(str, args)], capture_output=True, text=True, encoding="utf-8")
-    assert r.returncode == 0, r.stderr
-    up = d / "recordings site" / "upload"
-    pages = {}
-    for f in (up / "p").glob("*/index.html"):
-        v = json.loads(re.search(r'id="d">(.*?)</script>', f.read_text(encoding="utf-8"), re.S)[1])
-        pages[v["names"][v["me"]]] = (f.parent.name, v)
-    return up, pages
 
 
 def test_the_site_shows_each_person_only_their_own(demo):
@@ -409,16 +384,6 @@ def test_two_services_answers_and_the_deletion_date(demo, tmp_path):
     _, pages = site(tmp_path, "--site", home, "--delete-old")
     assert [[q["label"] for q in v["data"]] for _, v in pages.values()] == [["Sunday, January 13"]] * len(pages)
     assert sounds and not any((up / f).exists() for f in sounds) and (d / "report" / "results.json").exists()
-
-
-def unlock(box, password):
-    """what the browser does with the password"""
-    import hashlib
-
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    salt, iv, text = (base64.b64decode(box[k]) for k in ("salt", "iv", "text"))
-    return AESGCM(hashlib.pbkdf2_hmac("sha256", password.encode(), salt, box["rounds"], 32)).decrypt(iv, text, None).decode()
 
 
 def test_a_short_password_is_refused(tmp_path):

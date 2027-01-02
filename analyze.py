@@ -15,7 +15,7 @@ from pathlib import Path
 
 def moment(out, t):
     """prints everything that was heard within 4 seconds of a moment"""
-    from trackcheck import note_name, report, setup_file
+    from trackcheck import check, note_name, report, setup_file, spell
 
     f = out / "results.json"
     if not f.exists():
@@ -26,17 +26,18 @@ def moment(out, t):
         raise SystemExit("No song at that time. Use the time in the recording, not in the stream.")
     lines = []
     for u in r["voice_notes"] + r["melody_notes"]:
-        lines.append((u["a"], u["b"], u["who"], f"{note_name(u['target'], u['key'])} {u['off']:+.0f} cents"))
+        sure = ", short, not checked" if u["len"] < check.HELD else ", too unclear to call" if u["state"] == 2 else ""
+        lines.append((u["a"], u["b"], u["who"], f"{note_name(u['target'], u['key'])} {u['off']:+.0f} cents{sure}"))
     for i in near:
-        k = r["songs"][i]["keys"][0]
-        lines += [(c["s"], c["e"], "chord", c["name"]) for c in r["chords"][i]]
+        lines += [(c["s"], c["e"], "chord", spell(c["name"], c.get("key"))) for c in r["chords"][i]]
         for part in ("bass", "keys"):
             for q in r[part][i]["suspects"]:
-                lines.append((q["t"], q["t"] + q["len"], part, f"{note_name(q['note'], k)} doesn't fit"))
-        print(f"{r['songs'][i]['title']}, key of {report.NOTE_NAMES[k]}")
+                lines.append((q["t"], q["t"] + q["len"], part, f"{note_name(q['note'], q['key'])} doesn't fit"))
+        print(f"{r['songs'][i]['title']}, key of {report.keys_named(r['songs'][i]['keys'], r['chords'][i])}")
     for a, b, who, what in sorted(lines):
         if b > t - 4 and a < t + 4:
-            print(f"  {setup_file.clock(a)}{a % 1:.2f}".replace("0.", ".") + f"  {b - a:4.1f} s  {who:14} {what}")
+            at = round(a, 2)
+            print(f"  {setup_file.clock(at)}{f'{at % 1:.2f}'[1:]}  {b - a:4.1f} s  {who:14} {what}")
 
 
 def main():
@@ -49,7 +50,7 @@ def main():
     p.add_argument("--workers", type=int, default=max(1, min(4, (os.cpu_count() or 2) - 1)), help="songs read side by side")
     p.add_argument("--at", metavar="TIME", help="after a run: print what was heard around a time, such as 12:40")
     a = p.parse_args()
-    from trackcheck import check, demo, intune, one_step, report, setup_file, songs, takes
+    from trackcheck import audio, check, demo, intune, moved, one_step, report, setup_file, songs, takes, unchanged
 
     if a.demo:
         source = Path(a.out or "demo").resolve() / "tracks"
@@ -66,37 +67,64 @@ def main():
             p.error(f"not found: {source}")
         out = Path(a.out).expanduser().resolve() if a.out else source.parent / f"{source.name if source.is_dir() else source.stem} report"
     if a.at:
+        if not setup_file.is_time(a.at):
+            p.error(f"--at needs a time in the recording, such as 12:40 or 1:02:40, not {a.at}")
         return moment(out, setup_file.seconds(a.at))
-    out.mkdir(parents=True, exist_ok=True)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError:  # a drive that is locked, or the top of one, where a folder beside the tracks is not allowed
+        raise SystemExit(
+            f"The folder for the report can't be made here: {out}\nCopy the tracks to this computer and give that folder. Or name a folder for the "
+            'report with --out "FOLDER", every time you run this.'
+        ) from None
     conf = out / "setup.txt"
-    source = takes.join(source, out / "joined") or source
+    stream_file = Path(a.stream).expanduser().resolve() if a.stream else None
+    folder, source = source, takes.join(source, out / "joined") or source
+    unchanged.stop_at_another(out, source, ", or name another folder for its report with --out")
+    news = moved.follow(conf)
     if not conf.exists():
         tracks = setup_file.one_take(setup_file.find_tracks(source))
         print(f"{len(tracks)} tracks found. Looking for the songs.")
         many = "This file doesn't name its channels, so every channel is set to voice: fix the roles and names."
-        s = setup_file.Setup(tracks, songs.find(tracks), Path(a.stream).expanduser().resolve() if a.stream else None)
-        setup_file.write(conf, s, many if source.is_file() else "")
+        s = setup_file.Setup(tracks, songs.find(tracks), stream_file)
+        setup_file.write(conf, s, many if tracks[0].channel is not None else "")
         if not a.demo:
             print(f"\nOpen this file, check who is who and where the songs are, then run the same command again:\n  {conf}\n")
-            print(one_step.show(conf, source))
+            print(one_step.show(conf, source, folder=folder))
             return
-    setup = setup_file.load(conf, source)
-    if a.stream:
-        setup.stream = Path(a.stream).expanduser().resolve()
+    elif news:
+        print("\nThe files in the folder changed since setup.txt was written.", *news, sep="\n  ")
+        print(f"\nLook at this file, then run the same command again:\n  {conf}\n")
+        moved.seen(conf)
+        print(one_step.show(conf, source, stream=stream_file, folder=folder))
+        return
+    setup = setup_file.load(conf, source, mix=not stream_file)
+    setup_file.in_time(setup)
+    if stream_file:
+        setup.stream = stream_file
         if not setup.stream.is_file():
             p.error(f"not found: {setup.stream}")
+    more = one_step.left_out(setup, source, folder=folder)
+    if more:
+        print(more)
     t = time.time()
     src, songs, offsets, stream = check.analyze(setup, out / "cache", a.workers, not a.no_piano_model)
     print("Judging the notes and writing the report")
     found = check.judge(setup, src, songs, out / "cache")
+    if report.tuned_by(found):
+        print(report.tuned_by(found))
     found["levels"], found["tracks"] = check.mix_levels(src, songs), src.names
-    found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets} if stream else None
+    found["sources"] = unchanged.sources(src)
+    found["source"], found["stream"] = str(source), {"file": str(stream), "offsets": offsets, "fingerprint": audio.fingerprint(stream)} if stream else None
     intune.clips(out, songs, found, check.R24)
     pages = report.write_all(out, setup, src, songs, offsets, stream, found)
+    takes.checked(out)
     print(f"Done in {time.time() - t:.0f} seconds:")
     for f in pages:
         print(f"  {out / f}")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from trackcheck import run
+
+    sys.exit(run(main))

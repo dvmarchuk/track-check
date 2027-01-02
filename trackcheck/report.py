@@ -7,11 +7,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import NOTE_NAMES, audio, fair, meant, note_name, parts, spell
+from . import NOTE_NAMES, audio, fair, meant, note_name, parts, pitch, spell
 from .check import HELD, OFF, R24
 from .notes import has_piano_model
 from .setup_file import clock
 from .together import LOOSE
+
+HALF = 85  # cents from which an off note sits on the next key, not between two
 
 CSS = """
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0f0f0e);--ink:light-dark(#111,#f3f2ee);--soft:light-dark(#5b5a56,#aeaca4);
@@ -91,6 +93,21 @@ def plural(n, one, many=None):
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
+def keys_named(keys, L):
+    """
+    The keys of a song in words: "C then D". A key here is a set of notes, which C and Am share. The last one is called minor when the song
+    ends on that chord and it is held much longer there than the major one, or only longer when the song starts on it too: in a round of four
+    chords both are held for as long. L: the chords of the song
+    """
+    names = [spell(NOTE_NAMES[k], k) for k in keys]
+    k = keys[-1]
+    there = [(c.get("r"), c.get("k"), c["e"] - c["s"]) for c in L if not c["walk"] and c.get("key", k) == k]
+    held = lambda r, kind: sum(n for *q, n in there if q == [r % 12, kind])
+    if there and there[-1][:2] == ((k + 9) % 12, "m") and held(k + 9, "m") > (1 if there[0][:2] == there[-1][:2] else 1.5) * held(k, "M"):
+        names[-1] = spell(NOTE_NAMES[(k + 9) % 12] + "m", k)
+    return " then ".join(names)
+
+
 class Page:
     def __init__(self, setup, src, songs, offsets, stream, found):
         self.setup, self.src, self.songs, self.offsets, self.stream, self.found = setup, src, songs, offsets, stream, found
@@ -99,22 +116,23 @@ class Page:
     # ---- times and names
 
     def at(self, song, t):
-        """what the page calls this moment: stream time when there is a stream"""
+        """what the page calls this moment: stream time when the song is in the stream"""
         return clock(t + (self.offsets[song] or 0 if self.stream else 0))
 
     def title(self, i):
         return escape(self.setup.songs[i].title)
 
     def key(self, i):
-        return " then ".join(spell(NOTE_NAMES[k], k) for k in self.found["songs"][i]["keys"])
+        return keys_named(self.found["songs"][i]["keys"], self.found["chords"][i])
 
     # ---- sound
 
     def clean(self, song, name, a, b):
-        """a singer or melody instrument with the neighbors taken out"""
+        """a singer or melody instrument with the neighbors taken out. Silence before the first sound, so that it fits what else is played"""
         s, j = self.songs[song], self.src.names.index(name)
         i = int((a - s["start"]) * R24)
-        return s["clean"][j][max(0, i) : int((b - s["start"]) * R24)].astype(np.float32) / 32767
+        x = s["clean"][j][max(0, i) : int((b - s["start"]) * R24)].astype(np.float32) / 32767
+        return np.r_[np.zeros(max(0, -i), np.float32), x]
 
     def band(self, tracks, a, b):
         return sum(audio.level(self.src.one(t, a, b, R24), 0.1) for t in tracks)
@@ -144,9 +162,9 @@ class Page:
         return f'<button data-c="{len(self.clips) - 1}" aria-pressed="false">{escape(text)}</button>'
 
     def stream_button(self, song, a, b):
-        if not self.stream:
-            return ""
         o = self.offsets[song]
+        if not self.stream or o is None:
+            return ""
         return self.button(audio.read(self.stream, a + o, b + o, R24), "Play the stream")
 
     # ---- the file
@@ -168,6 +186,9 @@ class Page:
     def lead(self):
         n = len(self.setup.songs)
         s = "Times are times in the stream." if self.stream else "Times are times in the recording."
+        lost = [self.title(i) for i in range(n) if self.stream and self.offsets[i] is None]
+        if lost:
+            s += f" Not found in the stream: {', '.join(lost)}. Times in {'that song' if len(lost) == 1 else 'those songs'} are times in the recording."
         return f"{plural(n, 'song')}: {', '.join(self.title(i) for i in range(n))}. {s}"
 
 
@@ -251,6 +272,16 @@ def spots(notes, most=4):
     return sorted(out[:most], key=lambda u: u["a"])
 
 
+def how_far(u):
+    """a dot in words, for its tip"""
+    if u["state"] == 2:
+        return "too unclear to call"
+    what = f"{abs(u['off']):.0f} cents {'sharp' if u['off'] > 0 else 'flat'}"
+    if u["state"] and abs(u["off"]) >= HALF:
+        return what + ", a half step from what the others held"
+    return what + ", landed between two notes" if u["state"] and abs(u["off"]) >= meant.FAR else what
+
+
 def note_chart(page, notes, name):
     """every held note as a dash: time across, cents up and down"""
     songs, gap = page.setup.songs, 14
@@ -269,12 +300,7 @@ def note_chart(page, notes, name):
                 continue
             a, b = x0 + (u["a"] - s.start) * k, x0 + (u["b"] - s.start) * k
             kind = "open" if u["state"] == 2 else "ok" if not u["state"] else "sharp" if u["off"] > 0 else "flat"
-            what = f"{abs(u['off']):.0f} cents {'sharp' if u['off'] > 0 else 'flat'}"
-            if u["state"] == 2:
-                what = "too unclear to call"
-            elif u["state"] and abs(u["off"]) >= meant.FAR:
-                what += ", landed between two notes"
-            tip = f"{page.at(i, u['a'])}: {note_name(u['target'], u['key'])}, {what}, {u['len']:.1f} seconds"
+            tip = f"{page.at(i, u['a'])}: {note_name(u['target'], u['key'])}, {how_far(u)}, {u['len']:.1f} seconds"
             at = f'd="M{(a + b) / 2:.1f} {y(u["off"]):.1f}h.01"'
             if kind == "open":
                 out.append(f'<path {at} class="open"/>')
@@ -322,10 +348,12 @@ def held_article(page, name, notes, looks=None, people=1):
     h += f'<p class="big"><b>{s["off"]} of {s["n"]}</b> held notes off'
     h += f' <span class="soft">({s["sharp"]} sharp, {s["flat"]} flat)</span>' if s["off"] else ""
     h += f' <span class="soft">{s["unclear"]} more were too unclear to call.</span></p>' if s["unclear"] else "</p>"
-    if any(u["part"] == "melody" for u in notes):  # an instrument plays many short notes, and "0 off" must not read as "never off"
+    kind = next((t.kind for t in page.src.melody if t.name == name), None)
+    if kind:  # an instrument plays many short notes, and "0 off" must not read as "never off"
         short = sum(u["len"] < HELD for u in notes)
         h += "<p>Only notes held for half a second or longer were checked."
-        h += f" {plural(short, 'shorter note')} {'was' if short == 1 else 'were'} not, and some of those can be off.</p>" if short else "</p>"
+        h += f" {plural(short, 'shorter note')} {'was' if short == 1 else 'were'} not, and some of those can be off." if short else ""
+        h += f" Notes under {'about B1, two octaves' if kind == 'low' else 'F#3, the F sharp'} below middle C, were not read.</p>"
     h += f"<p>{sentences(s, page.title, people)}</p>" + range_line(s) + place_block(page, name) + (note_chart(page, s["every"], name) if s["every"] else "")
     keys = page.src.keys or page.src.guitar
     for u in spots(s["held"]):
@@ -450,7 +478,7 @@ def parts_part(page, names):
         for q in moments:
             a, b = max(0, q["a"] - 2.5), q["b"] + 1.5
             x = sum(page.clean(i, n, a, b) for n in q["notes"][0] + q["notes"][1])
-            one, two = (f"{many(w)} sang {NOTE_NAMES[k % 12]}" for w, k in zip(q["notes"], q["keys"]))
+            one, two = (f"{many(w)} sang {spell(NOTE_NAMES[k % 12], q['key'])}" for w, k in zip(q["notes"], q["keys"]))
             h += f"<div class='row two'><div>{page.at(i, q['a'])}: {one}, {two}.</div>{page.button(x, 'Play')}</div>"
         h += "</div>"
     return h and (
@@ -458,6 +486,20 @@ def parts_part(page, names):
         "in any octave, are on one part. Moments where one of them had another note for once are listed. It was in tune, so no "
         "other check finds it. It can be meant, so listen first.</p>" + h + "</section>"
     )
+
+
+def tuned_by(found):
+    """a sentence about what the notes were measured against, when it wasn't the keys"""
+    if found["tuned_by"] == "keys" or not found["voice_notes"] + found["melody_notes"]:
+        return ""
+    d = found["tuning"]
+    where = f", about {abs(d):.0f} cents {'above' if d > 0 else 'below'} standard tuning" if abs(d) >= 2 else ""
+    return {
+        "guitar": f"There were no keys to compare with, so notes were measured against the guitar{where}.",
+        "voices": f"There were no keys or guitar to compare with, so notes were measured against what most singers held{where}.",
+        "": "There were no keys or guitar to compare with, so notes were measured against standard tuning (A is 440 Hz). If the whole group "
+        "was tuned higher or lower, good notes can be marked.",
+    }[found["tuned_by"]]
 
 
 def singers(page, path):
@@ -544,13 +586,15 @@ def singers(page, path):
                 todo.append(f"{escape(n)}: usually about {abs(v['ms']):.0f} ms {'behind' if v['ms'] > 0 else 'ahead of'} the others.")
     todo += clip_text(clip_list(page, page.src.voices))
     body += f"<div class='cols'>{cols}</div>" if cols else ""
-    body += """<section><h2>How far to trust this</h2><ul>
+    by = tuned_by(page.found)
+    body += f"<section><h2>How far to trust this</h2><ul>{by and f'<li>{by}</li>'}" + """
 <li>Every note that seemed off was read three more times in other ways. Where those didn't agree, or the note wasn't off all the way
 through, its dot is hollow and it isn't counted.</li>
-<li>In the demo recording with planted mistakes, 24 of 28 were found, 2 more were called unclear, and none of 245 good notes was marked.
+<li>In the demo recording with planted mistakes, 27 of 28 were found, the other one was called unclear, and none of 245 good notes was marked.
 Real voices are harder, and nobody checked these notes by ear: play a note before you bring it up with anyone.</li>
 <li>Slides and expressive singing can count as off.</li>
-<li>A steady note that belongs to another chord is not counted as wrong. Only being between two keys counts.</li>
+<li>A steady note that belongs to another chord is usually not counted as wrong. But one a half step from what the others held can be marked
+when nobody else had it. If it was meant, leave it.</li>
 <li>Two singers on one microphone can't be told apart.</li>
 <li>Compare a singer with their own last recording rather than with the singer next to them: parts are not equally hard.</li>
 </ul></section>"""
@@ -655,18 +699,16 @@ def suspect_article(page, tracks, checks, kind):
         h, todo = h + (x if len(tracks) == 1 else x.replace("<p>", f"<p><b>{escape(t.name)}</b>: ", 1)), todo + y
     if kind == "bass":
         c = [c["cents"] for c in checks if c["cents"] is not None]
-        if c and abs(np.median(c) - page.found["tuning"]) >= 12:
-            d = np.median(c) - page.found["tuning"]
-            say = f"tuned about {abs(d):.0f} cents {'above' if d > 0 else 'below'} the keys. Check it with a tuner."
+        d = pitch.off_grid(np.median(c), page.found["tuning"]) if c else 0
+        if abs(d) >= 12:
+            than = {"keys": "the keys", "guitar": "the guitar", "voices": "the singers", "": "standard tuning"}[page.found["tuned_by"]]
+            say = f"tuned about {abs(d):.0f} cents {'above' if d > 0 else 'below'} {than}. Check it with a tuner."
             h += f"<p>The bass is {say}</p>"
             todo.append(f"The bass is {say}")
     else:
-        usual = {(i, p) for i, c in enumerate(checks) for p in c["usual"]}
+        usual = {i: dict.fromkeys(spell(NOTE_NAMES[p], k) for p, k in c["usual"]) for i, c in enumerate(checks) if c["usual"]}
         if usual:
-            w = "; ".join(
-                f"{page.title(i)}: {', '.join(spell(NOTE_NAMES[p], page.found['songs'][i]['keys'][0]) for k, p in sorted(usual) if k == i)}"
-                for i in sorted({i for i, _ in usual})
-            )
+            w = "; ".join(f"{page.title(i)}: {', '.join(names)}" for i, names in usual.items())
             h += f"<p class='soft'>Notes outside the key that come back again and again are left out, they are meant: {w}.</p>"
     for q in S:
         i, n = q["song"], note_name(q["note"], q["key"])
@@ -734,7 +776,8 @@ def instruments(page, path):
             f"<tbody>{rows}</tbody></table></div></section>"
         )
     model = "" if has_piano_model() else " The optional piano model was not installed, so more small notes were missed."
-    trust = f"""<section><h2>How far to trust this</h2><ul>
+    by = tuned_by(page.found)
+    trust = f"""<section><h2>How far to trust this</h2><ul>{by and f"<li>{by}</li>"}
 <li>A note outside the key is not a mistake by itself. Color notes, walk-ups and borrowed chords are often played on purpose, so
 this page only points to moments that happen once and don't fit. Ask the player.</li>
 <li>A wrong piano note that is still in the key can slip past.{model}</li>
@@ -749,18 +792,27 @@ prove that every note was right. A wrong note that comes back three times is tak
 
 
 def bar_lines(song, L):
-    """the first beat of every bar: the place in the count where most chords change"""
+    """
+    The first beat of every bar: the place in the count where most chords change. It may move in the song, after a bar of two beats or when
+    the count slipped by one, but a move has to win as much as four chords that last a bar: a few early or late chords are no new count.
+    """
     if not song["tempo"]:
         return None, 0.6
     b = np.array(song["tempo"]["beats"])
     beat, n = float(np.median(np.diff(b))), song["beats"]
-    starts = [(c["s"], min(c["e"] - c["s"], 4 * beat)) for c in L if not c["walk"]]
-    score = np.zeros(n)
-    for s, w in starts:
-        i = int(np.abs(b - s).argmin())
-        if abs(b[i] - s) < 0.3 * beat:
-            score[i % n] += w
-    return b[int(score.argmax()) :: n], beat
+    score, moves = np.zeros(n), []
+    for c in L:
+        i = int(np.abs(b - c["s"]).argmin())
+        if c["walk"] or abs(b[i] - c["s"]) >= 0.3 * beat:
+            continue
+        stay, best = score, score.max() - 4
+        moves.append((i, np.where(stay >= best, np.arange(n), score.argmax())))
+        score = np.maximum(stay, best)
+        score[i % n] += min((c["e"] - c["s"]) / beat, 4) / 4
+    place = np.full(len(b), score.argmax())
+    for i, before in moves[::-1]:
+        place[:i] = before[place[0]]
+    return b[np.arange(len(b)) % n == place], beat
 
 
 def charts(page, path):
@@ -769,11 +821,10 @@ def charts(page, path):
         L = page.found["chords"][i]
         if not L:
             continue
-        key = song["keys"][0]
         d, beat = bar_lines(song, L)
 
         def word(c):
-            n = escape(spell(c["name"], key))
+            n = escape(spell(c["name"], c.get("key")))
             if c["walk"]:
                 return f'<span class="w">{n}</span>'
             return f'<span class="c{" pass" if c["e"] - c["s"] < 1.25 * beat else ""}">{n}</span>'
@@ -845,5 +896,9 @@ def write_all(out, setup, src, songs, offsets, stream, found):
         done.append("instruments.html")
     if src.keys and charts(new(), out / "chords.html"):
         done.append("chords.html")
-    (out / "results.json").write_text(json.dumps(found, ensure_ascii=False, default=float, indent=1), encoding="utf-8")
+    for f in {"singers.html", "instruments.html", "chords.html"} - set(done):
+        (out / f).unlink(missing_ok=True)  # from an earlier check, of a track that is skipped now
+    part = out / "results.part"  # a run that breaks off here leaves no half file behind
+    part.write_text(json.dumps(found, ensure_ascii=False, default=float, indent=1), encoding="utf-8")
+    part.replace(out / "results.json")
     return done

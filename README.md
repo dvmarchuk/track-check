@@ -48,6 +48,8 @@ Windows:
     venv\Scripts\pip install -r requirements.txt
     venv\Scripts\python analyze.py --demo
 
+On Windows, also type `venv\Scripts\python` wherever it says `venv/bin/python` below, and `venv\Scripts\pip` for `venv/bin/pip`.
+
 `--demo` makes a small computer-made recording with mistakes put in on purpose and checks it, so you can see the pages before
 you have a recording. They land in `demo/report`.
 
@@ -68,21 +70,29 @@ Then your own recording:
     7:10-11:32 Second song {3}
 
 - **Tracks:** the role comes first, then the name for the report. Roles are `voice`, `keys`, `guitar`, `bass`, `drums`, `melody`
-  (violin, flute, sax) and `skip`.
+  (violin, flute, sax) and `skip`. Every file stands on one line. Two people who shared a microphone are one line with one name for both.
+  A `melody` instrument is read from F#3 up, the F sharp below middle C. Low ones are read from about B1 up if the file or the name says
+  what they are: cello, viola, tenor or baritone sax, trombone, bassoon, French horn or bass clarinet.
 - **Songs:** start, end and title. The times it found are a first guess: look at every start and end, delete talking, and split two songs
   that came out as one. A line with `# ?` above a track or a song says what to look at. Add `{3}` for a song counted in three.
 
 Some mixers start new files every time you press record. Give the folder as it is: files named like `Anna_Ch8_Start_060130_1003.wav` are put
-together into one recording, and channels where nothing came in are left out.
+together into one recording, and channels where nothing came in are left out. If you add, take away, repair or rename files there later, run the
+same command again: the songs move with their take, new people and new takes get their lines in `setup.txt`, and it stops once and says what
+changed, so that you can look at the names and the songs. Files that were only missing for a while get their names and titles back. The file as it was
+before is kept as `setup.txt.before`, the next time as `setup.txt.before 2`, and so on.
 
 **Run the same command again** and the three pages are written. Expect about a third of the length of the
 songs, longer on an older computer. Fixing a name or a title and running again takes seconds, because finished work is kept.
+Do that after every change in `setup.txt`: the site and the practice pages (further down) are only made from names that were checked.
 
 ### Every time after that: one step
 
 Once you have a first report, and a site if you want one (further down), a new service takes one command. Give it the folder on the USB drive:
 
-    venv/bin/python new_service.py "folder on the USB drive" --label "Sunday, January 13"
+    venv/bin/python new_service.py "folder on the USB drive" --site "path/to/recordings site" --label "Sunday, January 13"
+
+`make_site.py` prints this command with the real path of your site. Leave `--site` out if you have no site yet: then this starts one.
 
 It copies the tracks to your computer, says which microphone was broken or too loud, takes the names and roles from the service before, finds the
 songs, and stops **once** so you can look at the names and the songs. Then it checks every note and puts the service on your site. Press Enter
@@ -91,11 +101,19 @@ a question you answer with yes or no, because a wrong one would show one person'
 written over, and nothing goes online by itself: add
 `--online` if you have the `vercel` program, or drop the `upload` folder on your host as before.
 
+If your computer always records into the same folder, give every recording a folder of its own first. The names and songs of a report belong to one
+recording, so the check stops when it finds another one in that folder. If you move an older recording and its report away for that, write the new folder of
+the report in `site.txt` and run `analyze.py` on the tracks where they are now. `make_site.py` stops when another recording is in the folder of a service.
+
 ### Two things that make it better
 
-**Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment:
+**Add the finished mix** (the recording of the stream) to see how loud everyone was in it. It doesn't have to start at the same moment,
+and every song is found on its own when the recorder was stopped between two songs:
 
     venv/bin/python analyze.py "folder with tracks" --stream "stream.m4a"
+
+Keep the mix on your computer, and give the one of every service a file name of its own. A mix that is gone or was written over since the check is
+left out of the site, and the program says so.
 
 **Install the piano model** if the chords matter to you. It is a big download, and passing chords come out much better:
 
@@ -127,6 +145,9 @@ From finished reports it can make a small website:
   three notes to start with, and every song. Singers can hear each of their off notes twice: as they sang it, and in tune, in their own
   voice. The corrected one is made by the computer and always labeled. Only the singer gets it, not the leader.
 
+All drum tracks of a service are one person, called Drums. When drummers take turns, write the drummer's name on every drum track in `setup.txt`,
+a name that no other track has. Then each of them gets a page and a link of their own.
+
 Blue is sharp, red is flat, hollow is too unclear to call. With two or more services, a change since the last one is said only when it is
 too big for luck.
 
@@ -134,8 +155,14 @@ Make it from a report, and run it again for every new service:
 
     venv/bin/python make_site.py "folder report" --label "Sunday, January 6"
 
-It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
-Title, password and the order of the services are in `site.txt`.
+The sound of every service is cut from its tracks, so keep them where they are and don't record over them.
+
+It writes a folder called `recordings site` next to the report and prints where it is, and the leader's password. In the commands below, give
+that whole path after `--site`. Open `Open on this computer.html` in it to look around.
+Title, password and the order of the services are in `site.txt`. The one on top counts as the latest, and "more than the service before" is said from
+top to bottom: if you add an older service later, move its line down. You can also give a service another name there. What was written about it
+goes along, and `notes.txt.before` and `answers.txt.before` hold these files as they were before the last such change.
+Lines about an earlier service that had this name, or about an earlier recording in the same folder, get a `#` in front, and the program says so.
 
 **Practice pages, if you want them.** One page for each singer and song, line by line: hear yourself in tune, sing the line alone into the phone,
 and see where your notes landed. What is sung into the phone stays there.
@@ -159,7 +186,8 @@ pin a few words to a moment:
 
 This opens the site on your own computer. Tap a dot, or open one person's song and stop where you want, and choose **Write a note**. Put the
 site online again afterwards. The person sees it on their own page and can play that moment. Nobody else sees it but the leader. The notes are
-plain lines in `notes.txt`, so you can also write them there.
+plain lines in `notes.txt`, so you can also write them there. When you correct a song in `setup.txt` later, every note stays with its moment.
+A line whose moment is in no song any more gets a `#` in front, and comes back when you correct the song again.
 
 **In Russian too.** Write `languages = English, Russian` into `site.txt` and run `make_site.py --site "recordings site"`. Every page then follows the
 language of the phone and has a button to switch. The reports of the leader stay in English.
@@ -171,7 +199,9 @@ text that they send you the way they always write to you:
 - **This mark is wrong**, under a note of theirs that was marked.
 
 Copy the text, open the site with `--notes` as above, and paste it under **What people sent you**. You then see who couldn't hear themselves, and you
-decide about each mark: take it away or keep it. Put the site online again and the person sees what you decided. It is all kept in `answers.txt`.
+decide about each mark: take it away or keep it. A mark you take away is not counted any more, in the percentages, the
+comparisons and on the practice page. It stays in the reports that only you see, and on practice pages made before version 1.2 until you run
+`make_practice.py` again. Put the site online again and the person sees what you decided. It is all kept in `answers.txt`.
 
 **The same song at two services.** When a song comes back, it is found by its title or by the notes themselves, also in another key or a little slower.
 The singer can then play the same line from both days, one after the other, and sees which notes were off both times.
@@ -183,9 +213,12 @@ one singer of a group was alone on another note. That is read from the recording
 
     venv/bin/python make_site.py --site "recordings site" --permission
 
+Change the words as you like. When you run it again and the text comes out different, your own is kept as `Ask first, English.txt.before`.
+
 **A day when recordings are deleted, if you want one.** Nothing is ever deleted unless you turn it on. Write `delete after = 90 days` under
 `[site]` in `site.txt`, and every service leaves the site that many days after it was added. The site shows the date, you are told two weeks before, and
-`make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. Because
+`make_site.py` asks before it deletes. It deletes the sounds and pages of the site, never the tracks or the reports on your computer. What
+was written about the service gets a `#` in front in `notes.txt` and `answers.txt`, so that it isn't shown on a later one with the same name. Because
 there is no server, it happens when you run it, not by itself, and the older deployments on your host have to be deleted there.
 
 **Put it online.** Any host for plain files works. One that needs no extra programs is [Vercel Drop](https://vercel.com/docs/drop):
@@ -201,6 +234,9 @@ key: nobody can guess it, but anyone it is passed on to can open it. To change o
 delete the older deployments of the project:
 
     venv/bin/python make_site.py --site "recordings site" --new-link "Maria"
+
+When the tracks of some service are not on this computer, the old link (or a service that is due) still leaves the `upload` folder. Then the
+program stops and says how to go on.
 
 The password is the only lock on the leader's page, and there is no limit on tries, so keep it long. Ask people before you put their
 voices online, even behind a link (**Ask people first**, above).
@@ -219,8 +255,8 @@ voices online, even behind a link (**Ask people first**, above).
 | Step | How |
 |---|---|
 | Neighbors out of each mic | Every mic also hears the others. How much is measured per frequency band and filtered out (after Prätzlich and others, 2015) |
-| Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off |
-| Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it. A note 65 cents or more off is a miss only when nobody else has the note that was really sung. A violin or a horn 80 cents or more off played the next note, and is not called out of tune |
+| Pitch | Two different readings, harmonics and wave repetition, have to agree. A note counts when held for half a second, without its slide in and its end. 35 cents or more from the piano's key is off. Without keys, a guitar says how the band is tuned (either one only if it played at least ten notes or strums in a song, or sounds at standard pitch for most of a song, like a soft pad: a channel that only hums doesn't count). Without both, three or more singers do, if they agree, are more than half of them, and no violin or other melody instrument is tuned differently. Otherwise it is standard tuning (A is 440 Hz), and the pages say so. Two fine notes a half step apart, sung without a break, can count as one fine note |
+| Which note was meant | The nearest key, unless the band, the other singers and the song's key point to the one next to it. A note 65 cents or more off is a miss only when nobody else has the note that was really sung for at least 30 percent of its length. When only singers who are far off as well have it, and it is outside the key, nobody can tell whether they missed or meant it: it is too unclear to call. A violin or a horn 80 cents or more off played the next note, and is not called out of tune |
 | Second look | Every held note that seems off is read three more times: CREPE, a small neural network made for pitch, on the microphone and on the cleaned voice, and YIN on the microphone. It is marked only when they agree, every third of it was off, and it isn't right at the limit. Otherwise its dot is hollow, and it isn't counted. The small CREPE is used: on real voices moved by known amounts it was as exact as the large one, which takes 20 times as long |
 | In tune, in your own voice | The single waves of the cleaned voice are moved closer together or further apart (PSOLA), only inside the off note and by one fixed amount, so vibrato and sound stay. Each clip is read again and left out if it isn't in tune then. Notes more than about a half step off and unclear notes get none |
 | What the misses have in common | Mostly flat, short notes, low notes or one song: said only when a test shows it is unlikely to be luck (under 5 in 100). With a few misses there is always a "worst note", so none is named |
@@ -239,8 +275,8 @@ The limits are at the top of `trackcheck/check.py`.
 
 ## How far it is tested
 
-- **This tool, on the demo recording** (computer-made sound, 3 singers, a violin, 2 songs): 24 of 28 off notes found, 2 more shown as too
-  unclear, and none of 245 good notes marked. All 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass
+- **This tool, on the demo recording** (computer-made sound, 3 singers, a violin, 2 songs): 27 of 28 off notes found, the other one shown as
+  too unclear, and none of 245 good notes marked. All 4 wrong bass notes, all 3 wrong piano notes, the speeding up song, and the bass
   player who was 30 ms late (read as 28).
 - **Nobody has checked its marks on a real recording by ear.** Made-up mistakes are cleaner than real ones. A computer picked the notes:
   play one before you believe it.
@@ -266,7 +302,7 @@ The limits are at the top of `trackcheck/check.py`.
   be told apart.
 - Windows, Mac and Linux: installing, the demo and the tests all ran through on each. The real recording was read on Linux.
 
-Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take two to three minutes.
+Run the tests with `venv/bin/pip install pytest`, then `venv/bin/python -m pytest tests`. They take about ten minutes.
 
 ## Credits
 
