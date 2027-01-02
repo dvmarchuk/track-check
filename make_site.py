@@ -75,6 +75,8 @@ def main():
     if a.report and not (Path(a.report).expanduser() / "results.json").is_file():
         p.error(f"{a.report} is not a finished report. Run analyze.py first and give the folder it wrote")
     site = website.Site(folder)
+    if a.report and not a.permission:
+        website.Site(folder).add(a.report, a.label)  # only to see whether it stops, before anything is changed
     if website.follow(site):  # before anything asks for the day a service was added
         site.save()
     if a.permission:

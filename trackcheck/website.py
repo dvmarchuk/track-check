@@ -78,6 +78,17 @@ def halves(line, path):
     return re.sub(r"^\\(?=\\*#)", "", line[:cut].strip()), line[cut + 3 :].strip()
 
 
+def another(state, service, report):
+    """Is the report in this place about another recording than at the last run? Not the files tell it, because all of them are new when every track
+    was exported again, but the long notes: they stay at their times. A few notes are not enough to say it, and one more take moves them all"""
+    rows, f = state.get("held", {}).get(service), report / "results.json"
+    found = setup_file.finished(report) if rows and f.is_file() else None
+    if not found or Path(found["source"]) == report / "joined":
+        return False
+    was, now = [tuple(r[2:4]) for r in rows], [(u["a"], u["b"]) for u in found["voice_notes"] + found["melody_notes"] if u["len"] >= HELD]
+    return min(len(was), len(now)) >= 10 and all(sum(t in b for t in a) < len(a) / 10 for a, b in ((was, set(now)), (now, set(was))))
+
+
 class Site:
     def __init__(self, folder):
         self.folder, self.up = Path(folder), Path(folder) / "upload"
@@ -188,6 +199,13 @@ class Site:
         was = self.services[at][0] if at is not None else None
         if was and (not label or re.fullmatch(re.escape(label) + r"( \(\d+\))?", was)):  # the same command again: the second of a day stays (2)
             return
+        f = self.folder / "cache" / "state"
+        if was and f.is_file() and another(json.loads(f.read_text(encoding="utf-8")), self.id(report), report):
+            raise SystemExit(
+                f"The folder of \"{was}\" holds another recording now: {report}\n"
+                f"If you moved its report, write the new folder in {self.conf}, and run analyze.py on its tracks if you moved them too. "
+                "If it is gone, delete its line there. Then run this again."
+            )
         label = label or re.sub(r"\s*report$", "", report.name) or "Recording"
         taken, name, n = {a for a, _ in self.services}, label, 2
         while name in taken:
@@ -584,12 +602,18 @@ def from_before(site, label):
 def follow(site, new=None, say=print):
     """Writes cache/state, and takes along what people wrote. A service that has another name now, from --label or by hand in site.txt, keeps
     its day, its notes and its answers. When songs were moved, renamed or deleted in setup.txt, a line stays with its moment in the recording.
+    When its folder was used again for another recording, it has left, and the lines about it get a # in front.
     All in one go, because two services may trade their names, and only here, where the state is written: what was done is not done again.
     new: what build() found; without it only the names change, and the caller has to save site.txt when the answer is True"""
     f = site.folder / "cache" / "state"
     old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else dict(data=[])
     now = {site.id(r): a for a, r in site.services}
-    names = {s["label"]: now[s["id"]] for s in old["data"] if s["id"] in now}
+    at, held = {site.id(r): r for _, r in site.services}, lambda state, i: state.get("held", {}).get(i)
+    look = lambda i, a: i in now and (a != now[i] or new and held(new, i) != held(old, i))  # the others are as they were, and reading takes time
+    left = {s["id"]: s["label"] for s in old["data"] if look(s["id"], s["label"]) and another(old, s["id"], at[s["id"]])}
+    gone = {a for i, a in left.items() if new and all(b != a or j == i for j, b in now.items())}  # not when its report is in another folder now
+    stay = [s for s in old["data"] if s["id"] not in left]
+    names = {s["label"]: now[s["id"]] for s in stay if s["id"] in now}
     other = {a: b for a, b in names.items() if a != b}
     taken = set(other.values()) - set(names)  # lines with such a name are about a service that has left, now or long ago: this one had another name
     if not new and not other:
@@ -598,26 +622,26 @@ def follow(site, new=None, say=print):
     site.added.update(days)
 
     found, same = {s["id"]: s["songs"] for s in (new or old)["data"]}, lambda songs: [(g["title"], g.get("span")) for g in songs]
-    songs = {s["label"]: (s["songs"], found[s["id"]]) for s in old["data"] if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
+    songs = {s["label"]: (s["songs"], found[s["id"]]) for s in stay if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
     songs = {a: q for a, q in songs.items() if all("span" in g for g in q[0])}  # sites from before don't know where a song was
     # who the drums of a service belong to: "Drums" on sites from before, and until setup.txt has the drummer's name
-    drums = {s["label"]: (old.get("drums", {}).get(s["id"], "Drums"), (new or old).get("drums", {}).get(s["id"])) for s in old["data"]}
+    drums = {s["label"]: (old.get("drums", {}).get(s["id"], "Drums"), (new or old).get("drums", {}).get(s["id"])) for s in stay}
     drums = {a: (b, c) for a, (b, c) in drums.items() if b and c and b != c}
     for b, c in sorted(set(drums.values())):
         say(f"  The drums that were on the page of {b} are on the page of {c} now. Send {c} the link of that page: it is on the leader's page.")
     alien = Counter()
-    ids, off = {s["label"]: s["id"] for s in old["data"]}, []  # off: lines whose moment is in no song, with the songs they were written for
+    ids, off = {s["label"]: s["id"] for s in stay}, []  # off: lines whose moment is in no song, with the songs they were written for
 
     def change(line, key, move):
         label, _, rest = line.partition("|")
         if line.lstrip().startswith("#"):
-            q = next((q for q in old.get("off", []) if line == f"# {q['line']}" and q["id"] in found), None)
+            q = next((q for q in old.get("off", []) if line == f"# {q['line']}" and q["id"] in found and q["id"] not in left), None)
             back = q and move(q["line"], q["songs"], found[q["id"]])
             if q and not back:
                 off.append(q)
             return f"{leader_notes._service(now[q['id']])} |{back.partition('|')[2]}" if back else line
-        was = next((a for a in [*names, *taken] if key(leader_notes._service(a)) == key(label)), None)
-        if was in taken:
+        was = next((a for a in [*names, *taken, *gone] if key(leader_notes._service(a)) == key(label)), None)
+        if was in taken | gone:
             alien[was] += 1
             return f"# {line}"
         part, at = rest.split("|"), 0 if move is answers.move else 1
@@ -630,10 +654,12 @@ def follow(site, new=None, say=print):
         return there
 
     rewrite(site, change, say)
+    for a in gone & set(alien):
+        say(f"  The folder of {a} holds another recording now. {alien.pop(a)} line(s) about the one before have a # in front in notes.txt and answers.txt.")
     for a, n in alien.items():
         say(f"  notes.txt and answers.txt hold {n} line(s) from before about another service called {a}. They have a # in front now and are not shown.")
         say("  Take the # away if they are about this one.")
-    for s in old["data"]:
+    for s in stay:
         s["label"] = now.get(s["id"], s["label"])
     replace(f, json.dumps(dict(new or old, off=off), ensure_ascii=False))
     return True

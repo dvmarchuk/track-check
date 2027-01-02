@@ -1321,3 +1321,150 @@ def test_lines_that_are_switched_off_in_site_txt_stay(tmp_path):
     assert text.startswith(website.HEAD + "\n[site]") and text.count(website.HEAD) == 1
     t.conf.write_text(text.replace(f"# {easter}", easter), encoding="utf-8")
     assert [a for a, _ in website.Site(s.folder).services] == ["Sunday", "Easter"]
+
+
+# ---- a folder that is used again -------------------------------------------------------------------------------------------
+
+
+def noted(folder, times, song="0:00-0:12 One", **more):
+    """a finished report of Anna, with a long note at each of these times. The first one is marked"""
+    report = drummed(folder, "Mic.wav = voice, Anna", song=song)
+    f = report / "results.json"
+    N = [dict(who="Anna", part="voices", song=0, a=t, b=t + 0.5, len=0.5, key=0, target=60, off=0.0 if k else -60.0, state=int(not k)) for k, t in enumerate(times)]
+    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), voice_notes=N, **more)), encoding="utf-8")
+    return report
+
+
+ONE, TWO = [0.5 * k + 1 for k in range(20)], [0.5 * k + 1.25 for k in range(20)]
+
+
+def written(home, label="January 6"):
+    """a note, an answer and a mark that was taken away. Returns both files"""
+    (home / "notes.txt").write_text(f"{label} | One | Anna | 0:01.5 | You were late here\n", encoding="utf-8")
+    (home / "answers.txt").write_text(f"{label} | Anna | could hear themselves: no\n{label} | Anna | 1 One | 0:01.0 | this mark is wrong | taken away\n", encoding="utf-8")
+    return both(home)
+
+
+def both(home):
+    return [q for f in ("notes.txt", "answers.txt") for q in (home / f).read_text(encoding="utf-8").splitlines()]
+
+
+def first_week(folder, times=ONE, **more):
+    s = website.Site(folder / "site")
+    s.days = 90
+    s.add(noted(folder / "band", times, **more), "January 6")
+    website.build(s, lambda *a: None)
+    s.added["January 6"] = date.today() - timedelta(30)
+    s.save()
+    rows = written(s.folder)
+    website.build(s, lambda *a: None)
+    assert by_service(s.folder, "Anna")["January 6"][:3] == (0, [(1.5, "You were late here")], ["no"])
+    return website.Site(s.folder), rows
+
+
+def test_another_recording_does_not_get_what_was_written_about_the_one_before(tmp_path):
+    """the folder was used again: the private note of last week stood in another song of the new recording"""
+    hashed = lambda rows: [f"# {q}" for q in rows]
+    for n, label in enumerate(("January 6", "January 13")):  # the same name, and another one by hand in site.txt
+        s, rows = first_week(tmp_path / f"{n}")
+        report, said = noted(tmp_path / f"{n}" / "band", TWO), []
+        by_hand(s.folder, **{"January 6": label})
+        s = website.Site(s.folder)
+        assert not website.follow(s) and both(s.folder) == rows
+        for _ in range(2):
+            website.build(s, said.append)
+        assert both(s.folder) == hashed(rows) and by_service(s.folder, "Anna")[label][:3] == (1, [], [])
+        assert [q for q in said if "another recording" in q] == [
+            "  The folder of January 6 holds another recording now. 3 line(s) about the one before have a # in front in notes.txt and answers.txt."]  # fmt: skip
+
+    s, rows = first_week(tmp_path / "off")  # the moments were in no song when the next recording came
+    noted(tmp_path / "off" / "band", ONE, "0:02-0:12 One")
+    website.build(s, lambda *a: None)
+    assert both(s.folder) == [hashed(rows)[0], rows[1], hashed(rows)[2]]
+    noted(tmp_path / "off" / "band", TWO)
+    website.build(s, lambda *a: None)
+    assert both(s.folder) == hashed(rows) and by_service(s.folder, "Anna")["January 6"][:3] == (1, [], [])
+
+
+def test_the_next_recording_in_the_folder_of_a_report_that_was_moved(tmp_path):
+    """the leader had written the new folder in site.txt, and the next service took the notes, the answers and the day of the one before"""
+    s, rows = first_week(tmp_path)
+    (tmp_path / "band").rename(tmp_path / "old")
+    f = tmp_path / "old" / "report" / "results.json"
+    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(tmp_path / "old" / "tracks"))), encoding="utf-8")
+    noted(tmp_path / "band", TWO)
+
+    before = everything(s.folder)
+    r = tool("make_site.py", tmp_path / "band" / "report", "--site", s.folder, "--label", "January 13", "--new-link", "Anna")
+    assert r.returncode == 1 and 'folder of "January 6" holds another recording now' in r.stderr and everything(s.folder) == before, r.stdout + r.stderr
+    s.add(tmp_path / "band" / "report")  # without a name nothing is asked for
+
+    s.services = [("January 6", tmp_path / "old" / "report")]
+    assert s.add(tmp_path / "band" / "report", "January 13") == "January 13"
+    said, day = [], lambda n: str(date.today() + timedelta(n))
+    website.build(s, said.append)
+    assert by_service(s.folder, "Anna") == {"January 13": (1, [], [], day(90)), "January 6": (0, [(1.5, "You were late here")], ["no"], day(60))}
+    assert both(s.folder) == rows and not any("line" in q for q in said)
+
+
+def test_a_new_name_for_the_same_recording_takes_everything_along(tmp_path):
+    """also when notes of a repaired track are new, when nobody can tell, and when one more take has moved every note"""
+    for n, (old, new) in enumerate((
+        (ONE, ONE[:3] + TWO[3:]),
+        ([0.05 * k + 1 for k in range(200)], [0.05 * k + 1 for k in range(12)]),  # most singers are skipped now
+        (ONE[:9], TWO),  # too few to tell
+        (ONE, None),
+    )):  # fmt: skip
+        home = tmp_path / f"{n}"
+        s, rows = first_week(home, old)
+        if new:
+            report = noted(home / "band", new)
+        else:
+            report = noted(home / "band", TWO)
+            (home / "band" / "tracks").rename(report / "joined")
+            f = report / "results.json"
+            f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(report / "joined"))), encoding="utf-8")
+        s.add(report, "Sunday")
+        website.build(s, lambda *a: None)
+        assert both(s.folder) == [q.replace("January 6", "Sunday") for q in rows], n
+
+
+def test_the_same_folder_every_week_with_the_real_programs(week):
+    """every track exported again is the same recording, and the way out that the program names works. Another recording stops before anything is changed"""
+    home, results = week / "recordings site", week / "week report" / "results.json"
+    weekly = lambda label: tool("new_service.py", week / "week", "--site", home, "--label", label, "--yes", "--no-piano-model")
+
+    def sing(seconds, **who):  # twice the four notes of voice(), because nine long notes are not enough to tell two recordings apart
+        for n, f in who.items():
+            sf.write(week / "week" / f"{n}.wav", np.concatenate([voice(f, k, seconds) for k in range(2)]), 48000)
+        results.unlink()
+
+    sing(8, Anna=220, Ben=330, Cara=440, Spare=262)
+    assert weekly("week").returncode == 0
+    mark = pages(home)["Ben"][1]["data"][0]["songs"][0]["tracks"][0]["marks"][0][0]
+    (home / "notes.txt").write_text("week | One | Ben | 0:09.5 | Breathe\n", encoding="utf-8")
+    (home / "answers.txt").write_text(f"week | Ben | 1 One | 0:{mark:04.1f} | this mark is wrong | taken away\n", encoding="utf-8")
+    assert tool("make_site.py", "--site", home).returncode == 0
+    was = by_service(home)["week"]
+    assert was[1] == [(9.5, "Breathe")]
+
+    for k, n in enumerate(("Anna", "Ben", "Cara", "Spare")):
+        x, _ = sf.read(week / "week" / f"{n}.wav")
+        sf.write(week / "week" / f"{n}.wav", x * 0.7 + np.random.default_rng(k).normal(0, 1e-4, len(x)), 48000)
+    r = weekly("January 6")
+    assert r.returncode == 1 and "delete results.json" in r.stderr
+    results.unlink()
+    r = weekly("January 6")
+    assert r.returncode == 0 and by_service(home) == {"January 6": was}, r.stdout + r.stderr
+
+    sing(6.5, Anna=349, Ben=247, Cara=392, Spare=262)
+    conf = week / "week report" / "setup.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("0:00-0:16 One", "0:00-0:13 Two"), encoding="utf-8")
+    before = everything(home)
+    r = weekly("January 13")
+    assert r.returncode == 1 and 'The folder of "January 6" holds another recording now' in r.stderr and everything(home) == before, r.stdout + r.stderr
+    text = (home / "site.txt").read_text(encoding="utf-8")
+    (home / "site.txt").write_text(re.sub(r"(?m)^January 6 = /.*\n", "", text), encoding="utf-8")
+    r = weekly("January 13")
+    now = by_service(home)
+    assert r.returncode == 0 and [*now] == ["January 13"] and now["January 13"][1:3] == ([], []), r.stdout + r.stderr
