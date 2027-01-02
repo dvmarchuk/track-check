@@ -30,7 +30,8 @@ write code. Explain in plain words, not in cents and decibels alone.
 7. Give them the paths of the pages and a short summary: the one or two things to work on per page, and what you are not sure of.
 
 From the second service on, `new_service.py "FOLDER ON THE DRIVE" --site "SITE FOLDER" --label "..."` does all of this in one step. When it says that no site
-was found and they have one, stop it and give the right `--site`: the names would be missing and everybody would get another link. Without a terminal it stops after
+was found and they have one, stop it, delete the `setup.txt` it wrote (unless somebody corrected it) and give the right
+`--site`: the names would be missing and everybody would get another link. Without a terminal it stops after
 writing `setup.txt`: go through it with them, every song's start and end too, then run the same command with `--yes`.
 
 ## Before a service

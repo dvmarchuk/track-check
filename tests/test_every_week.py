@@ -84,6 +84,18 @@ def test_the_site_of_last_week_is_found(tmp_path, monkeypatch, start):
     assert "No site found" not in said and names(band / "its day report") == known
 
 
+def test_the_site_is_given_after_the_first_run(tmp_path, start):
+    """setup.txt was written without the site by then, and --site alone didn't bring the names back"""
+    start("make_site.py", report(tmp_path / "band" / "last week report"))
+    site, week, conf = tmp_path / "band" / "recordings site", tracks(tmp_path / "desk" / "next", CH1=440, CH2=660), tmp_path / "desk" / "next report" / "setup.txt"
+    known = lambda: "CH1.wav = voice, Anna\nCH2.wav = keys, Ben\n" in conf.read_text(encoding="utf-8")
+    said = " ".join(start("new_service.py", week).split("2 of 5")[1].split())
+    assert 'Delete this file, unless you have corrected it, and run the same command again with --site "its folder"' in said and str(conf) in said and not known()
+    assert "Delete this file" not in start("new_service.py", week, "--site", site) and not known()  # somebody may have corrected it
+    conf.unlink()  # what it says to do
+    assert "Delete this file" not in start("new_service.py", week, "--site", site) and known()
+
+
 def test_a_service_keeps_its_name(tmp_path, start):
     """without --label nobody asked for another one: not after a name was written into site.txt, and not when a track was exported again"""
     week, conf = tracks(tmp_path / "week", CH1=440, CH2=660), tmp_path / "recordings site" / "site.txt"

@@ -39,9 +39,11 @@ def main():
     say = lambda n, what: print(f"\n{n} of 5  {what}", flush=True)
 
     say(1, "The tracks")
+    unsure = False  # is it the right site?
     if not (site / "site.txt").is_file():
         print(f'  No site found in {site}, so this starts a new one, without the names from before.')
         print('  If you have a site already, stop here and add --site "its folder".')
+        unsure = True
     tracks = one_step.bring(source, keep, label, mix=a.stream)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     copied = tracks != source
@@ -60,6 +62,9 @@ def main():
         print("  The files in the folder changed since setup.txt was written.", *news, sep="\n  ", end="\n\n")
     print(one_step.show(conf, tracks, new if last else (), mix=not a.stream))
     if news or not looked or not a.yes and not (report / "results.json").exists():
+        if unsure:  # --site alone would come too late now: a setup.txt that is there stays as it is
+            print('\n  If you have a site in another folder, stop here. Delete this file, unless you have corrected it, and run the same command again')
+            print(f'  with --site "its folder": then the names and roles come from there.\n  {conf}')
         try:
             if not sys.stdin.isatty():
                 raise EOFError
