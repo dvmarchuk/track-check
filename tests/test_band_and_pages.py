@@ -443,6 +443,20 @@ def test_left_and_right_of_one_instrument_may_be_the_same(tmp_path):
         assert bad, one
 
 
+def test_a_float_file_over_the_top_is_not_called_beyond_repair(tmp_path):
+    """in the one minute check. It may be whole or not, so it is still named with the advice to turn it down"""
+    t = np.arange(5 * RATE) / RATE
+    x = 1.4 * np.sin(2 * np.pi * 220 * t) * np.sin(np.pi * t / 5) ** 2
+    sf.write(tmp_path / "Anna.wav", x, RATE, subtype="FLOAT")
+    sf.write(tmp_path / "Ben.wav", np.clip(x, -1, 1), RATE, subtype="FLOAT")
+    sf.write(tmp_path / "Cara.wav", np.clip(x, -1, 1), RATE, subtype="PCM_24")
+    sf.write(tmp_path / "Dan.mp3", np.clip(x, -1, 1), RATE)
+    said = {n["name"]: n["text"] for n in recording.check(setup_file.find_tracks(tmp_path))[1] if n["bad"] and "too loud" in n["text"]}
+    assert sorted(said) == ["Anna", "Ben", "Cara", "Dan"] and all("Turn the gain down about 6 dB." in v for v in said.values())
+    assert [n for n in "Anna Ben Cara".split() if "can't be repaired" in said[n]] == ["Ben", "Cara"]
+    assert "32-bit float file it may still be whole" in said["Anna"]
+
+
 def test_the_keys_play_in_time_with_a_note_at_the_start_of_a_song():
     """the sound of a song is kept from 10 seconds on, and the clip of its first note starts earlier"""
     x = np.zeros((2, 5 * check.R24), np.int16)

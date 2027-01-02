@@ -100,7 +100,10 @@ def check(tracks, last=()):
             say(n, True, "nothing is coming in. Is the microphone on, and is this the right channel?")
             continue
         if f["tops"]:
-            say(n, True, f"too loud, it hit the top at {_when(f['tops'])}. Turn the gain down about 6 dB. This can't be repaired later.")
+            # only a 32-bit float file (or an mp3) can go over the top, and it may still hold every wave whole
+            later = "It goes over the top of the scale: listen if it is distorted. In a 32-bit float file it may still be whole."
+            later = later if f["peak"] > 0.01 else "This can't be repaired later."
+            say(n, True, f"too loud, it hit the top at {_when(f['tops'])}. Turn the gain down about 6 dB. {later}")
         elif f["peak"] > HOT:
             say(n, False, f"close to the top, {max(0.0, -f['peak']):.0f} dB of room left. People sing and play louder in the service, so turn it down about 6 dB.")
         if f["loud"] < FAINT:
