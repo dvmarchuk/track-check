@@ -489,12 +489,11 @@ def parts_part(page, names):
 
 def tuned_by(found):
     """a sentence about what the notes were measured against, when it wasn't the keys"""
-    if not found["voice_notes"] + found["melody_notes"]:
+    if found["tuned_by"] == "keys" or not found["voice_notes"] + found["melody_notes"]:
         return ""
     d = found["tuning"]
     where = f", about {abs(d):.0f} cents {'above' if d > 0 else 'below'} standard tuning" if abs(d) >= 2 else ""
     return {
-        "keys": "",
         "guitar": f"There were no keys to compare with, so notes were measured against the guitar{where}.",
         "voices": f"There were no keys or guitar to compare with, so notes were measured against what most singers held{where}.",
         "": "There were no keys or guitar to compare with, so notes were measured against standard tuning (A is 440 Hz). If the whole group "
