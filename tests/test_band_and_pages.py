@@ -13,7 +13,7 @@ import soundfile as sf
 
 import analyze
 import make_practice
-from trackcheck import audio, check, chords, demo, levels, practice_page, recording, report, rhythm, setup_file, website, website_page, words
+from trackcheck import audio, check, chords, demo, levels, practice_page, parts, recording, report, rhythm, setup_file, website, website_page, words
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -536,6 +536,21 @@ def test_who_sang_what_is_named_as_the_key_has_it():
     assert "Anna sang A, Ben and Cara sang Bb." in report.parts_part(page, src.names)
     assert website.split(notes, 10) == [[20.0, ["Anna"], "A", ["Ben", "Cara"], "Bb"]]
     assert [d[2] for d in website.dots(found, "Ben", 0)["dots"][:7]] == ["C", "D", "E", "F", "G", "A", "Bb"]
+
+
+def test_who_moves_on_early_is_not_on_both_sides():
+    """Ben leaves a note that the others still hold, for one that they never sing"""
+    def note(who, a, b, m):
+        return dict(who=who, a=a, b=b, target=m, off=0.0, key=0)
+
+    def told(*others):
+        tune = [59, 61, 63, 64, 63, 61, 59, 61, 63, 64]
+        notes = [note(w, t + k, t + k + 0.95, m) for w in ("Ben", *others) for t in (0, 12) for k, m in enumerate(tune)]
+        notes += [note("Ben", 9.96, 10.36, 59), note("Ben", 10.36, 11.9, 61), *(note(w, 10, 10.95, 59) for w in others)]
+        return [(q["notes"], q["keys"], q["alone"]) for q in parts.strays(notes)]
+
+    assert told("Anna") == []  # two are too few to say who left whom
+    assert told("Anna", "Cara") == [([["Ben"], ["Anna", "Cara"]], [61, 59], "Ben")]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")

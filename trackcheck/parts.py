@@ -90,7 +90,8 @@ def strays(notes):
         step = (keys.pop() - u["target"] + 6) % 12 - 6
         if abs(step) not in (1, 2):
             continue
-        sides = [(sorted({u["who"]} | {v for v, x, s in r if s and mates(u, v)}), u["target"])]
+        # who sang both notes during this one left the others, and doesn't stand on their side too
+        sides = [(sorted({u["who"]} | {v for v, x, s in r if s and mates(u, v)} - {v for v, _ in other}), u["target"])]
         sides = sorted(sides + [(sorted({v for v, _ in other}), u["target"] + step)], key=lambda q: len(q[0]))  # the smaller side first
         there = sum((_pitch(x) - _pitch(u) + 6) % 12 - 6 for _, x in other) / len(other)
         if abs(there) < 0.8:
