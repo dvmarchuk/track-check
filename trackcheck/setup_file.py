@@ -190,13 +190,21 @@ def channels(path):
         return 0
 
 
+def stop_at_broken(files):
+    bad = [nfc(Path(f).name).strip() for f in files if not channels(f)]
+    if bad:
+        raise SystemExit("\n".join(f"{name} {BROKEN}" for name in bad))
+
+
 def find_tracks(source, broken=False):
-    """a folder of one file per track, or one file with many channels. Stops at a file that can't be read. broken: that one is a track like the others"""
+    """
+    a folder of one file per track, or one file with many channels. Stops at a file that can't be read, but not at a click or a room microphone:
+    nobody opens those. broken: that one is a track like the others
+    """
     source = Path(source)
     if source.is_file():
+        stop_at_broken([source])
         n = channels(source)
-        if not n:
-            raise SystemExit(f"{source.name} {BROKEN}")
         if n < 3:
             raise SystemExit(
                 f"{source.name} has {n} channel(s), so it is a finished mix. This check needs one track per "
@@ -204,9 +212,9 @@ def find_tracks(source, broken=False):
             )
         return [Track(source, c, "voice", f"Channel {c + 1}", f"channel {c + 1}") for c in range(n)]
     out = by_file(source)
+    if not broken:
+        stop_at_broken(t.path for t in out if t.role != "skip")
     many = [channels(t.path) for t in out]
-    if not all(many) and not broken:
-        raise SystemExit("\n".join(f"{t.label} {BROKEN}" for t, n in zip(out, many) if not n))
     wide = [t.path.name for t, n in zip(out, many) if n > 2]
     if len(wide) > 1:
         raise SystemExit(
@@ -329,7 +337,9 @@ def in_time(setup):
     stops at typing mistakes in the times: a song after the end of the recording would be checked as a silent one, and where two songs overlap
     every note would count twice. Only for a new check, so that one old service can't block the whole site
     """
-    end = max((audio.info(t.path)[0] for t in setup.tracks if t.role != "skip"), default=0)  # a skipped file may be a broken one
+    use = [t.path for t in setup.tracks if t.role != "skip"]  # a skipped file may be a broken one
+    stop_at_broken(use)  # find_tracks() only guessed the roles
+    end = max((audio.info(f)[0] for f in use), default=0)
     for s in setup.songs:
         if end and s.start >= end:
             raise SystemExit(f"setup.txt line {s.line}: this song starts at {clock(s.start)}, but the recording ends at {clock(end)}. Check the times.")

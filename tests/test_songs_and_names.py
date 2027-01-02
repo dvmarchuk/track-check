@@ -929,6 +929,22 @@ def test_a_broken_file_in_a_new_recording(tmp_path, monkeypatch, capsys):
     assert "Eve: was there last time" in now[1] and "Cara" not in now[1]
 
 
+def test_a_broken_click_in_a_new_recording(tmp_path, monkeypatch, capsys):
+    """nobody opens it, so it stops nothing, until somebody gives it a role"""
+    import analyze
+
+    usb, conf = tones(tmp_path / "usb", "Anna.wav", "Ben.wav"), tmp_path / "usb report" / "setup.txt"
+    (usb / "Click.wav").write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    takes.look(usb)
+    analyze.main()
+    assert "Click.wav = skip, Click" in conf.read_text(encoding="utf-8") and "can't be read" not in capsys.readouterr().out
+    conf.write_text(conf.read_text(encoding="utf-8").replace("= skip", "= voice"), encoding="utf-8")
+    for start in (analyze.main, lambda: one_step.write_setup(tmp_path / "next" / "setup.txt", usb, conf.parent)):
+        with pytest.raises(SystemExit, match="^Click.wav can't be read"):
+            start()
+
+
 def test_two_songs_that_overlap(tmp_path, monkeypatch):
     """a forgotten or wrong end would count every note in between twice. A few seconds are fine, and so is any order in the file"""
     usb, anna = tmp_path / "usb", ["Anna.wav = voice, Anna"]

@@ -167,6 +167,7 @@ def write_setup(conf, tracks, last, stream=None, known=()):
     T = setup_file.find_tracks(tracks)
     old = remembered(last / "setup.txt", {t.label for t in T}) if last and (last / "setup.txt").is_file() else {}
     new = carry(T, old, known)
+    setup_file.stop_at_broken(t.path for t in T if t.role != "skip")  # somebody may sing into a microphone that is called Room
     conf.parent.mkdir(parents=True, exist_ok=True)
     s = setup_file.Setup(T, songs.find(T), Path(stream).expanduser().resolve() if stream else None)
     setup_file.write(conf, s, "The names and roles come from the service before." if old else "")
