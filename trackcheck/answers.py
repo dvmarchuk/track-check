@@ -30,8 +30,11 @@ def _read(folder):
     return typed(f).splitlines() if f.is_file() else []
 
 
+_one = lambda s: re.sub(r"\s+", " ", s)  # a browser shows two spaces as one, so nobody sees them in a name
+
+
 def _parts(line):
-    return [re.sub(r"\s+", " ", nfc(q)).strip() for q in line.split("|")]
+    return [_one(nfc(q)).strip() for q in line.split("|")]
 
 
 def _id(part):
@@ -59,8 +62,8 @@ def parse(line, data, ids):
     part = _parts(line)
     if line.lstrip().startswith("#") or len(part) < 3:
         return None
-    who = {_plain(n).casefold(): i for n, i in ids.items()}.get(part[1].casefold())
-    s = next((s for s in data if _service(s["label"]).casefold() == part[0].casefold()), None)
+    who = {f(_plain(n)).casefold(): i for f in (_one, str) for n, i in ids.items()}.get(part[1].casefold())  # the exact name wins
+    s = next((s for f in (str, _one) for s in data if f(_service(s["label"])).casefold() == part[0].casefold()), None)
     if s is None:
         return f"no service on the site is called {part[0]}"
     if who is None:
@@ -112,15 +115,15 @@ def put(folder, data, ids, say=print):
 def _bare(line, data, ids):
     """the line without what a messenger puts in front of a message. The answer starts with the name of a service. After anything else that name
     is the end of another one, such as January 6 in Youth: January 6"""
-    line = re.sub(r"\s+", " ", nfc(line)).strip()
-    who = "|".join(re.escape(n) for n in ids)
+    line = _one(nfc(line)).strip()
+    who = "|".join(re.escape(_one(n)) for n in ids)
     front = "|".join((
         r"[\W_]*",  # a quote: "> "
         r"[^\[\]]*\[[^\[\]]*\d[:./]\d[^\[\]]*\](?:[^:]*:)?",  # "[9:14 PM, 1/6/2030] Ben: "
         r"\W*\d[^\[\]]*?\d[:.]\d\d(?: ?[ap]\.?m\.?)? - [^:]*:",  # "1/6/30, 9:14 PM - Ben: "
         rf"[\W_]*(?:{who}):",
     ))  # fmt: skip
-    found = [re.match(rf"(?:{front}) ?({re.escape(_service(s['label']))}) ?\|", line, re.I) for s in data]
+    found = [re.match(rf"(?:{front}) ?({re.escape(_one(_service(s['label'])))}) ?\|", line, re.I) for s in data]
     return line[min((m.start(1) for m in found if m), default=0) :]
 
 

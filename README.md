@@ -100,7 +100,8 @@ written over, and nothing goes online by itself: add
 `--online` if you have the `vercel` program, or drop the `upload` folder on your host as before.
 
 If your computer always records into the same folder, give every recording a folder of its own first. The names and songs of a report belong to one
-recording, so the check stops when it finds another one in that folder.
+recording, so the check stops when it finds another one in that folder. If you move an older recording and its report away for that, write the new folder of
+the report in `site.txt` and run `analyze.py` on the tracks where they are now. `make_site.py` stops when another recording is in the folder of a service.
 
 ### Two things that make it better
 
@@ -142,6 +143,9 @@ From finished reports it can make a small website:
   three notes to start with, and every song. Singers can hear each of their off notes twice: as they sang it, and in tune, in their own
   voice. The corrected one is made by the computer and always labeled. Only the singer gets it, not the leader.
 
+All drum tracks of a service are one person, called Drums. When drummers take turns, write the drummer's name on every drum track in `setup.txt`,
+a name that no other track has. Then each of them gets a page and a link of their own.
+
 Blue is sharp, red is flat, hollow is too unclear to call. With two or more services, a change since the last one is said only when it is
 too big for luck.
 
@@ -156,7 +160,7 @@ that whole path after `--site`. Open `Open on this computer.html` in it to look 
 Title, password and the order of the services are in `site.txt`. The one on top counts as the latest, and "more than the service before" is said from
 top to bottom: if you add an older service later, move its line down. You can also give a service another name there. What was written about it
 goes along, and `notes.txt.before` and `answers.txt.before` hold these files as they were before the last such change.
-Lines about an earlier service that had this name get a `#` in front, and the program says so.
+Lines about an earlier service that had this name, or about an earlier recording in the same folder, get a `#` in front, and the program says so.
 
 **Practice pages, if you want them.** One page for each singer and song, line by line: hear yourself in tune, sing the line alone into the phone,
 and see where your notes landed. What is sung into the phone stays there.
@@ -206,6 +210,8 @@ one singer of a group was alone on another note. That is read from the recording
 **Ask people first.** This writes a text you can send, in English and in Russian. It says what is recorded, who hears it and how to say no:
 
     venv/bin/python make_site.py --site "recordings site" --permission
+
+Change the words as you like. When you run it again and the text comes out different, your own is kept as `Ask first, English.txt.before`.
 
 **A day when recordings are deleted, if you want one.** Nothing is ever deleted unless you turn it on. Write `delete after = 90 days` under
 `[site]` in `site.txt`, and every service leaves the site that many days after it was added. The site shows the date, you are told two weeks before, and

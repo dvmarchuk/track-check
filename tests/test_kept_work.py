@@ -78,4 +78,4 @@ def test_a_corrected_channel_is_cut_again_for_the_site(demo, tmp_path):
     assert set(wrong) == {"Anna", "Ben", "Cara", "everyone", "stream"}
     assert not set(wrong.values()) & {f for k, f in right.items() if k != "stream"}
     assert {k for k in right if right[k] != mixed[k]} == {"stream"}
-    assert {f.name for f in (up / "a").iterdir()} == {f.split("/")[1] for f in mixed.values()}
+    assert {f.name for f in (up / "a").iterdir()} == {"index.html", *(f.split("/")[1] for f in mixed.values())}

@@ -75,20 +75,23 @@ def main():
     if a.report and not (Path(a.report).expanduser() / "results.json").is_file():
         p.error(f"{a.report} is not a finished report. Run analyze.py first and give the folder it wrote")
     site = website.Site(folder)
+    if a.report and not a.permission:
+        website.Site(folder).add(a.report, a.label)  # only to see whether it stops, before anything is changed
     if website.follow(site):  # before anything asks for the day a service was added
         site.save()
     if a.permission:
         if not site.conf.is_file():
             print(f"There was no site in {folder}, so a new one starts there. If you have one already, give its folder with --site.\n")
         site.save()
+        files = permission.write(folder, site.title, site.days)
         print("Send one of these to everyone you record, and wait for their yes. Change the words as you like:")
-        for f in permission.write(folder, site.title, site.days):
+        for f in files:
             print(f"  {f}")
         return
     first, was, links = not site.services, [r for _, r in site.services], dict(site.links)
     if a.new_link:
         a.new_link = setup_file.nfc(a.new_link.strip())
-        site.links[a.new_link] = site.links.get(a.new_link, 1) + 1
+        site.links[a.new_link] = site.number(a.new_link) + 1
     gone = take_off(site, a.delete_old)
     moved = website.catch_up(site)
     if moved is not None:
@@ -126,9 +129,16 @@ def main():
         if not isinstance(e, SystemExit):
             traceback.print_exc()
         raise SystemExit(f"{e}\n\n{last}".strip()) from None
-    for n in people:
-        site.links.setdefault(n, 1)  # so that everyone has a number to raise
-    site.save()
+    if wait:
+        site.save()
+    try:
+        now = website.Site(folder)  # cutting the sound takes a while, and somebody may have changed site.txt since
+        if set(people) - set(now.links):
+            for n in people:
+                now.links.setdefault(n, now.number(n))  # so that everyone has a number to raise
+            now.save()
+    except SystemExit:  # a line is only half written. The next run does it
+        pass
     if a.new_link and a.new_link not in people:
         print(f"Nobody on the site is called {a.new_link}, so no link was changed. The names are: {', '.join(people)}")
     new = [n for n in people if n in (moved or []) or n == a.new_link]
@@ -152,7 +162,8 @@ def main():
         print("                         deployments on your host are deleted.")
     if nobody:
         print(f"  Not on the site now:   {', '.join(nobody)}. They are only in site.txt, under [links]. That is fine for somebody who left.")
-        print("                         If it is a typing mistake, nobody's link was changed by it.")
+        print("                         If you corrected how the name is written, the old link stopped working: send that person the new one")
+        print("                         from the leader's page.")
     if gone:
         print(f"  Deleted from the site: {', '.join(gone)}. Put the site online again, and delete the older deployments on your host:")
         print("                         they still hold these recordings. The reports and the tracks on this computer are still there.")

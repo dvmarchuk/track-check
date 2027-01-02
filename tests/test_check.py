@@ -152,6 +152,7 @@ def test_roles_from_names():
     want = {
         "01 Kick": "drums", "OH L": "drums", "Bass DI": "bass", "Violin": "melody", "ElectricPno": "keys", "Nord L": "keys",
         "Ac Gtr": "guitar", "Click": "skip", "Pastor": "skip", "Maria": "voice", "Скрипка": "melody", "Tom": "drums",
+        "Kit": "drums", "Djembe": "drums", "Bongos": "drums", "Congas": "drums", "Kitty": "voice",
         "Tomas": "voice", "Grace": "voice", "Lead Vox": "voice",
         "Morgan": "voice", "Marcello": "voice", "Amber": "voice", "Mickey": "voice", "Percy": "voice", "Room L": "skip",
     }

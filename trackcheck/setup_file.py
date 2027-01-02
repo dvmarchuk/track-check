@@ -17,7 +17,7 @@ GUESS = [
     ("skip", r"\bclick|\bclk\b|\bguide|\bcue|talk|\btb\b|\bpastor|preach|\bspeech|\bspeaker|sermon|\broom|\bamb(ien\w+)?\b|"
              r"audience|crowd|playback|\bloops?\b|\bstream|\bmix\b|\bmaster|\bmain\b|\bfx\b|reverb|\bклик|\bзал\b|проповед"),
     ("drums", r"\bkick|snare|\bsn\b|\btoms?\b|\btom\d|\bhi.?hat|\bhats?\b|\bhh\b|\boh\b|overhead|cymbal|\bride\b|drum|"
-              r"\bperc(ussion)?\b|\bcajon|\bshaker|барабан|кахон"),
+              r"\bperc(ussion)?\b|\bcajon|\bshaker|\bkit\b|\bdjembe|\bbongos?\b|\bcongas?\b|барабан|кахон|джембе|бонго\b"),
     # before the bass: a bass clarinet is no bass. "альт" is not here, because it is a voice part too
     ("melody", r"violin|\bviola|\bflute|\bsax|sax\b|trumpet|\bhorn|clarinet|\boboe|\bcello|trombone|bassoon|"
                r"скрипк|флейт|саксофон|\bтруб|виолончел|тромбон|фагот|валторн|кларнет"),
@@ -40,7 +40,7 @@ HEAD = """\
 #   keys     piano, electric piano, organ, synth: used for tuning, chords and wrong notes
 #   guitar   guitar: timing and level only, and for tuning when there are no keys
 #   bass     bass guitar or synth bass
-#   drums    any drum track; several are added together
+#   drums    any drum track; several are added together. For a private site, write the drummer's name on every one of them
 #   melody   an instrument that plays one note at a time, such as violin, flute or sax. Notes under F#3, the F sharp below
 #            middle C, are not read. Low instruments are read from about B1 up if the file or the name here says cello, viola, tenor sax,
 #            baritone sax, trombone, bassoon, French horn or bass clarinet.

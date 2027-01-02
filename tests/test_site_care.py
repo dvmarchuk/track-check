@@ -16,8 +16,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+import make_site
 from helpers import ROOT, unlock
-from trackcheck import answers, leader_notes, practice_page, unchanged, website, website_page
+from trackcheck import answers, leader_notes, permission, practice_page, setup_file, unchanged, website, website_page
+from trackcheck.check import Sources
 
 CHANGED = "names, roles or order in setup.txt"
 
@@ -221,14 +223,14 @@ def sounds(v):
 
 @contextmanager
 def opened(home):
-    """the page with the notes, open in a browser: ask() loads it, ask(body) sends something"""
+    """the page with the notes, open in a browser: ask() loads it, ask(body) sends something, with the key of another page if given"""
     h = leader_notes.server(website.Site(home), website.write)
     threading.Thread(target=h.serve_forever, daemon=True).start()
     key = []
 
-    def ask(body=None):
+    def ask(body=None, write=None):
         c = http.client.HTTPConnection("127.0.0.1", h.server_port)
-        c.request("POST" if body else "GET", "/notes" if body else "/", body and json.dumps(body), {"X-Key": key[0]} if key else {})
+        c.request("POST" if body else "GET", "/notes" if body else "/", body and json.dumps(body), {"X-Key": write or key[0]} if key else {})
         r = c.getresponse()
         return r.status, r.read().decode()
 
@@ -457,6 +459,60 @@ def test_a_number_in_site_txt_changes_a_link_or_the_program_says_so(week):
     assert "New link for:          Ben." in said
 
 
+def test_a_corrected_name_has_a_new_link_and_the_program_says_so(week):
+    """it said that nobody's link was changed, and the link that was sent opened nothing"""
+    home, conf = week / "recordings site", week / "week report" / "setup.txt"
+    dead = links(home)["Cara"][0]
+    conf.write_text(conf.read_text(encoding="utf-8").replace("voice, Cara", "voice, Kara"), encoding="utf-8")
+    for call in (["analyze.py", week / "week", "--no-piano-model"], ["make_site.py", "--site", home]):
+        r = tool(*call)
+        assert r.returncode == 0, r.stderr
+    said = re.sub(r"\s+", " ", r.stdout)
+    assert not (home / "upload" / "p" / dead).exists() and "Kara" in links(home) and "Not on the site now: Cara." in said
+    assert "link was changed" not in said and "the old link stopped working: send that person the new one from the leader's page." in said
+
+
+def building(monkeypatch, *args, meanwhile=lambda: None, people=("Ben", "Cara")):
+    """make_site.py with a stand-in for the work with the sound: meanwhile is what somebody does on the computer in this time"""
+    monkeypatch.setattr(website, "ready", lambda *service: None)
+    monkeypatch.setattr(website, "build", lambda site: (meanwhile(), [*people])[1])
+    monkeypatch.setattr(sys, "argv", ["make_site.py", *map(str, args)])
+    make_site.main()
+
+
+def test_what_changes_in_site_txt_while_the_sound_is_cut_stays(tmp_path, monkeypatch):
+    """it was written over at the end: a link that was taken back was alive again, and the old password was back"""
+    home = tmp_path / "recordings site"
+    s = website.Site(home)
+    for n in ("Easter", "Sunday"):
+        s.add(empty_report(tmp_path / n), n)
+    s.links["Ben"] = 1
+    s.save()
+    easter, sunday = (f"{n} = {tmp_path / n}\n" for n in ("Easter", "Sunday"))
+
+    def edit():
+        text = s.conf.read_text(encoding="utf-8").replace("Ben = 1", "Ben = 2").replace(s.password, "a new password")
+        s.conf.write_text(text.replace(sunday + easter, easter + sunday), encoding="utf-8")
+
+    building(monkeypatch, "--site", home, meanwhile=edit)
+    now = website.Site(home)
+    assert now.links == {"Ben": 2, "Cara": 1} and now.password == "a new password" and [a for a, _ in now.services] == ["Easter", "Sunday"]
+
+    half = s.conf.read_text(encoding="utf-8") + "\n[services]\nChristm"
+    building(monkeypatch, "--site", home, meanwhile=lambda: s.conf.write_text(half, encoding="utf-8"), people=("Ben", "Dan"))
+    assert s.conf.read_text(encoding="utf-8") == half
+
+
+def test_a_new_link_is_written_down_when_nothing_is_known_from_the_last_time(tmp_path, monkeypatch):
+    """without cache/state the number is saved only once the new link is there"""
+    s = website.Site(tmp_path / "recordings site")
+    s.add(empty_report(tmp_path / "Sunday"), "Sunday")
+    s.links["Ben"] = 1
+    s.save()
+    building(monkeypatch, "--site", s.folder, "--new-link", "Ben")
+    assert website.Site(s.folder).links == {"Ben": 2, "Cara": 1}
+
+
 # ---- services by their names -----------------------------------------------------------------------------------------------
 
 
@@ -473,7 +529,7 @@ def test_a_dead_link_of_a_name_from_a_mac_stays_dead(week):
     site.conf.write_text(site.conf.read_text(encoding="utf-8").replace("Anna = 1", f"{mac} = 2"), encoding="utf-8")
     site = website.Site(home)
     assert website.catch_up(site) == [one]
-    assert {p.name for p in (site.up / "p").iterdir()} == {site.key("person", one, 2), *map(site.person, ("Ben", "Cara"))}
+    assert {p.name for p in (site.up / "p").iterdir()} == {"index.html", site.key("person", one, 2), *map(site.person, ("Ben", "Cara"))}
     assert not {dead, was} & {p.name for p in (site.up / "p").iterdir()}
 
 
@@ -1106,3 +1162,476 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
         s.take_off([day])
         assert website.catch_up(s) == [] and len(json.loads(f.read_text(encoding="utf-8")).get("held", {})) == kept
         assert late(shown())["fair"]["people"][ben]["k"] == 2
+
+
+# ---- drummers --------------------------------------------------------------------------------------------------------------
+
+
+def drummed(folder, *tracks, song="0:00-0:12 One", channels=0):
+    """a report of made-up hits, and of a voice that holds nothing, as analyze.py leaves it. tracks: lines of setup.txt. channels: one file with so many"""
+    (folder / "tracks").mkdir(parents=True, exist_ok=True)
+    t = np.arange(48000 * 12) / 48000
+    hits = lambda k: np.sin(2 * np.pi * (100 + 50 * k) * t) * np.exp(-(t % 0.5) * 20) * 0.5
+    for name, x in [("band.wav", np.stack([hits(k) for k in range(channels)], 1))] if channels else [(q.split(" = ")[0], hits(k)) for k, q in enumerate(tracks)]:
+        sf.write(folder / "tracks" / name, x, 48000)
+    report = folder / "report"
+    report.mkdir(exist_ok=True)
+    (report / "setup.txt").write_text("\n".join(["[tracks]", *tracks, "[songs]", song, ""]), encoding="utf-8")
+    s = setup_file.load(report / "setup.txt", folder / "tracks")
+    songs = [dict(start=g.start, end=g.end, title=g.title) for g in s.songs]
+    found = dict(source=str(folder / "tracks"), sources=unchanged.sources(Sources(s)), songs=songs)
+    (report / "results.json").write_text(json.dumps(dict(found, voice_notes=[], melody_notes=[], places=[], apart={})), encoding="utf-8")
+    return report
+
+
+def links(home):
+    """{name: (address of the page, the services on it)}"""
+    return {n: (k, [s["label"] for s in v["data"]]) for n, (k, v) in pages(home).items()}
+
+
+def test_drummers_who_take_turns_have_pages_of_their_own(tmp_path):
+    """everybody on the drums was one person called Drums, so they heard each other"""
+    s, said = website.Site(tmp_path / "site"), []
+    for day, name in (("first", "Tom"), ("second", "Jerry")):
+        s.add(drummed(tmp_path / day, "Mic.wav = voice, Anna", f"Kick.wav = drums, {name}", f"Snare.wav = drums, {name}"), day)
+    assert website.build(s, said.append) == ["Anna", "Jerry", "Tom"] and not [q for q in said if "drum" in q]
+    now = links(s.folder)
+    assert {n: days for n, (_, days) in now.items()} == {"Anna": ["second", "first"], "Jerry": ["second"], "Tom": ["first"]}
+    tom, jerry = (sounds(pages(s.folder)[n][1]) for n in ("Tom", "Jerry"))
+    assert tom and jerry and not tom & jerry
+
+    s.add(drummed(tmp_path / "third", "Mic.wav = voice, Anna", "Kick.wav = drums, Stream"), "third")
+    with pytest.raises(SystemExit, match="something other than"):
+        website.ready(*s.services[0])
+
+
+def test_drums_without_a_drummers_name_keep_their_link(tmp_path):
+    """a name that came from the file is no person: the link must not change with the files, and a name of another track is not taken"""
+    s = website.Site(tmp_path / "site")
+    for n, (tracks, hint) in enumerate((
+        (["Drum OH.wav = drums, Drum OH"], False),
+        (["Drum OH.wav = drums, Drum OH", "Kick.wav = drums, Kick"], False),
+        (["kick.wav = drums, Kick"], False),
+        (["Kit.wav = drums, Kit"], False),
+        (["Djembe.wav = drums, Djembe"], False),
+        (["Bongos.wav = drums, Bongos"], False),
+        (["Kick.wav = drums, Dan", "Snare.wav = drums, Snare"], True),
+        (["Mic.wav = voice, Dan", "Kick.wav = drums, Dan"], True),  # the drummer sings too
+    )):  # fmt: skip
+        said, was = [], s.services[:]
+        s.services = []
+        s.add(drummed(tmp_path / f"{n}", *tracks), "day")
+        website.build(s, said.append)
+        assert links(s.folder)["Drums"][0] == s.person("Drums") and any('"Dan drums"' in q for q in said) == hint, (tracks, said, was)
+
+
+def test_the_number_of_a_channel_is_no_drummer(tmp_path):
+    """one file with many channels: a drum track without a name became a person called Channel 9, with another link than Drums"""
+    s = website.Site(tmp_path / "site")
+    for n, (rows, who, hint) in enumerate((
+        (["channel 9 = drums"], "Drums", False),
+        (["channel 9 = drums, channel 9"], "Drums", False),
+        (["channel 9 = drums, Channel 9", "channel 10 = drums, Channel 10"], "Drums", False),
+        (["channel 9 = drums, Jerry", "channel 10 = drums"], "Drums", True),
+        (["channel 9 = drums, Jerry", "channel 10 = drums, Jerry"], "Jerry", False),
+    )):  # fmt: skip
+        said, s.services = [], []
+        s.add(drummed(tmp_path / f"{n}", "channel 1 = voice, Anna", *rows, channels=10), "day")
+        assert website.build(s, said.append) == ["Anna", who] and any("the drums are on the page" in q for q in said) == hint, (rows, said)
+
+
+def test_what_was_written_to_the_drums_goes_along_to_the_drummer(tmp_path):
+    """the drummer's name came into setup.txt later. Only for that service: nobody knows who played at the other one"""
+    s, tracks, said = website.Site(tmp_path / "site"), "Mic.wav = voice, Anna", []
+    for day in ("first", "second"):
+        s.add(drummed(tmp_path / day, tracks, "Kick.wav = drums, Kick"), day)
+    website.build(s, said.append)
+    state = json.loads((s.folder / "cache" / "state").read_text(encoding="utf-8"))
+    state.pop("drums", None)  # a site from before
+    (s.folder / "cache" / "state").write_text(json.dumps(state), encoding="utf-8")
+    rows = [f"{day} | One | {who} | 0:02.0 | for Drums | and more" for day in ("first", "second") for who in ("Drums", "Anna")]
+    (s.folder / "notes.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (s.folder / "answers.txt").write_text("".join(f"{day} | drums | could hear themselves: no\n" for day in ("first", "second")), encoding="utf-8")
+    name, plain = "Tom | T", "Tom / T"
+    drummed(tmp_path / "first", tracks, f"Kick.wav = drums, {name}")
+    said.clear()
+    website.build(s, said.append)
+    assert (s.folder / "notes.txt").read_text(encoding="utf-8").splitlines() == [rows[0].replace("| Drums |", f"| {plain} |"), *rows[1:]]
+    assert (s.folder / "answers.txt").read_text(encoding="utf-8") == (
+        f"first | {plain} | could hear themselves: no\nsecond | drums | could hear themselves: no\n")  # fmt: skip
+    assert not any("left out" in q for q in said) and sum(f"are on the page of {name} now" in q for q in said) == 1
+    mine = pages(s.folder)[name][1]["data"]
+    assert [n["text"] for d in mine for g in d["songs"] for t in g["tracks"] for n in t["notes"]] == ["for Drums | and more"] and mine[0]["heard"]
+    words, s.services = (s.folder / "notes.txt").read_bytes(), s.services[:1]  # the service with the drummer's name leaves
+    for _ in range(2):
+        said.clear()
+        website.build(s, said.append)
+        assert not any("drums" in q for q in said) and (s.folder / "notes.txt").read_bytes() == words
+
+
+def test_a_note_to_the_drums_that_comes_back_finds_the_drummer(tmp_path):
+    """its moment was in no song for a while, and the drummer got a name meanwhile, or at the same time"""
+    for n, names in enumerate((("Kick", "Tom", "Tom"), ("Tom", "Tom", "Tom"), ("Kick", "Kick", "Tom"), ("Kick", "Kick", "Kick"))):
+        s, said = website.Site(tmp_path / f"{n}"), []
+        report = lambda name, song: drummed(tmp_path / f"{n} day", "Mic.wav = voice, Anna", f"Kick.wav = drums, {name}", song=song)
+        s.add(report("Kick", "0:00-0:12 One"), "day")
+        website.build(s, said.append)
+        rows = "day | One | Drums | 0:00.5 | early\n", "day | Drums | 1 One | 0:00.5 | this mark is wrong\n"
+        for f, row in zip(("notes.txt", "answers.txt"), rows):
+            (s.folder / f).write_text(row, encoding="utf-8")
+        words = lambda: tuple((s.folder / f).read_text(encoding="utf-8") for f in ("notes.txt", "answers.txt"))
+        for name, song in zip(names, ("0:02-0:12 One", "0:02-0:12 One", "0:00-0:12 One")):
+            said.clear()
+            report(name, song)
+            website.build(s, said.append)
+            assert song[3] == "0" or words() == tuple(f"# {q}" for q in rows)
+        who = "Drums" if names[2] == "Kick" else "Tom"
+        assert words() == tuple(q.replace("Drums", who) for q in rows) and not any("notes.txt" in q for q in said), (names, said)
+        assert "early" in json.dumps(pages(s.folder)[who][1])
+
+
+def test_what_was_written_to_one_drummer_is_shown_to_nobody_else(tmp_path):
+    """a private note to Tom stood on the page of Jerry, or on the page called Drums, whose link other drummers have"""
+    s, said = website.Site(tmp_path / "site"), []
+    s.add(drummed(tmp_path / "first", "Mic.wav = voice, Anna", "Kick.wav = drums, Kick"), "first")
+    tom = ["Mic.wav = voice, Anna", "Kick.wav = drums, Tom"]
+    s.add(drummed(tmp_path / "second", *tom), "second")
+    website.build(s, said.append)
+    (s.folder / "notes.txt").write_text("second | One | Tom | 0:02.0 | only for Tom\n", encoding="utf-8")
+    (s.folder / "answers.txt").write_text("second | Tom | could hear themselves: no\n", encoding="utf-8")
+    words = lambda: [(s.folder / f).read_bytes() for f in ("notes.txt", "answers.txt")]
+    who = lambda: [n for n, (_, v) in pages(s.folder).items() if "only for Tom" in json.dumps(v)]
+    before = words()
+    for name, tracks in (("Drums", [*tom, "Hat.wav = drums, Hat"]), ("Jerry", ["Mic.wav = voice, Anna", "Kick.wav = drums, Jerry"])):
+        shutil.rmtree(tmp_path / "second" / "tracks")
+        drummed(tmp_path / "second", *tracks)
+        said.clear()
+        website.build(s, said.append)
+        assert words() == before and who() == [] and "second" in links(s.folder)[name][1]
+        assert any("notes.txt line 1 is left out: Tom has no recording" in q for q in said) and any("answers.txt line 1 is left out" in q for q in said)
+        assert not any(d.get("heard") for _, v in pages(s.folder).values() for d in v["data"])
+    shutil.rmtree(tmp_path / "second" / "tracks")
+    drummed(tmp_path / "second", *tom)
+    website.build(s, said.append)
+    assert words() == before and who() == ["Tom"]
+
+
+def test_no_folder_of_the_site_can_be_listed(week):
+    """a web server that lists folders without a page showed the address of everybody's page to anyone who cut off the end of a link"""
+    home = week / "recordings site"
+    site, before = website.Site(home), links(home)
+    for make in (lambda: website.build(site, lambda *a: None), lambda: website.catch_up(site)):  # also when only a link changes, and the tracks are away
+        for f in site.up.glob("?/index.html"):
+            f.unlink()
+        make()
+        assert {f.parent.name: f.read_bytes() for f in site.up.glob("?/index.html")} == dict.fromkeys("acpr", b"")
+        site.links["Anna"] = 2
+    now = links(home)
+    assert set(now) == set(before) == {"Anna", "Ben", "Cara"} and now["Ben"] == before["Ben"] and now["Anna"] != before["Anna"]
+    assert sounds(pages(home)["Anna"][1]) <= on_disk(home)
+
+
+def test_a_link_that_was_taken_back_stays_dead_when_its_line_is_deleted(week):
+    """without a line everybody started at 1 again, and that was the link that had got into the wrong hands"""
+    home = week / "recordings site"
+    conf, first = home / "site.txt", links(home)["Anna"][0]
+    edit = lambda old, new: conf.write_text(conf.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+    def make(*args):
+        r = tool("make_site.py", "--site", home, *args)
+        assert r.returncode == 0, r.stderr
+        return links(home)["Anna"][0], r.stdout
+
+    second, _ = make("--new-link", "Anna")
+    assert second != first
+    edit("Anna = 2\n", "")
+    now, said = make()
+    assert now == second and "New link" not in said and website.Site(home).links["Anna"] == 2
+
+    site = website.Site(home)  # she leaves, her line goes, and she comes back later
+    service = site.services.pop()
+    del site.links["Anna"]
+    website.empty(site)
+    site.save()
+    site = website.Site(home)
+    site.add(service[1], service[0])
+    website.build(site, lambda *a: None)
+    assert links(home)["Anna"][0] == second and "Anna" not in site.links
+
+    site.links["Anna"] = 2
+    site.save()
+    edit("Anna = 2\n", "Anna = 1\n")  # the leader had raised the number of the wrong person, and the link that was sent has to work again
+    assert make()[0] == first
+    edit("Anna = 1\n", "")
+    assert make()[0] == first and make("--new-link", "Anna")[0] == second
+
+
+def test_lines_that_are_switched_off_in_site_txt_stay(tmp_path):
+    """a service with a # in front was gone from the file after the next run, with the path of its report"""
+    s = website.Site(tmp_path / "site")
+    for n in ("Easter", "Sunday"):
+        s.add(empty_report(tmp_path / n), n)
+    s.links["Ben"] = 2
+    s.save()
+    text, easter = s.conf.read_text(encoding="utf-8"), f"Easter = {tmp_path / 'Easter'}"
+    text = text.replace("[site]\ntitle", "[site]\n# title = Youth\ntitle").replace(easter, f"# {easter}")
+    s.conf.write_text(text.replace("\nBen = 2", "\n# Ben left in May\nBen = 2\n# Ben = 3") + "# days\n", encoding="utf-8")
+    for _ in range(3):
+        t = website.Site(s.folder)
+        assert [a for a, _ in t.services] == ["Sunday"] and t.links == {"Ben": 2, "# Ben": 3}  # somebody can be called "# Ben"
+        t.save()
+    text = t.conf.read_text(encoding="utf-8")
+    parts = dict(re.findall(r"(?ms)^\[(\w+)\]\n(.*?)(?=^\[|\Z)", text))
+    for part, line in (("site", "# title = Youth"), ("services", f"# {easter}"), ("links", "# Ben left in May"), ("added", "# days")):
+        assert text.count(f"\n{line}\n") == 1 and line in parts[part]
+    assert text.startswith(website.HEAD + "\n[site]") and text.count(website.HEAD) == 1
+    t.conf.write_text(text.replace(f"# {easter}", easter), encoding="utf-8")
+    assert [a for a, _ in website.Site(s.folder).services] == ["Sunday", "Easter"]
+
+
+def test_a_service_that_is_switched_off_for_a_while_keeps_its_day(tmp_path):
+    """it counted as added today when it came back, so it stayed online longer than the people were told"""
+    s, day = website.Site(tmp_path / "site"), date.today() - timedelta(30)
+    names = ["Easter", "#2 Youth = night", "Sunday"]
+    for n in names:
+        s.add(empty_report(tmp_path / n.strip("#")), n)
+        s.added[n] = day
+    s.save()
+    whole = s.conf.read_text(encoding="utf-8")
+    lines = [f"{q} = {r}" for q, r in zip(("\\#2 Youth = night", "Easter"), [r for _, r in s.services[1:]])]
+    assert all(f"\n{q}\n" in whole for q in lines)
+    s.conf.write_text(whole.replace(lines[0], f"# {lines[0]}\n# not yet").replace(lines[1], f"#{lines[1]}"), encoding="utf-8")
+    for _ in range(2):
+        t = website.Site(s.folder)
+        t.days = 30
+        assert [a for a, _ in t.services] == ["Sunday"] and [a for a, _ in t.due()[0]] == ["Sunday"]
+        t.save()
+    text = t.conf.read_text(encoding="utf-8")
+    for q in lines:
+        text = text.replace(f"# {q}", q).replace(f"#{q}", q)
+    t.conf.write_text(text, encoding="utf-8")
+    t = website.Site(s.folder)
+    t.save()
+    assert t.added == dict.fromkeys(names, day)
+
+    # a line that is gone takes its day along
+    s.conf.write_text(whole.replace(f"{lines[1]}\n", ""), encoding="utf-8")
+    website.Site(s.folder).save()
+    assert "Easter" not in website.Site(s.folder).added
+
+
+# ---- a folder that is used again -------------------------------------------------------------------------------------------
+
+
+def noted(folder, times, song="0:00-0:12 One", **more):
+    """a finished report of Anna, with a long note at each of these times. The first one is marked"""
+    report = drummed(folder, "Mic.wav = voice, Anna", song=song)
+    f = report / "results.json"
+    N = [dict(who="Anna", part="voices", song=0, a=t, b=t + 0.5, len=0.5, key=0, target=60, off=0.0 if k else -60.0, state=int(not k)) for k, t in enumerate(times)]
+    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), voice_notes=N, **more)), encoding="utf-8")
+    return report
+
+
+ONE, TWO = [0.5 * k + 1 for k in range(20)], [0.5 * k + 1.25 for k in range(20)]
+
+
+def written(home, label="January 6"):
+    """a note, an answer and a mark that was taken away. Returns both files"""
+    (home / "notes.txt").write_text(f"{label} | One | Anna | 0:01.5 | You were late here\n", encoding="utf-8")
+    (home / "answers.txt").write_text(f"{label} | Anna | could hear themselves: no\n{label} | Anna | 1 One | 0:01.0 | this mark is wrong | taken away\n", encoding="utf-8")
+    return both(home)
+
+
+def both(home):
+    return [q for f in ("notes.txt", "answers.txt") for q in (home / f).read_text(encoding="utf-8").splitlines()]
+
+
+def first_week(folder, times=ONE, **more):
+    s = website.Site(folder / "site")
+    s.days = 90
+    s.add(noted(folder / "band", times, **more), "January 6")
+    website.build(s, lambda *a: None)
+    s.added["January 6"] = date.today() - timedelta(30)
+    s.save()
+    rows = written(s.folder)
+    website.build(s, lambda *a: None)
+    assert by_service(s.folder, "Anna")["January 6"][:3] == (0, [(1.5, "You were late here")], ["no"])
+    return website.Site(s.folder), rows
+
+
+def test_another_recording_does_not_get_what_was_written_about_the_one_before(tmp_path):
+    """the folder was used again: the private note of last week stood in another song of the new recording"""
+    hashed = lambda rows: [f"# {q}" for q in rows]
+    for n, label in enumerate(("January 6", "January 13")):  # the same name, and another one by hand in site.txt
+        s, rows = first_week(tmp_path / f"{n}")
+        report, said = noted(tmp_path / f"{n}" / "band", TWO), []
+        by_hand(s.folder, **{"January 6": label})
+        s = website.Site(s.folder)
+        assert not website.follow(s) and both(s.folder) == rows
+        for _ in range(2):
+            website.build(s, said.append)
+        assert both(s.folder) == hashed(rows) and by_service(s.folder, "Anna")[label][:3] == (1, [], [])
+        assert [q for q in said if "another recording" in q] == [
+            "  The folder of January 6 holds another recording now. 3 line(s) about the one before have a # in front in notes.txt and answers.txt."]  # fmt: skip
+
+    s, rows = first_week(tmp_path / "off")  # the moments were in no song when the next recording came
+    noted(tmp_path / "off" / "band", ONE, "0:02-0:12 One")
+    website.build(s, lambda *a: None)
+    assert both(s.folder) == [hashed(rows)[0], rows[1], hashed(rows)[2]]
+    noted(tmp_path / "off" / "band", TWO)
+    website.build(s, lambda *a: None)
+    assert both(s.folder) == hashed(rows) and by_service(s.folder, "Anna")["January 6"][:3] == (1, [], [])
+
+
+def test_the_next_recording_in_the_folder_of_a_report_that_was_moved(tmp_path):
+    """the leader had written the new folder in site.txt, and the next service took the notes, the answers and the day of the one before"""
+    s, rows = first_week(tmp_path)
+    (tmp_path / "band").rename(tmp_path / "old")
+    f = tmp_path / "old" / "report" / "results.json"
+    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(tmp_path / "old" / "tracks"))), encoding="utf-8")
+    noted(tmp_path / "band", TWO)
+
+    before = everything(s.folder)
+    r = tool("make_site.py", tmp_path / "band" / "report", "--site", s.folder, "--label", "January 13", "--new-link", "Anna")
+    assert r.returncode == 1 and 'folder of "January 6" holds another recording now' in r.stderr and everything(s.folder) == before, r.stdout + r.stderr
+    s.add(tmp_path / "band" / "report")  # without a name nothing is asked for
+
+    s.services = [("January 6", tmp_path / "old" / "report")]
+    assert s.add(tmp_path / "band" / "report", "January 13") == "January 13"
+    said, day = [], lambda n: str(date.today() + timedelta(n))
+    website.build(s, said.append)
+    assert by_service(s.folder, "Anna") == {"January 13": (1, [], [], day(90)), "January 6": (0, [(1.5, "You were late here")], ["no"], day(60))}
+    assert both(s.folder) == rows and not any("line" in q for q in said)
+
+
+def test_a_new_name_for_the_same_recording_takes_everything_along(tmp_path):
+    """also when notes of a repaired track are new, when nobody can tell, and when one more take has moved every note"""
+    for n, (old, new) in enumerate((
+        (ONE, ONE[:3] + TWO[3:]),
+        ([0.05 * k + 1 for k in range(200)], [0.05 * k + 1 for k in range(12)]),  # most singers are skipped now
+        (ONE[:9], TWO),  # too few to tell
+        (ONE, None),
+    )):  # fmt: skip
+        home = tmp_path / f"{n}"
+        s, rows = first_week(home, old)
+        if new:
+            report = noted(home / "band", new)
+        else:
+            report = noted(home / "band", TWO)
+            (home / "band" / "tracks").rename(report / "joined")
+            f = report / "results.json"
+            f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(report / "joined"))), encoding="utf-8")
+        s.add(report, "Sunday")
+        website.build(s, lambda *a: None)
+        assert both(s.folder) == [q.replace("January 6", "Sunday") for q in rows], n
+
+
+def test_the_same_folder_every_week_with_the_real_programs(week):
+    """every track exported again is the same recording, and the way out that the program names works. Another recording stops before anything is changed"""
+    home, results = week / "recordings site", week / "week report" / "results.json"
+    weekly = lambda label: tool("new_service.py", week / "week", "--site", home, "--label", label, "--yes", "--no-piano-model")
+
+    def sing(seconds, **who):  # twice the four notes of voice(), because nine long notes are not enough to tell two recordings apart
+        for n, f in who.items():
+            sf.write(week / "week" / f"{n}.wav", np.concatenate([voice(f, k, seconds) for k in range(2)]), 48000)
+        results.unlink()
+
+    sing(8, Anna=220, Ben=330, Cara=440, Spare=262)
+    assert weekly("week").returncode == 0
+    mark = pages(home)["Ben"][1]["data"][0]["songs"][0]["tracks"][0]["marks"][0][0]
+    (home / "notes.txt").write_text("week | One | Ben | 0:09.5 | Breathe\n", encoding="utf-8")
+    (home / "answers.txt").write_text(f"week | Ben | 1 One | 0:{mark:04.1f} | this mark is wrong | taken away\n", encoding="utf-8")
+    assert tool("make_site.py", "--site", home).returncode == 0
+    was = by_service(home)["week"]
+    assert was[1] == [(9.5, "Breathe")]
+
+    for k, n in enumerate(("Anna", "Ben", "Cara", "Spare")):
+        x, _ = sf.read(week / "week" / f"{n}.wav")
+        sf.write(week / "week" / f"{n}.wav", x * 0.7 + np.random.default_rng(k).normal(0, 1e-4, len(x)), 48000)
+    r = weekly("January 6")
+    assert r.returncode == 1 and "delete results.json" in r.stderr
+    results.unlink()
+    r = weekly("January 6")
+    assert r.returncode == 0 and by_service(home) == {"January 6": was}, r.stdout + r.stderr
+
+    sing(6.5, Anna=349, Ben=247, Cara=392, Spare=262)
+    conf = week / "week report" / "setup.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("0:00-0:16 One", "0:00-0:13 Two"), encoding="utf-8")
+    before = everything(home)
+    r = weekly("January 13")
+    assert r.returncode == 1 and 'The folder of "January 6" holds another recording now' in r.stderr and everything(home) == before, r.stdout + r.stderr
+    text = (home / "site.txt").read_text(encoding="utf-8")
+    (home / "site.txt").write_text(re.sub(r"(?m)^January 6 = /.*\n", "", text), encoding="utf-8")
+    r = weekly("January 13")
+    now = by_service(home)
+    assert r.returncode == 0 and [*now] == ["January 13"] and now["January 13"][1:3] == ([], []), r.stdout + r.stderr
+
+
+def test_a_page_that_stayed_open_while_songs_were_corrected_writes_nothing(desk):
+    """its note went to the song that has this number now, or the page failed after every Save"""
+    home, ask, note = desk
+    old = json.loads(re.search(r'id="d">(.*?)</script>', ask()[1], re.S)[1])
+    assert "made" not in (home / "Open on this computer.html").read_text(encoding="utf-8").partition('id="d">')[2].partition("</script>")[0]
+    assert ask({**note("Ben"), "made": old.get("made")})[0] == 200
+    r = tool("make_site.py", "--site", home)  # nothing was corrected, so the page that is open can still be used
+    assert r.returncode == 0 and ask({**note("Ben"), "made": old.get("made")})[0] == 200, r.stderr
+
+    f = home / "cache" / "state"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    state["data"][0]["songs"][0].update(title="Two", span=[2.0, 16.0])
+    f.write_text(json.dumps(state), encoding="utf-8")
+    was = (home / "notes.txt").read_text(encoding="utf-8")
+    mine = leader_notes._id(was.splitlines()[-1])
+    for body in (note("Ben"), dict(do="delete", id=mine), dict(do="answers", text="week | Ben | could hear themselves: no"), dict(do="settle", id="x")):
+        status, said = ask({**body, "made": old.get("made")})
+        assert status == 400 and json.loads(said)["error"] == leader_notes.OLD
+    assert (home / "notes.txt").read_text(encoding="utf-8") == was and not (home / "answers.txt").exists()
+    new = json.loads(re.search(r'id="d">(.*?)</script>', ask()[1], re.S)[1])["made"]
+    assert ask({**note("Ben"), "made": new})[0] == 200 and "week | Two | Ben | 0:01.0 | Lovely" in (home / "notes.txt").read_text(encoding="utf-8")
+
+    # the program was closed and started again: the page that is open has the key from before
+    with opened(home) as (_, ask, note):
+        status, said = ask(note("Ben"), write=old["write"])
+        assert status == 403 and json.loads(said)["error"] == leader_notes.OLD
+    js = (ROOT / "trackcheck" / "site.js").read_text(encoding="utf-8")
+    assert "JSON.stringify({...q,made:D.made})" in js and "if(!r.ok)throw Error(b.error)" in js
+    russian = (ROOT / "trackcheck" / "russian.txt").read_text(encoding="utf-8")
+    assert all(f"\n{q.rstrip('.')}. = " in russian for q in re.split(r"(?<=\.) ", leader_notes.OLD))
+
+
+def test_two_spaces_in_a_name(tmp_path):
+    """a browser shows one, so the message named exactly the name that stands on the page"""
+    state, ids, said = one_service("Good  Friday"), {"Ben  Smith": "p1"}, []
+    heard, mark = "Good Friday | Ben Smith | could hear themselves: no", "Good Friday | Ben Smith | 1 One | 0:02.0 | this mark is wrong"
+    assert answers.paste(tmp_path, state["data"], ids, f"Ben Smith: {heard}\n{mark.replace('n S', 'n  S').replace('d F', 'd  F')}") == 2
+    assert [q for q in (tmp_path / "answers.txt").read_text(encoding="utf-8").splitlines() if q[0] != "#"] == [heard, mark]
+    answers.settle(tmp_path, answers.parse(mark, state["data"], ids)["id"], keep=False)
+    answers.put(tmp_path, state["data"], ids, said.append)
+    s = state["data"][0]
+    assert not said and s["heard"] == {"p1": "no"} and s["songs"][0]["tracks"][0]["marks"] == []  # what was taken away stays away
+
+    # with both on the site, the exact name wins
+    data = [*state["data"], dict(one_service("Good Friday")["data"][0], id="t")]
+    for both in ({"Ben  Smith": "p1", "Ben Smith": "p2"}, {"Ben Smith": "p2", "Ben  Smith": "p1"}):
+        for services in (data, data[::-1]):
+            a = answers.parse(heard, services, both)
+            assert (a["who"], a["service"]["id"]) == ("p2", "t")
+
+
+def test_the_leaders_own_words_in_the_text_to_ask_people_stay(tmp_path, capsys):
+    write = lambda days=None: permission.write(tmp_path, "Youth", days)
+    english, russian = write()
+    write()
+    assert capsys.readouterr().out == "" and len([*tmp_path.iterdir()]) == 2  # nothing changed, so there is nothing to keep
+
+    mine = "Dear choir,\n" + english.read_text(encoding="utf-8")
+    english.write_text(mine, encoding="utf-8")
+    write()
+    assert capsys.readouterr().out == "What you had before, with any words you changed, is kept as Ask first, English.txt.before.\n"
+    write(90)
+    write(30)
+    write(30)
+    assert (tmp_path / "Ask first, English.txt.before").read_text(encoding="utf-8") == mine
+    said = capsys.readouterr().out.splitlines()
+    assert len(said) == 2 and "Ask first, English.txt.before 3 and Ask first, Russian.txt.before 2." in said[1]
+    assert all("30" in f.read_text(encoding="utf-8") for f in (english, russian)) and len([*tmp_path.iterdir()]) == 7

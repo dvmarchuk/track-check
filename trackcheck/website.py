@@ -6,6 +6,7 @@ upload/a/KEY.m4a             one track of one song
 upload/p/KEY/KEY.html        a practice page of that person, if make_practice.py was run
 upload/c/KEY.mp3             one off note, as sung or in tune
 upload/r/KEY/singers.html    the reports, known only to the leader's page
+upload/a/index.html          empty, as in c, p and r, so that no web server lists what is in these folders
 
 There is no server to ask who someone is. What protects a page or a sound is its address: every KEY is 32 letters that nobody can
 guess, made from the secret in secret.txt, and no page names an address that its reader isn't allowed to have.
@@ -45,8 +46,9 @@ HEAD = """\
 # [services]  what the service is called on the site = its report folder. The first one is shown first. Delete a line to take it off.
 #             The first one counts as the latest: pages say "more than the service before" from top to bottom. An older one belongs further down.
 # [links]     a person = a number. Everyone starts at 1. Raise the number to make that person's old link stop working.
+#             The number of a line that was deleted is not forgotten: that person's old link stays dead.
 # [added]     the day a service was put on the site.
-# A line that starts with # does nothing. A name that starts with # has a \\ in front of it here: \\#2 Youth night
+# A line that starts with # does nothing, and it stays here. A name that starts with # has a \\ in front of it here: \\#2 Youth night
 #
 # Nothing is ever deleted unless you ask for it. To have every service taken off the site some time after it was added, write under [site]:
 #   delete after = 90 days
@@ -76,14 +78,27 @@ def halves(line, path):
     return re.sub(r"^\\(?=\\*#)", "", line[:cut].strip()), line[cut + 3 :].strip()
 
 
+def another(state, service, report):
+    """Is the report in this place about another recording than at the last run? Not the files tell it, because all of them are new when every track
+    was exported again, but the long notes: they stay at their times. A few notes are not enough to say it, and one more take moves them all"""
+    rows, f = state.get("held", {}).get(service), report / "results.json"
+    found = setup_file.finished(report) if rows and f.is_file() else None
+    if not found or Path(found["source"]) == report / "joined":
+        return False
+    was, now = [tuple(r[2:4]) for r in rows], [(u["a"], u["b"]) for u in found["voice_notes"] + found["melody_notes"] if u["len"] >= HELD]
+    return min(len(was), len(now)) >= 10 and all(sum(t in b for t in a) < len(a) / 10 for a, b in ((was, set(now)), (now, set(was))))
+
+
 class Site:
     def __init__(self, folder):
         self.folder, self.up = Path(folder), Path(folder) / "upload"
         self.title, self.password = "Our recordings", "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(3))
         self.services, self.links, self.languages, self.added, self.days = [], {}, "English", {}, None
         self.gone = set()  # services that were deleted in this run, until put_away()
+        self.remarks = defaultdict(list)  # lines of site.txt with a # in front, by their part: somebody's own words, or a service that is switched off
         self.copied = set()  # notes.txt and answers.txt, once they were changed in this run: see rewrite()
-        self.conf = self.folder / "site.txt"
+        self.conf, self.kept = self.folder / "site.txt", self.folder / "cache" / "links"
+        self.last = json.loads(self.kept.read_text(encoding="utf-8")) if self.kept.is_file() else {}  # numbers of lines that are gone from site.txt
         if self.conf.exists():
             self.load()
         elif self.up.exists() or any((self.folder / f).exists() for f in ("results.json", "setup.txt", "cache")):
@@ -101,6 +116,8 @@ class Site:
             line = raw.strip()
             person = part == "links" and re.fullmatch(r"#.* = \d+", line)  # somebody can be called "#4", and a link that was taken back stays dead
             if not line or line.startswith("#") and not person:
+                if line and part:  # what stands above the first part is HEAD
+                    self.remarks[part].append(line)
                 continue
             if re.fullmatch(r"\[\w+\]", line):
                 part = line[1:-1].lower()
@@ -137,10 +154,17 @@ class Site:
 
     def save(self):
         rows = [HEAD, "[site]", f"title = {self.title}", f"password = {self.password}", f"languages = {self.languages}"]
-        rows += [f"delete after = {self.days} days"] * bool(self.days) + ["", "[services]"]
-        rows += [f"{hide(a)} = {b}" for a, b in self.services] + ["", "[links]"] + [f"{hide(a)} = {b}" for a, b in self.links.items()]
-        rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a, _ in self.services]
+        rows += [f"delete after = {self.days} days"] * bool(self.days) + self.remarks["site"] + ["", "[services]"]
+        rows += [f"{hide(a)} = {b}" for a, b in self.services] + self.remarks["services"]
+        rows += ["", "[links]"] + [f"{hide(a)} = {b}" for a, b in self.links.items()] + self.remarks["links"]
+        on = [a for a, _ in self.services]
+        off = {halves(re.sub(r"^#+\s*", "", q), True)[0] for q in self.remarks["services"]} - {*on}  # switched off: its day counts when it comes back
+        rows += ["", "[added]"] + [f"{hide(a)} = {self.added.setdefault(a, date.today())}" for a in [*on, *sorted(off & {*self.added})]]
+        rows += self.remarks["added"]
         replace(self.conf, "\n".join(rows) + "\n")
+        self.last = {**self.last, **self.links}
+        self.kept.parent.mkdir(exist_ok=True)
+        replace(self.kept, json.dumps(self.last, ensure_ascii=False))
 
     @property
     def more(self):
@@ -159,9 +183,14 @@ class Site:
         on a phone, know a track by it when the next service is there. It says nothing about the person's link"""
         return f"p{self.key('id', name)[:8]}"
 
+    def number(self, name):
+        """how many links a person has had. site.txt says it, also when somebody made it smaller there. Without a line it is the last one from there,
+        because a link that was taken back must not open again"""
+        return self.links.get(name, self.last.get(name, 1))
+
     def person(self, name):
         name = setup_file.nfc(name)
-        return self.key("person", name, self.links.get(name, 1))
+        return self.key("person", name, self.number(name))
 
     def add(self, report, label=None):
         """returns the name of a service that is new here"""
@@ -173,6 +202,13 @@ class Site:
         was = self.services[at][0] if at is not None else None
         if was and (not label or re.fullmatch(re.escape(label) + r"( \(\d+\))?", was)):  # the same command again: the second of a day stays (2)
             return
+        f = self.folder / "cache" / "state"
+        if was and f.is_file() and another(json.loads(f.read_text(encoding="utf-8")), self.id(report), report):
+            raise SystemExit(
+                f"The folder of \"{was}\" holds another recording now: {report}\n"
+                f"If you moved its report, write the new folder in {self.conf}, and run analyze.py on its tracks if you moved them too. "
+                "If it is gone, delete its line there. Then run this again."
+            )
         label = label or re.sub(r"\s*report$", "", report.name) or "Recording"
         taken, name, n = {a for a, _ in self.services}, label, 2
         while name in taken:
@@ -250,6 +286,21 @@ def split(sung, start):
     return [[round(q["a"] - start, 1), q["notes"][0], note(q, 0), q["notes"][1], note(q, 1)] for q in parts.strays(sung)]
 
 
+def from_file(t):
+    """Did nobody type this name? It is made from the name of the file, and in one big file from the number of the channel, such as Channel 9"""
+    return t.name.casefold() == setup_file.pretty(Path(t.label).stem).casefold()
+
+
+def persons(src):
+    """whose page every track belongs to. All drum tracks are one person: "Drums", or the drummer, when setup.txt has the same name on all of them.
+    A name that only came from the file, such as Drum OH or Channel 9, is nobody's, and a page with two kinds of tracks doesn't exist"""
+    drums, own = {t.name for t in src.drums}, [t.name for t in src.single]
+    named = any(not from_file(t) or t.channel is None and setup_file.guess_role(t.name) != "drums" for t in src.drums)  # Jerry.wav is a person
+    if len(drums) == 1 and not drums & set(own) and named:
+        return [*own, *drums]
+    return src.names
+
+
 def ready(label, report):
     """(what was found, setup.txt) of one service, or a stop when they don't belong together any more"""
     if not (report / "results.json").is_file():
@@ -267,7 +318,7 @@ def ready(label, report):
     now = [(round(s.start, 1), round(s.end, 1), s.title) for s in setup.songs]
     if now != [(round(s["start"], 1), round(s["end"], 1), s["title"]) for s in found["songs"]]:
         raise SystemExit(f"setup.txt of \"{label}\" was changed after the check. Run analyze.py again, then this.")
-    if {ALL, STREAM} & {n.lower() for n in Sources(setup).names}:
+    if {ALL, STREAM} & {n.lower() for n in persons(Sources(setup))}:
         raise SystemExit(f"setup.txt of \"{label}\": call the track something other than \"Everyone\" or \"Stream\".")
     return found, setup
 
@@ -276,7 +327,11 @@ def read_service(site, label, report, say):
     """cuts every track into its songs; returns what the leader's page needs to know"""
     found, setup = ready(label, report)
     src = Sources(setup)
-    names = src.names
+    names = persons(src)
+    typed = [t.name for t in src.drums if names[-1] == "Drums" != t.name and not from_file(t)]
+    for n in [n for n in typed if n in names or setup_file.guess_role(n) != "drums"][:1]:
+        say(f"  {label}: the drums are on the page called Drums, because {n} is not on every drum track, or is another track's name too.")
+        say(f'  When drummers take turns, give all drum tracks of a service one name of their own, such as "{n} drums". Else they hear each other.')
     stamp = [[*audio.identity(t.path), t.channel] for t in src.single + src.drums]
 
     stamp_of = lambda f: [f.stat().st_size, int(f.stat().st_mtime)]
@@ -309,7 +364,7 @@ def read_service(site, label, report, say):
         s, tracks, mix = setup.songs[i], [], 0
         say(f"  {label}: {s.title}")
         own = [k for k in range(len(names)) if level[k] is not None and (L[i][k] > level[k] - 25).sum() >= 4]
-        place = lambda who, of=stamp: site.key("sound", str(report), of, names, i, s.start, s.end, who, site.links.get(who, 1))
+        place = lambda who, of=stamp: site.key("sound", str(report), of, names, i, s.start, s.end, who, site.number(who))
         made = lambda f: (site.up / "a" / f"{f}.m4a").exists() and (site.folder / "cache" / f"{f}.json").exists()
 
         def track(who, x, of=stamp):
@@ -382,7 +437,8 @@ def read_service(site, label, report, say):
     made = list((report / "practice").glob("*.html"))
     old = bool(made) and max(f.stat().st_mtime for f in made) < (report / "results.json").stat().st_mtime
     return dict(
-        old=old, id=site.id(report), label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
+        old=old, id=site.id(report), label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people),
+        drums=names[-1] if src.drums else None,
     ), names, notes, [dict(title=s.title, span=(s.start, s.end), notes=[u for u in found["voice_notes"] if u["song"] == i]) for i, s in enumerate(setup.songs)]
 
 
@@ -476,9 +532,10 @@ def build(site, say=print):
     for d in ("a", "c", "p", "r"):
         (site.up / d).mkdir(parents=True, exist_ok=True)
     (site.folder / "cache").mkdir(exist_ok=True)
-    data, people, notes, sung = [], [], [], []
+    data, people, notes, sung, drums = [], [], [], [], {}
     for label, report in site.services:  # the newest service comes first
         service, names, held, songs = read_service(site, label, report, say)
+        drums[service["id"]] = service.pop("drums", None)
         data.append(service)
         sung.append(songs)
         notes.append(held)
@@ -496,7 +553,7 @@ def build(site, say=print):
     then(data, sung, site.folder / "cache")
     row = lambda u: [u["who"], u["song"], u["a"], u["b"], u["state"], u["part"] == "voices"]
     held = {s["id"]: [row(u) for u in q] for s, q in zip(data, notes)}  # for recount(). Never a part of data, because that goes into the pages
-    state = dict(people=people, ids=ids, held=held, low=low, data=data, at={n: site.person(n) for n in people})
+    state = dict(people=people, ids=ids, held=held, low=low, data=data, drums=drums, at={n: site.person(n) for n in people})
     put_away(site)
     follow(site, state, say)
     for name, i in ids.items():
@@ -508,7 +565,7 @@ def build(site, say=print):
             (home / f).write_text(page, encoding="utf-8")
     write(site, say)
     for n in people:  # catch_up() did this already, unless cache/state is missing. An older version kept a name as the Mac wrote it
-        was = {site.key("person", form, k) for form in (n, unicodedata.normalize("NFD", n)) for k in range(1, site.links.get(n, 1) + 1)}
+        was = {site.key("person", form, k) for form in (n, unicodedata.normalize("NFD", n)) for k in range(1, site.number(n) + 1)}
         if any((site.up / "p" / k).is_dir() for k in was - {site.person(n)}):
             say(f"  An old link of {n} stopped working. Send them the one that is on the leader's page now.")
     clean(site)
@@ -556,12 +613,18 @@ def from_before(site, label):
 def follow(site, new=None, say=print):
     """Writes cache/state, and takes along what people wrote. A service that has another name now, from --label or by hand in site.txt, keeps
     its day, its notes and its answers. When songs were moved, renamed or deleted in setup.txt, a line stays with its moment in the recording.
+    When its folder was used again for another recording, it has left, and the lines about it get a # in front.
     All in one go, because two services may trade their names, and only here, where the state is written: what was done is not done again.
     new: what build() found; without it only the names change, and the caller has to save site.txt when the answer is True"""
     f = site.folder / "cache" / "state"
     old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else dict(data=[])
     now = {site.id(r): a for a, r in site.services}
-    names = {s["label"]: now[s["id"]] for s in old["data"] if s["id"] in now}
+    at, held = {site.id(r): r for _, r in site.services}, lambda state, i: state.get("held", {}).get(i)
+    look = lambda i, a: i in now and (a != now[i] or new and held(new, i) != held(old, i))  # the others are as they were, and reading takes time
+    left = {s["id"]: s["label"] for s in old["data"] if look(s["id"], s["label"]) and another(old, s["id"], at[s["id"]])}
+    gone = {a for i, a in left.items() if new and all(b != a or j == i for j, b in now.items())}  # not when its report is in another folder now
+    stay = [s for s in old["data"] if s["id"] not in left]
+    names = {s["label"]: now[s["id"]] for s in stay if s["id"] in now}
     other = {a: b for a, b in names.items() if a != b}
     taken = set(other.values()) - set(names)  # lines with such a name are about a service that has left, now or long ago: this one had another name
     if not new and not other:
@@ -570,34 +633,53 @@ def follow(site, new=None, say=print):
     site.added.update(days)
 
     found, same = {s["id"]: s["songs"] for s in (new or old)["data"]}, lambda songs: [(g["title"], g.get("span")) for g in songs]
-    songs = {s["label"]: (s["songs"], found[s["id"]]) for s in old["data"] if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
+    songs = {s["label"]: (s["songs"], found[s["id"]]) for s in stay if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
     songs = {a: q for a, q in songs.items() if all("span" in g for g in q[0])}  # sites from before don't know where a song was
+    # who the drums of a service belong to: "Drums" on sites from before, and until setup.txt has the drummer's name
+    before, today = (lambda i: old.get("drums", {}).get(i, "Drums")), (lambda i: (new or old).get("drums", {}).get(i))
+    drums = {s["label"]: (before(s["id"]), today(s["id"])) for s in stay}
+    drums = {a: (b, c) for a, (b, c) in drums.items() if b and c and b != c}
+    for b, c in sorted(set(drums.values())):
+        say(f"  The drums that were on the page of {b} are on the page of {c} now. Send {c} the link of that page: it is on the leader's page.")
     alien = Counter()
-    ids, off = {s["label"]: s["id"] for s in old["data"]}, []  # off: lines whose moment is in no song, with the songs they were written for
+    ids, off = {s["label"]: s["id"] for s in stay}, []  # off: lines whose moment is in no song, with the songs they were written for
+
+    def to_drummer(rest, key, move, was, name):
+        """what was written to "Drums", for the drummer who has a name now. A line to a drummer by name was for nobody else, so it stays"""
+        part, at = rest.split("|"), 0 if move is answers.move else 1
+        if was == "Drums" and name and len(part) > at and key(part[at]) == key(was):
+            part[at] = f" {leader_notes._plain(name)} "
+        return "|".join(part)
 
     def change(line, key, move):
         label, _, rest = line.partition("|")
         if line.lstrip().startswith("#"):
-            q = next((q for q in old.get("off", []) if line == f"# {q['line']}" and q["id"] in found), None)
+            q = next((q for q in old.get("off", []) if line == f"# {q['line']}" and q["id"] in found and q["id"] not in left), None)
             back = q and move(q["line"], q["songs"], found[q["id"]])
             if q and not back:
                 off.append(q)
-            return f"{leader_notes._service(now[q['id']])} |{back.partition('|')[2]}" if back else line
-        was = next((a for a in [*names, *taken] if key(leader_notes._service(a)) == key(label)), None)
-        if was in taken:
+            if not back:
+                return line
+            rest = to_drummer(back.partition("|")[2], key, move, q.get("drums", "Drums"), today(q["id"]))
+            return f"{leader_notes._service(now[q['id']])} |{rest}"
+        was = next((a for a in [*names, *taken, *gone] if key(leader_notes._service(a)) == key(label)), None)
+        if was in taken | gone:
             alien[was] += 1
             return f"# {line}"
-        there = f"{leader_notes._service(other[was])} |{rest}" if was in other else line
+        rest = to_drummer(rest, key, move, *drums[was]) if was in drums else rest
+        there = f"{leader_notes._service(other[was])} |{rest}" if was in other else f"{label}|{rest}"
         there = move(there, *songs[was]) if was in songs else there
         if there is None:
-            off.append(dict(id=ids[was], line=line, songs=[dict(title=g["title"], span=g["span"]) for g in songs[was][0]]))
+            off.append(dict(id=ids[was], line=line, drums=before(ids[was]), songs=[dict(title=g["title"], span=g["span"]) for g in songs[was][0]]))
         return there
 
     rewrite(site, change, say)
+    for a in gone & set(alien):
+        say(f"  The folder of {a} holds another recording now. {alien.pop(a)} line(s) about the one before have a # in front in notes.txt and answers.txt.")
     for a, n in alien.items():
         say(f"  notes.txt and answers.txt hold {n} line(s) from before about another service called {a}. They have a # in front now and are not shown.")
         say("  Take the # away if they are about this one.")
-    for s in old["data"]:
+    for s in stay:
         s["label"] = now.get(s["id"], s["label"])
     replace(f, json.dumps(dict(new or old, off=off), ensure_ascii=False))
     return True
@@ -746,6 +828,9 @@ def write(site, say=print):
         t.pop("tune", None)
         t.pop("practice", None)
     shown = sorted(ids, key=str.casefold)
+    for d in ("a", "c", "p", "r"):  # some web servers list a folder that has no page, and these names are secret
+        (site.up / d).mkdir(exist_ok=True)
+        (site.up / d / "index.html").touch()
     lead = dict(lead=True, title=site.title, names={ids[n]: n for n in shown}, pages={ids[n]: pages[n] for n in shown}, data=data, base="")
     lead["low"] = low["times"][0] if low and low["real"] else None
     (site.up / "index.html").write_text(website_page.locked(site.title, lock(site, json.dumps(lead, ensure_ascii=False)), site.more), encoding="utf-8")
@@ -767,12 +852,12 @@ def clean(site):
         if p.name not in practice | {"index.html"}:
             p.unlink()
     for p in [*(site.up / "a").iterdir(), *(site.up / "c").iterdir()]:
-        if f"{p.parent.name}/{p.name}" not in keep | clips:
+        if f"{p.parent.name}/{p.name}" not in keep | clips and p.name != "index.html":
             p.unlink()
     for p in (site.folder / "cache").glob("*.json"):
         if f"a/{p.stem}.m4a" not in keep:
             p.unlink()
     for d, used in (("p", pages), ("r", reports)):
         for p in (site.up / d).iterdir():
-            if p.name not in used:
+            if p.name not in used | {"index.html"}:
                 shutil.rmtree(p) if p.is_dir() else p.unlink()  # a Mac leaves files of its own in folders
