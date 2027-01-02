@@ -250,6 +250,16 @@ def split(sung, start):
     return [[round(q["a"] - start, 1), q["notes"][0], note(q, 0), q["notes"][1], note(q, 1)] for q in parts.strays(sung)]
 
 
+def persons(src):
+    """whose page every track belongs to. All drum tracks are one person: "Drums", or the drummer, when setup.txt has the same name on all of them.
+    A name that only came from the file, such as Drum OH, is nobody's, and a page with two kinds of tracks doesn't exist"""
+    drums, own = {t.name for t in src.drums}, [t.name for t in src.single]
+    typed = any(t.name != setup_file.pretty(Path(t.label).stem) for t in src.drums)
+    if len(drums) == 1 and not drums & set(own) and (typed or setup_file.guess_role(*drums) != "drums"):
+        return [*own, *drums]
+    return src.names
+
+
 def ready(label, report):
     """(what was found, setup.txt) of one service, or a stop when they don't belong together any more"""
     if not (report / "results.json").is_file():
@@ -267,7 +277,7 @@ def ready(label, report):
     now = [(round(s.start, 1), round(s.end, 1), s.title) for s in setup.songs]
     if now != [(round(s["start"], 1), round(s["end"], 1), s["title"]) for s in found["songs"]]:
         raise SystemExit(f"setup.txt of \"{label}\" was changed after the check. Run analyze.py again, then this.")
-    if {ALL, STREAM} & {n.lower() for n in Sources(setup).names}:
+    if {ALL, STREAM} & {n.lower() for n in persons(Sources(setup))}:
         raise SystemExit(f"setup.txt of \"{label}\": call the track something other than \"Everyone\" or \"Stream\".")
     return found, setup
 
@@ -276,7 +286,11 @@ def read_service(site, label, report, say):
     """cuts every track into its songs; returns what the leader's page needs to know"""
     found, setup = ready(label, report)
     src = Sources(setup)
-    names = src.names
+    names = persons(src)
+    typed = [t.name for t in src.drums if names[-1] == "Drums" != t.name != setup_file.pretty(Path(t.label).stem)]
+    for n in [n for n in typed if n in names or setup_file.guess_role(n) != "drums"][:1]:
+        say(f"  {label}: the drums are on the page called Drums, because {n} is not on every drum track, or is another track's name too.")
+        say(f'  When drummers take turns, give all drum tracks of a service one name of their own, such as "{n} drums". Else they hear each other.')
     stamp = [[*audio.identity(t.path), t.channel] for t in src.single + src.drums]
 
     stamp_of = lambda f: [f.stat().st_size, int(f.stat().st_mtime)]
@@ -379,7 +393,8 @@ def read_service(site, label, report, say):
     made = list((report / "practice").glob("*.html"))
     old = bool(made) and max(f.stat().st_mtime for f in made) < (report / "results.json").stat().st_mtime
     return dict(
-        old=old, id=site.id(report), label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people)
+        old=old, id=site.id(report), label=label, songs=songs, reports=reports, fair=dict(apart=found["apart"], people=people),
+        drums=names[-1] if src.drums else None,
     ), names, notes, [dict(title=s.title, span=(s.start, s.end), notes=[u for u in found["voice_notes"] if u["song"] == i]) for i, s in enumerate(setup.songs)]
 
 
@@ -473,9 +488,10 @@ def build(site, say=print):
     for d in ("a", "c", "p", "r"):
         (site.up / d).mkdir(parents=True, exist_ok=True)
     (site.folder / "cache").mkdir(exist_ok=True)
-    data, people, notes, sung = [], [], [], []
+    data, people, notes, sung, drums = [], [], [], [], {}
     for label, report in site.services:  # the newest service comes first
         service, names, held, songs = read_service(site, label, report, say)
+        drums[service["id"]] = service.pop("drums", None)
         data.append(service)
         sung.append(songs)
         notes.append(held)
@@ -493,7 +509,7 @@ def build(site, say=print):
     then(data, sung, site.folder / "cache")
     row = lambda u: [u["who"], u["song"], u["a"], u["b"], u["state"], u["part"] == "voices"]
     held = {s["id"]: [row(u) for u in q] for s, q in zip(data, notes)}  # for recount(). Never a part of data, because that goes into the pages
-    state = dict(people=people, ids=ids, held=held, low=low, data=data, at={n: site.person(n) for n in people})
+    state = dict(people=people, ids=ids, held=held, low=low, data=data, drums=drums, at={n: site.person(n) for n in people})
     put_away(site)
     follow(site, state, say)
     for name, i in ids.items():
@@ -569,6 +585,11 @@ def follow(site, new=None, say=print):
     found, same = {s["id"]: s["songs"] for s in (new or old)["data"]}, lambda songs: [(g["title"], g.get("span")) for g in songs]
     songs = {s["label"]: (s["songs"], found[s["id"]]) for s in old["data"] if s["id"] in found and same(s["songs"]) != same(found[s["id"]])}
     songs = {a: q for a, q in songs.items() if all("span" in g for g in q[0])}  # sites from before don't know where a song was
+    # who the drums of a service belong to: "Drums" on sites from before, and until setup.txt has the drummer's name
+    drums = {s["label"]: (old.get("drums", {}).get(s["id"], "Drums"), (new or old).get("drums", {}).get(s["id"])) for s in old["data"]}
+    drums = {a: (b, c) for a, (b, c) in drums.items() if b and c and b != c}
+    for b, c in sorted(set(drums.values())):
+        say(f"  The drums that were on the page of {b} are on the page of {c} now. Send {c} the link of that page: it is on the leader's page.")
     alien = Counter()
     ids, off = {s["label"]: s["id"] for s in old["data"]}, []  # off: lines whose moment is in no song, with the songs they were written for
 
@@ -584,7 +605,10 @@ def follow(site, new=None, say=print):
         if was in taken:
             alien[was] += 1
             return f"# {line}"
-        there = f"{leader_notes._service(other[was])} |{rest}" if was in other else line
+        part, at = rest.split("|"), 0 if move is answers.move else 1
+        if was in drums and len(part) > at and key(part[at]) == key(leader_notes._plain(drums[was][0])):
+            part[at] = f" {leader_notes._plain(drums[was][1])} "
+        there = "|".join([f"{leader_notes._service(other[was])} " if was in other else label, *part])
         there = move(there, *songs[was]) if was in songs else there
         if there is None:
             off.append(dict(id=ids[was], line=line, songs=[dict(title=g["title"], span=g["span"]) for g in songs[was][0]]))

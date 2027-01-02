@@ -37,7 +37,7 @@ HEAD = """\
 #   keys     piano, electric piano, organ, synth: used for tuning, chords and wrong notes
 #   guitar   guitar: timing and level only, and for tuning when there are no keys
 #   bass     bass guitar or synth bass
-#   drums    any drum track; several are added together
+#   drums    any drum track; several are added together. For a private site, write the drummer's name on every one of them
 #   melody   an instrument that plays one note at a time, such as violin, flute or sax. Notes under F#3, the F sharp below
 #            middle C, are not read. Low instruments are read from about B1 up if the file or the name here says cello, viola, tenor sax,
 #            baritone sax, trombone, bassoon, French horn or bass clarinet.

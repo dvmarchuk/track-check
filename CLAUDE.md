@@ -41,7 +41,8 @@ when a recording turned out to have such a fault, and say which track it was.
 
 `venv/bin/python make_site.py "REPORT FOLDER" --label "Sunday, January 6"` adds a finished report to `recordings site` (README: "A private site
 for the whole team"). Ask who leads, and check the names first: each name is one person with one link, and the same person needs the same name
-in every service. A new service goes on top and counts as the latest: when it is an older one, move its line down in `site.txt`. Show them `Open on this computer.html` before anything goes online. Put it online only when they say so, only the `upload`
+in every service. All drum tracks together are one person too, called Drums unless every one of them has the drummer's name: ask for it when drummers
+take turns. A new service goes on top and counts as the latest: when it is an older one, move its line down in `site.txt`. Show them `Open on this computer.html` before anything goes online. Put it online only when they say so, only the `upload`
 folder, and on their own account. Vercel Drop needs no tools; with the Vercel CLI, run `vercel deploy --prod` inside `upload`, in the same
 project every time. Notes to people: `make_site.py --site "SITE FOLDER" --notes` opens the site on their computer with a button to write them, or add lines to `notes.txt`. Write only
 what the leader says, in their words. Russian pages: `languages = English, Russian` in `site.txt`. Practice pages: `make_practice.py "REPORT FOLDER"`, then `make_site.py` again. Both stop when `setup.txt` or a track was changed after the check: run

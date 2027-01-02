@@ -139,6 +139,9 @@ From finished reports it can make a small website:
   three notes to start with, and every song. Singers can hear each of their off notes twice: as they sang it, and in tune, in their own
   voice. The corrected one is made by the computer and always labeled. Only the singer gets it, not the leader.
 
+All drum tracks of a service are one person, called Drums. When drummers take turns, write the drummer's name on every drum track in `setup.txt`,
+a name that no other track has. Then each of them gets a page and a link of their own.
+
 Blue is sharp, red is flat, hollow is too unclear to call. With two or more services, a change since the last one is said only when it is
 too big for luck.
 

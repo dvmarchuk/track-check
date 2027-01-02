@@ -17,7 +17,8 @@ import pytest
 import soundfile as sf
 
 from helpers import ROOT, unlock
-from trackcheck import answers, leader_notes, practice_page, unchanged, website, website_page
+from trackcheck import answers, leader_notes, practice_page, setup_file, unchanged, website, website_page
+from trackcheck.check import Sources
 
 CHANGED = "names, roles or order in setup.txt"
 
@@ -1106,3 +1107,89 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
         s.take_off([day])
         assert website.catch_up(s) == [] and len(json.loads(f.read_text(encoding="utf-8")).get("held", {})) == kept
         assert late(shown())["fair"]["people"][ben]["k"] == 2
+
+
+# ---- drummers --------------------------------------------------------------------------------------------------------------
+
+
+def drummed(folder, *tracks, song="0:00-0:12 One"):
+    """a report of made-up hits, and of a voice that holds nothing, as analyze.py leaves it. tracks: lines of setup.txt"""
+    (folder / "tracks").mkdir(parents=True, exist_ok=True)
+    t = np.arange(48000 * 12) / 48000
+    for k, line in enumerate(tracks):
+        sf.write(folder / "tracks" / line.split(" = ")[0], np.sin(2 * np.pi * (100 + 50 * k) * t) * np.exp(-(t % 0.5) * 20) * 0.5, 48000)
+    report = folder / "report"
+    report.mkdir(exist_ok=True)
+    (report / "setup.txt").write_text("\n".join(["[tracks]", *tracks, "[songs]", song, ""]), encoding="utf-8")
+    s = setup_file.load(report / "setup.txt", folder / "tracks")
+    songs = [dict(start=g.start, end=g.end, title=g.title) for g in s.songs]
+    found = dict(source=str(folder / "tracks"), sources=unchanged.sources(Sources(s)), songs=songs)
+    (report / "results.json").write_text(json.dumps(dict(found, voice_notes=[], melody_notes=[], places=[], apart={})), encoding="utf-8")
+    return report
+
+
+def links(home):
+    """{name: (address of the page, the services on it)}"""
+    return {n: (k, [s["label"] for s in v["data"]]) for n, (k, v) in pages(home).items()}
+
+
+def test_drummers_who_take_turns_have_pages_of_their_own(tmp_path):
+    """everybody on the drums was one person called Drums, so they heard each other"""
+    s, said = website.Site(tmp_path / "site"), []
+    for day, name in (("first", "Tom"), ("second", "Jerry")):
+        s.add(drummed(tmp_path / day, "Mic.wav = voice, Anna", f"Kick.wav = drums, {name}", f"Snare.wav = drums, {name}"), day)
+    assert website.build(s, said.append) == ["Anna", "Jerry", "Tom"] and not [q for q in said if "drum" in q]
+    now = links(s.folder)
+    assert {n: days for n, (_, days) in now.items()} == {"Anna": ["second", "first"], "Jerry": ["second"], "Tom": ["first"]}
+    tom, jerry = (sounds(pages(s.folder)[n][1]) for n in ("Tom", "Jerry"))
+    assert tom and jerry and not tom & jerry
+
+    s.add(drummed(tmp_path / "third", "Mic.wav = voice, Anna", "Kick.wav = drums, Stream"), "third")
+    with pytest.raises(SystemExit, match="something other than"):
+        website.ready(*s.services[0])
+
+
+def test_drums_without_a_drummers_name_keep_their_link(tmp_path):
+    """a name that came from the file is no person: the link must not change with the files, and a name of another track is not taken"""
+    s = website.Site(tmp_path / "site")
+    for n, (tracks, hint) in enumerate((
+        (["Drum OH.wav = drums, Drum OH"], False),
+        (["Drum OH.wav = drums, Drum OH", "Kick.wav = drums, Kick"], False),
+        (["Kick.wav = drums, Dan", "Snare.wav = drums, Snare"], True),
+        (["Mic.wav = voice, Dan", "Kick.wav = drums, Dan"], True),  # the drummer sings too
+    )):  # fmt: skip
+        said, was = [], s.services[:]
+        s.services = []
+        s.add(drummed(tmp_path / f"{n}", *tracks), "day")
+        website.build(s, said.append)
+        assert links(s.folder)["Drums"][0] == s.person("Drums") and any('"Dan drums"' in q for q in said) == hint, (tracks, said, was)
+
+
+def test_what_was_written_to_the_drums_goes_along_to_the_drummer(tmp_path):
+    """the drummer's name came into setup.txt later. Only for that service: nobody knows who played at the other one"""
+    s, tracks, said = website.Site(tmp_path / "site"), "Mic.wav = voice, Anna", []
+    for day in ("first", "second"):
+        s.add(drummed(tmp_path / day, tracks, "Kick.wav = drums, Kick"), day)
+    website.build(s, said.append)
+    state = json.loads((s.folder / "cache" / "state").read_text(encoding="utf-8"))
+    state.pop("drums", None)  # a site from before
+    (s.folder / "cache" / "state").write_text(json.dumps(state), encoding="utf-8")
+    rows = [f"{day} | One | {who} | 0:02.0 | for Drums | and more" for day in ("first", "second") for who in ("Drums", "Anna")]
+    (s.folder / "notes.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (s.folder / "answers.txt").write_text("".join(f"{day} | drums | could hear themselves: no\n" for day in ("first", "second")), encoding="utf-8")
+    for name in ("Tom | T", "Jerry"):  # written wrong at first
+        drummed(tmp_path / "first", tracks, f"Kick.wav = drums, {name}")
+        said.clear()
+        website.build(s, said.append)
+        plain = name.replace("|", "/")
+        assert (s.folder / "notes.txt").read_text(encoding="utf-8").splitlines() == [rows[0].replace("| Drums |", f"| {plain} |"), *rows[1:]]
+        assert (s.folder / "answers.txt").read_text(encoding="utf-8") == (
+            f"first | {plain} | could hear themselves: no\nsecond | drums | could hear themselves: no\n")  # fmt: skip
+        assert not any("left out" in q for q in said) and sum(f"are on the page of {name} now" in q for q in said) == 1
+        mine = pages(s.folder)[name][1]["data"]
+        assert [n["text"] for d in mine for g in d["songs"] for t in g["tracks"] for n in t["notes"]] == ["for Drums | and more"] and mine[0]["heard"]
+    words, s.services = (s.folder / "notes.txt").read_bytes(), s.services[:1]  # the service with the drummer's name leaves
+    for _ in range(2):
+        said.clear()
+        website.build(s, said.append)
+        assert not any("drums" in q for q in said) and (s.folder / "notes.txt").read_bytes() == words
