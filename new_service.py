@@ -31,7 +31,8 @@ def main():
     source = Path(a.tracks).expanduser().resolve()
     if not source.exists():
         p.error(f"not found: {source}")
-    if a.stream and not Path(a.stream).expanduser().is_file():
+    stream = Path(a.stream).expanduser().resolve() if a.stream else None
+    if stream and not stream.is_file():
         p.error(f"not found: {a.stream}")
     takes.look(source)  # says right away when this is not a recording with separate tracks
     last, keep, site = one_step.places(a.site, a.keep, source)
@@ -47,7 +48,7 @@ def main():
     elif unsure:
         print(f'  No site found in {site}, so this starts a new one, without the names from before.')
         print('  If you have a site already, stop here and add --site "its folder".')
-    tracks = one_step.bring(source, keep, label, mix=a.stream)
+    tracks = one_step.bring(source, keep, label, stream=stream)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     copied = tracks != source
     tracks = takes.join(tracks, report / "joined") or tracks
@@ -60,10 +61,10 @@ def main():
     conf = report / "setup.txt"
     known = one_step.everybody(site, {t.label for t in T})
     news, looked = moved.follow(conf, last, known), conf.exists()
-    new = [] if looked else one_step.write_setup(conf, tracks, last, a.stream, known)
+    new = [] if looked else one_step.write_setup(conf, tracks, last, stream, known)
     if news:
         print("  The files in the folder changed since setup.txt was written.", *news, sep="\n  ", end="\n\n")
-    print(one_step.show(conf, tracks, new if last else (), mix=not a.stream))
+    print(one_step.show(conf, tracks, new if last else (), stream=stream))
     if news or not looked or not a.yes and not (report / "results.json").exists():
         if unsure:  # --site alone would come too late now: a setup.txt that is there stays as it is
             print('\n  If you have a site in another folder, stop here. Delete this file, unless you have corrected it, and run the same command again')
@@ -71,7 +72,7 @@ def main():
         try:
             if not sys.stdin.isatty():
                 raise EOFError
-            one_step.ask(conf, tracks, mix=not a.stream)
+            one_step.ask(conf, tracks, stream=stream)
             moved.seen(conf)
         except EOFError:  # nobody can type here
             moved.seen(conf)
@@ -79,7 +80,7 @@ def main():
             return 1
 
     say(3, "Every note, every singer. This takes about a third of the length of the songs")
-    more = (["--stream", a.stream] if a.stream else []) + ["--no-piano-model"] * a.no_piano_model
+    more = (["--stream", stream] if stream else []) + ["--no-piano-model"] * a.no_piano_model
     run("analyze.py", tracks, "--out", report, *more)
     say(4, "The pages")
     if a.practice or last and any((last / "practice").glob("*.html")):

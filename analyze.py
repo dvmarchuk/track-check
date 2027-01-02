@@ -70,6 +70,7 @@ def main():
         return moment(out, setup_file.seconds(a.at))
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
+    stream_file = Path(a.stream).expanduser().resolve() if a.stream else None
     source = takes.join(source, out / "joined") or source
     unchanged.stop_at_another(out, source, ", or name another folder for its report with --out")
     news = moved.follow(conf)
@@ -77,7 +78,7 @@ def main():
         tracks = setup_file.one_take(setup_file.find_tracks(source))
         print(f"{len(tracks)} tracks found. Looking for the songs.")
         many = "This file doesn't name its channels, so every channel is set to voice: fix the roles and names."
-        s = setup_file.Setup(tracks, songs.find(tracks), Path(a.stream).expanduser().resolve() if a.stream else None)
+        s = setup_file.Setup(tracks, songs.find(tracks), stream_file)
         setup_file.write(conf, s, many if tracks[0].channel is not None else "")
         if not a.demo:
             print(f"\nOpen this file, check who is who and where the songs are, then run the same command again:\n  {conf}\n")
@@ -87,12 +88,12 @@ def main():
         print("\nThe files in the folder changed since setup.txt was written.", *news, sep="\n  ")
         print(f"\nLook at this file, then run the same command again:\n  {conf}\n")
         moved.seen(conf)
-        print(one_step.show(conf, source, mix=not a.stream))
+        print(one_step.show(conf, source, stream=stream_file))
         return
-    setup = setup_file.load(conf, source, mix=not a.stream)
+    setup = setup_file.load(conf, source, mix=not stream_file)
     setup_file.in_time(setup)
-    if a.stream:
-        setup.stream = Path(a.stream).expanduser().resolve()
+    if stream_file:
+        setup.stream = stream_file
         if not setup.stream.is_file():
             p.error(f"not found: {setup.stream}")
     more = one_step.left_out(setup, source)

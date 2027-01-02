@@ -211,6 +211,18 @@ def test_a_track_that_is_not_wav(tmp_path, monkeypatch, start):
     assert said[-1] == "  Not read, because they are not wav, aif or flac: Ben.m4a, Cara.AAC. If a track is among them, export it again."
 
 
+def test_the_mix_is_given_later(tmp_path, monkeypatch, start):
+    """setup.txt doesn't have it then, and the very file that was given as the mix was called one that can't be read"""
+    week = tracks(tmp_path / "week", Anna=440, Ben=550)
+    start("new_service.py", week)
+    (week / "mix.m4a").write_bytes(b"sound")
+    assert "Not read, because it is not wav, aif or flac: mix.m4a." in start("new_service.py", week)
+    assert "Not read" not in start("new_service.py", week, "--stream", week / "mix.m4a")
+    asked = []
+    one_step.ask(tmp_path / "week report" / "setup.txt", week, lambda _: "", asked.append, week / "mix.m4a")
+    assert "Anna.wav  Anna" in asked[-1] and "Not read" not in asked[-1]
+
+
 def test_a_site_that_never_had_a_service(tmp_path, capsys, start):
     """asking people first made one in the wrong folder, without a word. Then it said that every service was deleted, and the old link still worked"""
     home = tmp_path / "recordings site"
