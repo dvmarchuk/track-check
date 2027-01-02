@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from .leader_notes import _plain, _seconds, _service, clock, now_at
-from .setup_file import nfc
+from .setup_file import nfc, typed
 
 HEARD, WRONG = {"yes": "yes", "a little": "some", "no": "no"}, "this mark is wrong"
 STATES = {"": "open", "taken away": "agree", "kept": "keep"}
@@ -27,7 +27,7 @@ HEAD = """\
 
 def _read(folder):
     f = Path(folder) / "answers.txt"
-    return f.read_text(encoding="utf-8-sig").splitlines() if f.is_file() else []
+    return typed(f).splitlines() if f.is_file() else []
 
 
 def _parts(line):

@@ -45,15 +45,19 @@ def plan(source, on=None, one=False):
         who = re.sub(r"\s\d{4}$", "", m[1]) if "-" in m[2] else m[1]  # Ableton numbers the takes too
         other = by.setdefault(who, {}).setdefault(at[m[2], m[3]], f)
         twice += [(who, other.name, f.name)] if other != f else []
+    short = lambda who: re.sub(r"[\s_\-]+ch\d+$", "", who, flags=re.I)
+    names = [short(w).casefold() for w in by]
+    called, seen = {w: short(w) if names.count(short(w).casefold()) == 1 else w for w in by}, {}
+    for w, name in called.items():  # Anna.wav and anna.wav are one file on a Mac and on Windows
+        other = seen.setdefault(name.casefold(), w)
+        twice += [(f"{called[other]} and {name}", *(min(by[x].values()).name for x in (other, w)))] if other != w else []
     if twice and (one or max(map(len, by.values())) > 1):  # which of the two goes on in the next take? Only a person knows
         who, a, b = twice[0]
         raise SystemExit(
             f"Two tracks are called {who}: {a} and {b}. They can't be told apart when the takes are put together. "
             "Give the files of one of them another name, in every take, and run this again."
         )
-    short = lambda who: re.sub(r"[\s_\-]+ch\d+$", "", who, flags=re.I)
-    names = [short(w) for w in by]
-    return {short(w) if names.count(short(w)) == 1 else w: takes for w, takes in by.items()}
+    return {called[w]: takes for w, takes in by.items()}
 
 
 def look(source):
@@ -63,6 +67,8 @@ def look(source):
     by = plan(source) if Path(source).is_dir() else None
     if not by or max(map(len, by.values())) < 2:
         setup_file.one_take(setup_file.find_tracks(source))
+    else:
+        setup_file.stop_at_broken(f for takes in by.values() for f in takes.values())  # before anything is copied
 
 
 def read(to):
@@ -177,6 +183,7 @@ def join(source, to, say=print, on=None, one=False):
         if kept and conf.exists() and Path(source).is_dir() and to != Path(source) and not any(NAME.fullmatch(p.stem) for p in Path(source).iterdir()):
             raise SystemExit(another)  # names without a time
         return None
+    setup_file.stop_at_broken(f for takes in by.values() for f in takes.values())
     info = {f: sf.info(str(f)) for takes in by.values() for f in takes.values()}
     rates = {i.samplerate for i in info.values()}
     if len(rates) > 1:

@@ -4,11 +4,15 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
+from helpers import ROOT
 
 from trackcheck import audio, moved, one_step, recording, setup_file, songs, takes
 
@@ -862,3 +866,356 @@ def test_files_that_were_missing_for_one_run(tmp_path):
         f.rename(usb / f.name)
     news, got = again()
     assert "Ann.wav = melody, Anna M" in got and "kept as setup.txt.before 4." in news and len(copies) == 4
+
+
+def analyzed(usb, tracks, songs, monkeypatch):
+    """runs analyze.py with this setup.txt until the notes would be read. Returns what it was going to check"""
+    import analyze
+
+    from trackcheck import check
+
+    conf, got = usb.with_name(f"{usb.name} report") / "setup.txt", []
+    conf.parent.mkdir(exist_ok=True)
+    conf.write_text("\n".join(["[tracks]", *tracks, "", "[songs]", *songs, ""]), encoding="utf-8")
+
+    def stop(setup, *_):
+        got.append(setup)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(check, "analyze", stop)
+        m.setattr(sys, "argv", ["analyze", str(usb)])
+        with pytest.raises(KeyboardInterrupt):
+            analyze.main()
+    return got[0]
+
+
+def test_a_skipped_track_is_never_opened(tmp_path, monkeypatch):
+    """analyze.py itself says to give a broken file the role skip. And a longer one that is skipped doesn't make the recording longer"""
+    import analyze
+
+    usb = tones(tmp_path / "usb", "Anna.wav")
+    (usb / "Spare.wav").write_bytes(b"")
+    channels(usb / "Click.wav", 440, seconds=40)
+    tracks = ["Anna.wav = voice, Anna", "Spare.wav = skip, Spare", "Click.wav = skip, Click"]
+    assert [t.role for t in analyzed(usb, tracks, ["0:00-0:12 One"], monkeypatch).tracks] == ["voice", "skip", "skip"]
+    with pytest.raises(SystemExit, match="line 7: this song starts at 0:20, but the recording ends at 0:12"):
+        analyzed(usb, tracks, ["0:20-0:40 One"], monkeypatch)
+    conf = tmp_path / "usb report" / "setup.txt"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("voice", "skip"), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    with pytest.raises(SystemExit, match="every track is set to skip"):
+        analyze.main()
+
+
+def test_a_broken_file_in_a_new_recording(tmp_path, monkeypatch, capsys):
+    """it is named in one sentence. The one minute check still looks at the others"""
+    import analyze
+
+    usb, want = tones(tmp_path / "usb", "Anna.wav", "Ben.wav"), "Cara.wav can't be read, because it is empty or broken. Copy it again"
+    (usb / "Cara.wav").write_bytes(b"")
+    (usb / "Dan.wav").write_bytes(b"\0" * 5000)
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    for start in (analyze.main, lambda: takes.look(usb), lambda: setup_file.find_tracks(usb / "Cara.wav")):
+        with pytest.raises(SystemExit, match=want):
+            start()
+    assert not (tmp_path / "usb report" / "setup.txt").exists()
+    (usb / "Ben.wav").write_bytes((usb / "Anna.wav").read_bytes())
+    old = tones(tmp_path / "old", "Ben.wav", "Cara.wav", "Eve.wav")
+    (old / "Eve.wav").write_bytes(b"")
+    r = subprocess.run([sys.executable, str(ROOT / "check_recording.py"), str(usb), "--last", str(old)], capture_output=True, text=True, encoding="utf-8")
+    now = r.stdout.partition("Look at this:")[::2]
+    assert r.returncode == 1 and f"Cara: {want}" in now[0] and "Dan: Dan.wav can't" in now[0] and "Ben: is the same sound as Anna" in now[0], r
+    assert "Eve: was there last time" in now[1] and "Cara" not in now[1]
+
+
+def test_a_broken_file_in_one_of_several_takes(tmp_path):
+    """a recorder that lost its power leaves one. It is named before anything is copied or joined"""
+    usb, to = tmp_path / "usb", tmp_path / "report" / "joined"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Anna=440, Ben=660)
+    bad = usb / "Ben_Ch1_Start_060130_1021.wav"
+    bad.write_bytes(b"")
+    for start in (lambda: takes.look(usb), lambda: takes.join(usb, to, lambda _: None)):
+        with pytest.raises(SystemExit, match=f"^{bad.name} can't be read, because it is empty or broken. Copy it again"):
+            start()
+    assert not to.exists()
+    bad.unlink()
+    assert takes.join(usb, to, lambda _: None) == to
+
+
+def test_a_broken_click_in_a_new_recording(tmp_path, monkeypatch, capsys):
+    """nobody opens it, so it stops nothing, until somebody gives it a role"""
+    import analyze
+
+    usb, conf = tones(tmp_path / "usb", "Anna.wav", "Ben.wav"), tmp_path / "usb report" / "setup.txt"
+    (usb / "Click.wav").write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    takes.look(usb)
+    analyze.main()
+    assert "Click.wav = skip, Click" in conf.read_text(encoding="utf-8") and "can't be read" not in capsys.readouterr().out
+    conf.write_text(conf.read_text(encoding="utf-8").replace("= skip", "= voice"), encoding="utf-8")
+    for start in (analyze.main, lambda: one_step.write_setup(tmp_path / "next" / "setup.txt", usb, conf.parent)):
+        with pytest.raises(SystemExit, match="^Click.wav can't be read"):
+            start()
+
+
+def test_two_songs_that_overlap(tmp_path, monkeypatch):
+    """a forgotten or wrong end would count every note in between twice. A few seconds are fine, and so is any order in the file"""
+    usb, anna = tmp_path / "usb", ["Anna.wav = voice, Anna"]
+    channels(usb / "Anna.wav", 440, seconds=150)
+    for good in (["0:00-1:15 One", "1:11-2:23 Two"], ["1:11-2:23 Two", "0:00-1:21 One"]):
+        assert [s.title for s in analyzed(usb, anna, good, monkeypatch).songs] == [line.split()[1] for line in good]  # the order of the file stays
+    for bad, want in (
+        (["0:00-2:23 One", "1:11-2:23 Two"], "line 6: this song starts at 1:11, but the one on line 5 ends at 2:23"),
+        (["1:11-2:23 Two", "0:00-1:22 One"], "line 5: this song starts at 1:11, but the one on line 6 ends at 1:22"),
+        (["0:05-0:20 One", "1:11-2:23 Two", "0:00-2:23 All"], "line 5: this song starts at 0:05, but the one on line 7 ends at 2:23"),
+        (["0:00-1:40 One", "1:31-1:45 Two", "1:34-2:20 Three"], "line 7: this song starts at 1:34, but the one on line 6 ends at 1:45"),
+    ):
+        with pytest.raises(SystemExit, match=want):
+            analyzed(usb, anna, bad, monkeypatch)
+
+
+def test_a_slip_in_a_line_of_setup_txt(tmp_path, monkeypatch, capsys):
+    """the line is named, and new_service.py asks again. Nothing is guessed"""
+    import analyze
+
+    usb, conf = quiet_files(tmp_path / "usb", "Anna.wav"), tmp_path / "setup.txt"
+    good = ["Anna.wav = voice, Anna", "0:02-1:12 Grace"]
+    song = "line 5: write a song like this: 2:40-6:10 Title"
+    for track, line, want in (
+        *((good[0], f"{times} Grace", song) for times in ("0:02-1:12:", "0::02-1:12", "1.02.30-1.05.10")),
+        *((t, good[1], "line 2: write it as: 01 Maria.wav = voice, Maria, with a space on both") for t in ("Anna.wav=voice, Anna", "Anna.wav: voice, Anna")),
+    ):
+        conf.write_text(f"[tracks]\n{track}\n\n[songs]\n{line}\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match=want):
+            setup_file.load(conf, usb)
+        said, enter = [], iter([lambda: None, lambda: conf.write_text("\n".join(["[tracks]", good[0], "[songs]", good[1]]), encoding="utf-8")])
+        one_step.ask(conf, usb, lambda _: next(enter)(), said.append)
+        assert sum("Fix that line" in s for s in said) == 1 and "0:02-1:12  Grace" in said[-1]
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb), "--at", "50s"])
+    with pytest.raises(SystemExit):
+        analyze.main()
+    assert "--at needs a time in the recording, such as 12:40" in capsys.readouterr().err
+
+
+def test_a_slip_in_a_time_when_a_take_goes(tmp_path):
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    conf.write_text("[tracks]\nAnn.wav = voice, Ann\nBen.wav = voice, Ben\n\n[songs]\n0:00-0:12: One\n0:17-0:29 Two\n", encoding="utf-8")
+    assert moved.follow(conf) == []
+    for f in usb.glob("*_1021*"):
+        f.unlink()
+    takes.join(usb, to, lambda _: None)
+    assert any("out of the list: Two" in n for n in moved.follow(conf))
+    assert conf.read_text(encoding="utf-8").splitlines()[4:] == ["[songs]", "0:00-0:12: One"]
+
+
+def test_a_song_with_a_slip_is_not_said_to_have_moved(tmp_path):
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp, seconds in (("1003", 12), ("1021", 30)):
+        take(usb, stamp, seconds, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    lines = ["# Ann starts late", "0:00-0:12 One", "0:17-0:30: Two", "0:32-0:47 Three"]
+    conf.write_text("\n".join(["[tracks]", "Ann.wav = voice, Ann", "Ben.wav = voice, Ben", "", "[songs]", *lines, ""]), encoding="utf-8")
+    assert moved.follow(conf) == []
+
+    def again():
+        takes.join(usb, to, lambda _: None)
+        news = "\n".join(moved.follow(conf))
+        moved.seen(conf)
+        return news
+
+    take(usb, "1040", 12, Ann=440, Ben=660)  # behind the others, so every time is still right
+    assert "New takes: 10:40" in (news := again()) and "ot moved" not in news
+    for f in usb.glob("*_1003*"):
+        f.unlink()
+    news = again()
+    assert "The other songs moved" in news and "Not moved, because the times can't be read: 0:17-0:30: Two. They are still the times from before" in news
+    assert conf.read_text(encoding="utf-8").split("[songs]\n")[1].splitlines()[:3] == [lines[0], lines[2], "0:15-0:30 Three"]
+
+
+CYRILLIC = "\u0410\u043d\u043d\u0430"
+
+
+def test_a_file_from_an_old_editor(tmp_path):
+    """UTF-16 says what it is and is read. Everything else is named, never guessed, and new_service.py asks again"""
+    usb, conf = quiet_files(tmp_path / "usb", "1.wav"), tmp_path / "setup.txt"
+    text = f"[tracks]\r\n1.wav = voice, {CYRILLIC}\r\n\r\n[songs]\r\n0:00-0:30 One\r\n"
+    for kind in ("utf-16", "utf-16-be", "utf-8", "utf-8-sig"):
+        conf.write_bytes(b"\xfe\xff" * (kind == "utf-16-be") + text.encode(kind))
+        assert setup_file.load(conf, usb).tracks[0].name == CYRILLIC and one_step.remembered(conf) == {"1.wav": ("voice", CYRILLIC)}
+    conf.write_bytes(text.encode("cp1251"))
+    said, enter = [], iter([lambda: None, lambda: conf.write_bytes(text.encode("utf-16"))])
+    one_step.ask(conf, usb, lambda _: next(enter)(), said.append)
+    assert [s for s in said if "encoding to UTF-8" in s and str(conf) in s] and CYRILLIC in said[-1]
+
+
+@pytest.mark.parametrize("kind", ["utf-16", "cp1251"])
+def test_every_file_that_is_written_by_hand(tmp_path, monkeypatch, kind):
+    """none of them ends in an error of Python"""
+    from trackcheck import answers, leader_notes, website
+
+    site, line = website.Site(tmp_path / "site"), f"January | {CYRILLIC} | One"
+    site.save()
+    (site.folder / "notes.txt").write_bytes(line.encode(kind))
+    (site.folder / "answers.txt").write_bytes(line.encode(kind))
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    conf.write_text("[tracks]\nAnn.wav = voice, Ann\nBen.wav = voice, Ben\n\n[songs]\n0:00-0:12 One\n", encoding="utf-8")
+    moved.follow(conf)
+    for f in usb.glob("*_1021*"):
+        f.unlink()
+    takes.join(usb, to, lambda _: None)
+    conf.write_bytes(conf.read_text(encoding="utf-8").replace("One", CYRILLIC).encode(kind))
+    site.conf.write_bytes(site.conf.read_text(encoding="utf-8").replace("Our recordings", CYRILLIC).encode(kind))
+    track = setup_file.Track(to / "Ann.wav", None, "voice", "Ann?", "Ann.wav")
+    jobs = dict(
+        notes=lambda: leader_notes._lines(site.folder),
+        answers=lambda: answers._read(site.folder),
+        rewrite=lambda: website.rewrite(site, lambda line, key, move: line),
+        site=lambda: website.Site(site.folder),
+        parts=lambda: one_step.part_songs(conf, None),
+        moved=lambda: moved.follow(conf),
+        answer=lambda: one_step.answer(conf, track, True),
+    )
+
+    def end(job):
+        try:
+            job()
+            return "read"
+        except (SystemExit, UnicodeDecodeError) as e:
+            return "named" if "encoding to UTF-8" in str(e) else "error"
+
+    assert {name: end(job) for name, job in jobs.items()} == dict.fromkeys(jobs, "read" if kind == "utf-16" else "named")
+    if kind == "utf-16":
+        assert leader_notes._lines(site.folder) == [line] and website.Site(site.folder).title == CYRILLIC and CYRILLIC in conf.read_text(encoding="utf-8")
+
+
+def test_the_day_and_time_in_a_file_name(tmp_path):
+    """they are not part of anybody's name, so the names from last week are found again"""
+    same = {"Anna_Ch8_Start_060130_1003": "Anna", "1-Anna 0001 [2024-01-07 100312]": "Anna", "Vox 1": "Vox 1", "240107_1003": "1003", "-240107_1003": "1003"}
+    new = {"01-Anna-240107_1003": "Anna", "Anna_240107_100312": "Anna", "Anna-20240107-1003": "Anna", "02-Vox 2-240107_1003": "Vox 2", "01-240107_1003": "01"}
+    assert {stem: setup_file.pretty(stem) for stem in {**same, **new}} == {**same, **new}
+    week = lambda stamp: quiet_files(tmp_path / stamp, *(f"{i:02d}-{who}-{stamp}.wav" for i, who in enumerate(("Anna", "Vox 2", "Bass"), 1)))
+    conf = tmp_path / "setup.txt"
+    conf.write_text("[tracks]\n01-Anna-240107_1003.wav = voice, Hanna\n02-Vox 2-240107_1003.wav = voice, Ben\n03-Bass-240107_1003.wav = bass, Dan\n", encoding="utf-8")
+    T = setup_file.find_tracks(week("240114_1031"))
+    assert one_step.carry(T, one_step.remembered(conf)) == []
+    assert [(t.role, t.name, t.ask) for t in T] == [("voice", "Hanna", ""), ("voice", "Ben", ""), ("bass", "Dan", "")]
+
+
+def test_two_names_that_differ_only_in_capitals(tmp_path):
+    """on a Mac and on Windows the second file would be written over the first"""
+    usb = tmp_path / "usb"
+    for stamp in ("1003", "1021"):
+        quiet_files(usb, *(f"{who}_Start_060130_{stamp}.wav" for who in ("Bass_Ch6", "bass_Ch2", "Anna_Ch3")))
+    assert sorted(takes.plan(usb)) == ["Anna", "Bass_Ch6", "bass_Ch2"]
+    live = quiet_files(tmp_path / "live", "Anna 0008 [2024-01-07 100312].wav", "anna 0003 [2024-01-07 100312].wav")
+    assert set(takes.plan(live)) == {"Anna", "anna"}  # one take is not joined, so nothing is written over
+    for one in (True, False):
+        with pytest.raises(SystemExit, match=r"Two tracks are called Anna and anna: Anna 0008 .*\.wav and anna 0003 .*\.wav\. They can't be told apart"):
+            takes.plan(live, one=one)
+        quiet_files(live, "Anna 0009 [2024-01-07 102112].wav")
+
+
+def test_files_that_come_back_with_their_names_traded(tmp_path):
+    """the names from before come back with them, and somebody has to look whether they are still right"""
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+
+    def news(**who):
+        shutil.rmtree(usb, ignore_errors=True)
+        for stamp in ("1003", "1021"):
+            take(usb, stamp, 3, Dan=550, **who)
+        takes.join(usb, to, lambda _: None)
+        told = moved.follow(conf)
+        moved.seen(conf)
+        return told
+
+    news(Anna=440, Ben=660)
+    conf.write_text("[tracks]\nAnna.wav = voice, Ben\nBen.wav = voice, Anna\nDan.wav = voice, Dan\n\n[songs]\n0:00-0:11 One\n", encoding="utf-8")
+    news(Anna=440, Ben=660)
+    assert not any("there before" in n for n in news())
+    want = "They were there before, so they have the names from then: Anna.wav is Ben, Ben.wav is Anna. Is each name still right?"
+    assert want in news(Anna=660, Ben=440)
+    assert not any("there before" in n for n in news(Anna=660, Ben=440, Cara=330))  # she is new
+
+
+def test_an_instrument_that_plays_when_the_recorder_starts(tmp_path):
+    """a long intro, or soft music under a prayer? The sound can't say it, so the start stays and it is a question. An ordinary intro is none"""
+    late = lambda song: re.findall(r"singing start at ([\d:]+)\. Does the song start later\?", song.ask)
+    for seconds, want in ((40, ["0:38"]), (20, [])):
+        got = find(tmp_path, seconds + 70, (0, seconds, 0, ["Piano"]), (seconds, seconds + 70, 0, ALL))
+        assert near([(s.start, s.end) for s in got], [(0, seconds + 70)], 2) and late(got[0]) == want, got
+    sound = play(190, (0, 70, 0, ALL), (76, 116, 0, ["Piano"]), (116, 190, 6, ALL))
+    for k, y in sound.items():
+        y[70 * RATE : 76 * RATE] = 0  # the recorder was stopped
+        sf.write(tmp_path / f"{k}.wav", y, RATE)
+    got = songs.find(setup_file.find_tracks(tmp_path))
+    assert near([(s.start, s.end) for s in got], [(0, 70), (76, 190)], 2) and [late(s) for s in got] == [[], ["1:54"]], got
+    got = find(tmp_path, 120, (6, 46, 0, ["Piano"]), (46, 120, 0, ALL))  # it began while the recorder was on: that is an intro
+    assert near([(s.start, s.end) for s in got], [(6, 120)], 2) and not got[0].ask, got
+
+
+def test_a_drive_that_cannot_be_written(tmp_path, monkeypatch):
+    """the sentence names both ways out, and --out works"""
+    import analyze
+
+    usb = tones(tmp_path / "usb", "Anna.wav")
+    (tmp_path / "usb report").write_text("in the way", encoding="utf-8")  # a locked folder would not stop the tests of an administrator
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb)])
+    with pytest.raises(SystemExit, match='(?s)usb report\nCopy the tracks to this computer.* --out "FOLDER", every time'):
+        analyze.main()
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb), "--out", str(tmp_path / "here")])
+    analyze.main()
+    assert (tmp_path / "here" / "setup.txt").is_file()
+
+
+def test_a_half_written_file_of_a_run_that_broke_off(tmp_path, monkeypatch):
+    """running the same command again makes it again. A whole one still says that this is another recording"""
+    from trackcheck import check
+
+    usb, line = tones(tmp_path / "usb", "Anna.wav"), ["Anna.wav = voice, Anna"]
+    report = finished(tmp_path / "usb report", usb, ["Anna"], line, sources=[dict(label="Anna.wav", fingerprint="another")])
+    with pytest.raises(SystemExit, match="Another recording is in"):
+        analyzed(usb, line, ["0:00-0:12 One"], monkeypatch)
+    whole = (report / "results.json").read_bytes()
+    for half in (b"", whole[: len(whole) // 2]):
+        (report / "results.json").write_bytes(half)
+        assert len(analyzed(usb, line, ["0:00-0:12 One"], monkeypatch).tracks) == 1
+        (tmp_path / "second.json").write_bytes(half)
+        check._second_look(SimpleNamespace(voices=[], melody=[]), [], [], [], 0, tmp_path)
+
+
+def test_a_disk_that_is_full_at_the_end(tmp_path, monkeypatch):
+    """what was there before stays whole, and a half file never gets the name of a finished one"""
+    from trackcheck import check, second
+    from trackcheck import report as pages
+
+    nobody = SimpleNamespace(voices=[], melody=[], drums=[], bass=[], keys=[], guitar=[])
+    usb = tones(tmp_path / "usb", "Anna.wav")
+    somebody = SimpleNamespace(voices=[setup_file.Track(usb / "Anna.wav", None, "voice", "Anna", "Anna.wav")], melody=[])
+    note = lambda: dict(who="Anna", song=0, state=1, len=1.0, a=1.0, b=2.0, target=69, off=40.0, part="voice")
+    results = lambda: pages.write_all(tmp_path, None, nobody, [], [], None, dict(one=1))
+    look = lambda: check._second_look(somebody, [{}], [note()], [[]], 0.0, tmp_path)
+    monkeypatch.setattr(second, "check", lambda new, *_: [(0, 0.0) for _ in new])
+    write = Path.write_text
+
+    def full(self, text, **more):
+        write(self, text[: len(text) // 2], **more)
+        raise OSError("No space left on device")
+
+    for name, job in (("results.json", results), ("second.json", look)):
+        for old in (None, "{}"):
+            if old:
+                (tmp_path / name).write_text(old, encoding="utf-8")
+            with monkeypatch.context() as m, pytest.raises(OSError, match="No space"):
+                m.setattr(Path, "write_text", full)
+                job()
+            assert not (tmp_path / name).exists() if old is None else (tmp_path / name).read_text(encoding="utf-8") == old
+        job()
+        assert len(json.loads((tmp_path / name).read_text(encoding="utf-8"))) == 1

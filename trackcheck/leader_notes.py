@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 
 from . import website_page
-from .setup_file import nfc
+from .setup_file import nfc, typed
 
 LONGEST = 500
 HEAD = """\
@@ -39,7 +39,7 @@ def _id(line):
 
 def _lines(folder):
     f = Path(folder) / "notes.txt"
-    return f.read_text(encoding="utf-8-sig").splitlines() if f.is_file() else []
+    return typed(f).splitlines() if f.is_file() else []
 
 
 _plain = lambda s: nfc(s).replace("|", "/").strip()  # the bar stands between the parts of a line

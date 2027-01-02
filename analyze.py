@@ -67,8 +67,16 @@ def main():
             p.error(f"not found: {source}")
         out = Path(a.out).expanduser().resolve() if a.out else source.parent / f"{source.name if source.is_dir() else source.stem} report"
     if a.at:
+        if not setup_file.is_time(a.at):
+            p.error(f"--at needs a time in the recording, such as 12:40 or 1:02:40, not {a.at}")
         return moment(out, setup_file.seconds(a.at))
-    out.mkdir(parents=True, exist_ok=True)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError:  # a drive that is locked, or the top of one, where a folder beside the tracks is not allowed
+        raise SystemExit(
+            f"The folder for the report can't be made here: {out}\nCopy the tracks to this computer and give that folder. Or name a folder for the "
+            'report with --out "FOLDER", every time you run this.'
+        ) from None
     conf = out / "setup.txt"
     source = takes.join(source, out / "joined") or source
     unchanged.stop_at_another(out, source, ", or name another folder for its report with --out")

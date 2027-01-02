@@ -93,7 +93,7 @@ def remembered(conf, labels=()):
     was switched off by somebody, unless one of them is called that
     """
     out, part, was = {}, None, None
-    for line in map(str.strip, Path(conf).read_text(encoding="utf-8-sig").splitlines()):
+    for line in map(str.strip, setup_file.typed(conf).splitlines()):
         if re.fullmatch(r"\[\w+\]", line):
             part = line[1:-1].lower()
         elif line.startswith(setup_file.ASK + setup_file.NOTHING):
@@ -167,6 +167,7 @@ def write_setup(conf, tracks, last, stream=None, known=()):
     T = setup_file.find_tracks(tracks)
     old = remembered(last / "setup.txt", {t.label for t in T}) if last and (last / "setup.txt").is_file() else {}
     new = carry(T, old, known)
+    setup_file.stop_at_broken(t.path for t in T if t.role != "skip")  # somebody may sing into a microphone that is called Room
     conf.parent.mkdir(parents=True, exist_ok=True)
     s = setup_file.Setup(T, songs.find(T), Path(stream).expanduser().resolve() if stream else None)
     setup_file.write(conf, s, "The names and roles come from the service before." if old else "")
@@ -197,7 +198,7 @@ def show(conf, tracks, new=(), guesses=True):
 def answer(conf, track, yes):
     """writes down whether a track is the person it was taken for"""
     name = track.name.rstrip("?") if yes else setup_file.pretty(Path(track.label).stem)
-    lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
+    lines = setup_file.typed(conf).splitlines()
     for i, line in enumerate(lines):
         if nfc(line.rpartition(" = ")[0].strip()) == track.label:
             role = track.role if yes else setup_file.guess_role(name)
@@ -231,7 +232,7 @@ def numbered(lines):
 
 def part_songs(conf, read):
     """asks at every rest whether a new song starts there, and writes the songs down that way. Returns how often it asked"""
-    lines = Path(conf).read_text(encoding="utf-8-sig").splitlines()
+    lines = setup_file.typed(conf).splitlines()
     begin, until = section(lines, "songs")
     out, doubt, asked = [], "", 0
     for line in lines[begin:until]:

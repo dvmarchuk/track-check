@@ -1,5 +1,6 @@
 """setup.txt: which track is what, where the songs are. Written on the first run, then corrected by a person."""
 
+import codecs
 import json
 import re
 import unicodedata
@@ -27,7 +28,9 @@ GUESS = [
 # melody instruments that play far under F#3 are read with other settings (pitch.KINDS). The track has to say what it is
 LOW = (r"cello|виолончел|\bviola|^(?!.*сакс).*\bальт\b|\btenor|\bbari(tone|sax|\b)|\bтенор|\bбаритон|trombone|тромбон|bassoon|фагот|"
        r"\bfr(ench)? ?horn|валторн|\bbass ?clarinet|\bбас кларнет")
+OVERLAP = 10  # seconds that two songs may share
 NOTHING = "Nothing came in here"
+BROKEN = "can't be read, because it is empty or broken. Copy it again or take it out of the folder."
 ASK = "# ? "  # a line above a track or a song: what to look at
 HEAD = """\
 # Fix this file, then run the same command again.
@@ -116,6 +119,24 @@ def seconds(s):
     return v
 
 
+def is_time(*texts):
+    """a slip such as 0::42, 1:18: or 1.02.30 is not a time, and it is never guessed what was meant"""
+    try:
+        return bool([seconds(s) for s in texts])
+    except ValueError:
+        return False
+
+
+def typed(path):
+    """the text of a file that somebody may have edited by hand. An old editor saves it in letters of its own: a guess which ones would spoil names"""
+    path = Path(path)
+    marks = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+    try:
+        return path.read_text(encoding="utf-16" if path.read_bytes()[:2] in marks else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise SystemExit(f"The letters in {path} can't be read. Open it, choose Save as, set the encoding to UTF-8 and save it under the same name.") from None
+
+
 def _words(name):
     return re.sub(r"[_\-.]+", " ", name.lower())
 
@@ -127,6 +148,8 @@ def guess_role(name):
 
 def pretty(stem):
     stem = re.sub(r"([\s_\-]+ch\d+)?[\s_\-]+start[\s_\-]+\d{6}[\s_\-]+\d{4,6}$", "", stem, flags=re.I)  # a mixer's channel, day and time
+    # a day and a time behind a name. Before the rule for one long number at the end, which would leave half of it
+    stem = re.sub(r"(?<=[^\s_\-])[\s_\-]+(\d{8}|\d{6})[\s_\-]+(\d{6}|\d{4})$", "", stem)
     s = re.sub(r"^[\s#]*(track|ch|channel|audio)?[\s_\-#]*\d+[\s_\-.]*", "", stem, flags=re.I)
     s = re.sub(r"\s+\d{4}(?=\s*\[\d{4}-)", "", s)  # Ableton's take number
     s = re.sub(r"[\s_\-]*(\[?\d{4}[-_ ]\d\d[-_ ]\d\d.*|\d{5,})$", "", s)
@@ -167,11 +190,21 @@ def channels(path):
         return 0
 
 
-def find_tracks(source):
-    """a folder of one file per track, or one file with many channels"""
+def stop_at_broken(files):
+    bad = [nfc(Path(f).name).strip() for f in files if not channels(f)]
+    if bad:
+        raise SystemExit("\n".join(f"{name} {BROKEN}" for name in bad))
+
+
+def find_tracks(source, broken=False):
+    """
+    a folder of one file per track, or one file with many channels. Stops at a file that can't be read, but not at a click or a room microphone:
+    nobody opens those. broken: that one is a track like the others
+    """
     source = Path(source)
     if source.is_file():
-        n = audio.info(source)[2]
+        stop_at_broken([source])
+        n = channels(source)
         if n < 3:
             raise SystemExit(
                 f"{source.name} has {n} channel(s), so it is a finished mix. This check needs one track per "
@@ -179,13 +212,16 @@ def find_tracks(source):
             )
         return [Track(source, c, "voice", f"Channel {c + 1}", f"channel {c + 1}") for c in range(n)]
     out = by_file(source)
-    wide = [t.path.name for t in out if channels(t.path) > 2]
+    if not broken:
+        stop_at_broken(t.path for t in out if t.role != "skip")
+    many = [channels(t.path) for t in out]
+    wide = [t.path.name for t, n in zip(out, many) if n > 2]
     if len(wide) > 1:
         raise SystemExit(
             f"{len(wide)} files in {source} have many channels each: {', '.join(wide[:4])}. Only one such file can be read at a time. "
             "If they are parts of one recording, put them together into one file first. Then give that file."
         )
-    if len(out) == 1 and channels(out[0].path) > 1:  # one file with many channels, or a finished mix
+    if len(out) == 1 and many[0] > 1:  # one file with many channels, or a finished mix
         return find_tracks(out[0].path)
     return out
 
@@ -244,7 +280,7 @@ def load(path, source, guesses=False):
     source = Path(source)
     known = {t.label: t for t in known_tracks(source)}
     s, part, ask, used = Setup(), None, "", {}
-    for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
+    for n, raw in enumerate(typed(path).splitlines(), 1):
         line = raw.strip()
         named = part == "tracks" and nfc(line.rpartition(" = ")[0].strip()) in known  # a file can be called "#1 Anna.wav"
         if not line or line.startswith("#") and not named:
@@ -254,6 +290,8 @@ def load(path, source, guesses=False):
             part = line[1:-1].lower()
         elif part == "tracks":
             left, _, right = line.rpartition(" = ")
+            if not left:
+                raise SystemExit(f"setup.txt line {n}: write it as: 01 Maria.wav = voice, Maria, with a space on both sides of the =.")
             role, _, name = right.partition(",")
             t, role = known.get(nfc(left.strip())), role.strip().lower()
             if t is None:
@@ -271,7 +309,7 @@ def load(path, source, guesses=False):
             s.tracks.append(Track(t.path, t.channel, role, name, t.label, ask if name.endswith("?") or role == "skip" else ""))
         elif part == "songs":
             m = re.match(r"([\d:.]+)\s*[-–]\s*([\d:.]+)\s*(.*)", line)
-            if not m:
+            if not m or not is_time(m[1], m[2]):
                 raise SystemExit(f"setup.txt line {n}: write a song like this: 2:40-6:10 Title")
             b = re.search(r"\s*\{(\d+)\}\s*$", m[3])
             title = nfc(m[3][: b.start()] if b else m[3])
@@ -295,8 +333,21 @@ def load(path, source, guesses=False):
 
 
 def in_time(setup):
-    """stops at a song after the end of the recording: a typing mistake that would be checked as a silent song"""
-    end = max((audio.info(t.path)[0] for t in setup.tracks), default=0)
+    """
+    stops at typing mistakes in the times: a song after the end of the recording would be checked as a silent one, and where two songs overlap
+    every note would count twice. Only for a new check, so that one old service can't block the whole site
+    """
+    use = [t.path for t in setup.tracks if t.role != "skip"]  # a skipped file may be a broken one
+    stop_at_broken(use)  # find_tracks() only guessed the roles
+    end = max((audio.info(f)[0] for f in use), default=0)
     for s in setup.songs:
-        if s.start >= end:
+        if end and s.start >= end:
             raise SystemExit(f"setup.txt line {s.line}: this song starts at {clock(s.start)}, but the recording ends at {clock(end)}. Check the times.")
+    last = None  # the song that ends last so far
+    for s in sorted(setup.songs, key=lambda s: s.start):
+        if last and last.end - s.start > OVERLAP:
+            raise SystemExit(
+                f"setup.txt line {s.line}: this song starts at {clock(s.start)}, but the one on line {last.line} ends at {clock(last.end)}. "
+                "Check the times: where two songs overlap, every note would be counted twice."
+            )
+        last = s  # none is shorter than what two may share, so it ends after all before it

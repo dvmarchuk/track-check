@@ -97,7 +97,7 @@ class Site:
 
     def load(self):
         part = None
-        for n, raw in enumerate(self.conf.read_text(encoding="utf-8-sig").splitlines(), 1):
+        for n, raw in enumerate(setup_file.typed(self.conf).splitlines(), 1):
             line = raw.strip()
             person = part == "links" and re.fullmatch(r"#.* = \d+", line)  # somebody can be called "#4", and a link that was taken back stays dead
             if not line or line.startswith("#") and not person:
@@ -519,7 +519,7 @@ def rewrite(site, change, say=print):
     loose = lambda s: re.sub(r"\s+", " ", exact(s)).casefold()
     for name, key, move in (("notes.txt", exact, leader_notes.move), ("answers.txt", loose, answers.move)):
         file = site.folder / name
-        old = file.read_text(encoding="utf-8-sig").splitlines() if file.is_file() else []
+        old = setup_file.typed(file).splitlines() if file.is_file() else []
         new = [change(line, key, move) if "|" in line else line for line in old]
         for n in (n for n, line in enumerate(new) if line is None):
             say(f"  {name} line {n + 1}: this moment is not in any song now, so the line has a # in front. It is shown again when a song holds it.")

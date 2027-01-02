@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 
 from . import one_step, setup_file, songs, takes
-from .setup_file import ASK, NOTHING, clock, nfc, seconds
+from .setup_file import ASK, NOTHING, clock, is_time, nfc, seconds
 
 SONG = re.compile(r"(\s*)([\d:.]+)(\s*[-–]\s*)([\d:.]+)(.*)")
 
@@ -46,7 +46,7 @@ def seen(conf):
 
 def _bring(conf, to, was, now, last, known, away):
     """away: {"tracks": {file: (role, name)}, "songs": {take: (where it started, [(line, its question), ...])}} of files that were there before"""
-    text = conf.read_text(encoding="utf-8-sig")
+    text = setup_file.typed(conf)
     lines, news = text.splitlines(), []
     roles = _tracks(lines, to, was, now, last, known, news, away["tracks"])
     _songs(lines, to, was, now, roles, news, away["songs"])
@@ -85,7 +85,8 @@ def _tracks(lines, to, was, now, last, known, news, away):
     new = [t for t in setup_file.find_tracks(to) if t.label not in roles and (t.path.stem not in was["people"] or was.get("single"))]
     here = {name.casefold() for _, name in roles.values()}
     old = one_step.remembered(last / "setup.txt", {t.label for t in new}) if last and (last / "setup.txt").is_file() else {}
-    old.update({t.label: away.pop(t.label) for t in new if t.label in away})
+    back = {t.label: away.pop(t.label) for t in new if t.label in away}
+    old.update(back)
     free = {n: role for n, role in known.items() if n.casefold() not in here}
     one_step.carry(new, {k: v for k, v in old.items() if v[1].casefold() not in here}, free)
     end = next((i for i in range(len(out), 0, -1) if out[i - 1].strip()), 0)
@@ -94,6 +95,9 @@ def _tracks(lines, to, was, now, last, known, news, away):
     lines[begin:until] = out
     if new:
         news.append(f"New, with a line of their own: {', '.join(t.label for t in new)}.")
+    called = ", ".join(f"{t.label} is {t.name}" for t in new if t.label in back and t.name == back[t.label][1])
+    if called:  # nobody compared the sound: two files may have traded their names while they were away
+        news.append(f"They were there before, so they have the names from then: {called}. Is each name still right?")
     if gone:
         news.append(f"Not in the list any more, because there is no sound from them now: {', '.join(gone)}.")
     _sounds(was, now, roles, news)
@@ -122,13 +126,13 @@ def _songs(lines, to, was, now, roles, news, away):
     """every song goes where its take is now. Takes that are new, or much longer, are searched for songs. One that is back has its songs already"""
     old, new = ({t[0]: (t[1], t[2] / x["rate"], t[3] / x["rate"]) for t in x["takes"]} for x in (was, now))
     begin, until = one_step.section(lines, "songs")
-    out, at, doubt, moved, dropped = [], [], [], False, []  # at: (start, end, place in out) of every song that stays
+    out, at, doubt, moved, dropped, stuck = [], [], [], False, [], []  # at: (start, end, place in out) of every song that stays
     for line in lines[begin:until]:
         if line.startswith(ASK):
             doubt = [line]
             continue
         song = SONG.fullmatch(line)
-        if song:
+        if song and is_time(song[2], song[4]):  # else the line stays as it is, and load() says what is wrong with it
             middle = (seconds(song[2]) + seconds(song[4])) / 2
             take = max((t for t in old if old[t][1] <= middle), key=lambda t: old[t][1], default=min(old, key=lambda t: old[t][1]))
             if take not in new:
@@ -140,6 +144,8 @@ def _songs(lines, to, was, now, roles, news, away):
             if abs(by) >= 0.5:
                 (line, doubt), moved = _move(line, doubt, by), True
             at.append((seconds(SONG.fullmatch(line)[2]), seconds(SONG.fullmatch(line)[4]), len(out)))
+        elif line.strip() and not line.strip().startswith("#"):
+            stuck.append(line.strip())
         out += [*doubt, line]
         doubt = []
     added = [t for t in new if t not in old]
@@ -176,8 +182,11 @@ def _songs(lines, to, was, now, roles, news, away):
         news.append(f"Longer or shorter than before: {names(other, new)}. Look at the end of the last song in there.")
     if found:
         news.append(f"New in the list of songs: {', '.join(f'{clock(s.start)}-{clock(s.end)}' for s, _ in found)}.")
+    stuck = stuck if lost or any(abs(new[t][1] - old[t][1]) >= 0.5 for t in old) else []
     if moved:
-        news.append("The songs moved with their takes, so each one is at its own music again.")
+        news.append(f"The {'other ' if stuck else ''}songs moved with their takes, so each one is at its own music again.")
+    if stuck:  # load() stops at the slip, but whoever corrects it has to know that the times are old
+        news.append(f"Not moved, because the times can't be read: {', '.join(stuck)}. They are still the times from before, so look where the song is now.")
 
 
 def _move(line, doubt, by):
