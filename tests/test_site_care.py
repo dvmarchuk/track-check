@@ -474,7 +474,7 @@ def test_a_dead_link_of_a_name_from_a_mac_stays_dead(week):
     site.conf.write_text(site.conf.read_text(encoding="utf-8").replace("Anna = 1", f"{mac} = 2"), encoding="utf-8")
     site = website.Site(home)
     assert website.catch_up(site) == [one]
-    assert {p.name for p in (site.up / "p").iterdir()} == {site.key("person", one, 2), *map(site.person, ("Ben", "Cara"))}
+    assert {p.name for p in (site.up / "p").iterdir()} == {"index.html", site.key("person", one, 2), *map(site.person, ("Ben", "Cara"))}
     assert not {dead, was} & {p.name for p in (site.up / "p").iterdir()}
 
 
@@ -1193,3 +1193,18 @@ def test_what_was_written_to_the_drums_goes_along_to_the_drummer(tmp_path):
         said.clear()
         website.build(s, said.append)
         assert not any("drums" in q for q in said) and (s.folder / "notes.txt").read_bytes() == words
+
+
+def test_no_folder_of_the_site_can_be_listed(week):
+    """a web server that lists folders without a page showed the address of everybody's page to anyone who cut off the end of a link"""
+    home = week / "recordings site"
+    site, before = website.Site(home), links(home)
+    for make in (lambda: website.build(site, lambda *a: None), lambda: website.catch_up(site)):  # also when only a link changes, and the tracks are away
+        for f in site.up.glob("?/index.html"):
+            f.unlink()
+        make()
+        assert {f.parent.name: f.read_bytes() for f in site.up.glob("?/index.html")} == dict.fromkeys("acpr", b"")
+        site.links["Anna"] = 2
+    now = links(home)
+    assert set(now) == set(before) == {"Anna", "Ben", "Cara"} and now["Ben"] == before["Ben"] and now["Anna"] != before["Anna"]
+    assert sounds(pages(home)["Anna"][1]) <= on_disk(home)

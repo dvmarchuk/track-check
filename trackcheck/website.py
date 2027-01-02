@@ -6,6 +6,7 @@ upload/a/KEY.m4a             one track of one song
 upload/p/KEY/KEY.html        a practice page of that person, if make_practice.py was run
 upload/c/KEY.mp3             one off note, as sung or in tune
 upload/r/KEY/singers.html    the reports, known only to the leader's page
+upload/a/index.html          empty, as in c, p and r, so that no web server lists what is in these folders
 
 There is no server to ask who someone is. What protects a page or a sound is its address: every KEY is 32 letters that nobody can
 guess, made from the secret in secret.txt, and no page names an address that its reader isn't allowed to have.
@@ -767,6 +768,9 @@ def write(site, say=print):
         t.pop("tune", None)
         t.pop("practice", None)
     shown = sorted(ids, key=str.casefold)
+    for d in ("a", "c", "p", "r"):  # some web servers list a folder that has no page, and these names are secret
+        (site.up / d).mkdir(exist_ok=True)
+        (site.up / d / "index.html").touch()
     lead = dict(lead=True, title=site.title, names={ids[n]: n for n in shown}, pages={ids[n]: pages[n] for n in shown}, data=data, base="")
     lead["low"] = low["times"][0] if low and low["real"] else None
     (site.up / "index.html").write_text(website_page.locked(site.title, lock(site, json.dumps(lead, ensure_ascii=False)), site.more), encoding="utf-8")
@@ -788,12 +792,12 @@ def clean(site):
         if p.name not in practice | {"index.html"}:
             p.unlink()
     for p in [*(site.up / "a").iterdir(), *(site.up / "c").iterdir()]:
-        if f"{p.parent.name}/{p.name}" not in keep | clips:
+        if f"{p.parent.name}/{p.name}" not in keep | clips and p.name != "index.html":
             p.unlink()
     for p in (site.folder / "cache").glob("*.json"):
         if f"a/{p.stem}.m4a" not in keep:
             p.unlink()
     for d, used in (("p", pages), ("r", reports)):
         for p in (site.up / d).iterdir():
-            if p.name not in used:
+            if p.name not in used | {"index.html"}:
                 shutil.rmtree(p) if p.is_dir() else p.unlink()  # a Mac leaves files of its own in folders
