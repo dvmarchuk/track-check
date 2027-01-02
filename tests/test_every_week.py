@@ -99,3 +99,33 @@ def test_a_service_keeps_its_name(tmp_path, start):
     assert labels() == ["Easter morning", "before"]
     start("new_service.py", week, "--yes", "--label", "Easter")
     assert labels() == ["Easter", "before"]
+
+
+def test_a_track_that_was_exported_again_onto_the_drive(tmp_path, monkeypatch):
+    """it was called another recording, and with another label the same service came onto the site twice"""
+    monkeypatch.setattr(one_step, "_same_drive", lambda a, b: False)
+    usb, keep = tracks(tmp_path / "usb", Anna=440, Ben=550, Cara=660, Dan=880), tmp_path / "keep"
+    bring = lambda: one_step.bring(usb, keep, "January 6", lambda _: None)
+    home = bring()
+
+    def stops():
+        """what it says, and nothing in the folder was touched"""
+        before = {f.name: f.read_bytes() for f in home.iterdir()}
+        with pytest.raises(SystemExit) as e:
+            bring()
+        assert {f.name: f.read_bytes() for f in home.iterdir()} == before
+        return str(e.value)
+
+    tracks(usb, Ben=555)
+    said = stops()
+    assert f"Not the same on the drive as in {home}: Ben.wav. Nothing was written over." in said and "Another recording is in" not in said
+    (home / "Ben.wav").write_bytes((usb / "Ben.wav").read_bytes())  # what it says to do
+    assert bring() == home
+    tracks(usb, Ben=560, Cara=670)  # one or two that are the same can be silent channels: nobody should write over last week's only copy
+    assert "Another recording is in" in stops()
+    tracks(usb, Anna=450)
+    assert "Another recording is in" in stops()
+    (usb / "Cara.wav").write_bytes((home / "Cara.wav").read_bytes())
+    (usb / "Anna.wav").unlink(), (usb / "Ben.wav").unlink()  # the files in the folder count, not only the ones on the drive
+    tracks(usb, Dan=890)
+    assert "Another recording is in" in stops()

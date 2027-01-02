@@ -69,9 +69,17 @@ def bring(source, keep, label, say=print):
     todo = [(f, home / (f.name if source.is_dir() else to.name + f.suffix)) for f in files]
     there = {t.name for t in home.iterdir() if setup_file.is_track(t)} if source.is_dir() and home.is_dir() else set()
     other = there and not there & {f.name for f in files}  # a mixer with the time in its names: the evening next to the morning
-    for f, g in todo:
-        if other or g.exists() and not _same(f, g):
-            raise SystemExit(f"Another recording is in {home} already, and nothing of it is written over. Give this one another name with --label.")
+    old = [(f, g) for f, g in todo if g.exists()]
+    differ = [f.name for f, g in old if not _same(f, g)]
+    if differ and 2 * (len(old) - len(differ)) > len(there):  # most are the same, not just one: a silent channel can be, in two recordings
+        raise SystemExit(
+            f"Not the same on the drive as in {home}: {', '.join(differ)}. Nothing was written over.\n"
+            "If they were exported again, copy them from the drive into that folder yourself and run the same command again.\n"
+            "If you repaired them in that folder, give that folder instead of the drive.\n"
+            "If this is another recording, give it another name with --label."
+        )
+    if other or differ:
+        raise SystemExit(f"Another recording is in {home} already, and nothing of it is written over. Give this one another name with --label.")
     left = [(f, g) for f, g in todo if not g.exists()]
     size = sum(f.stat().st_size for f, _ in left)
     if size * 1.05 > shutil.disk_usage(keep).free:
