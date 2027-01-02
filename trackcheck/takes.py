@@ -45,15 +45,19 @@ def plan(source, on=None, one=False):
         who = re.sub(r"\s\d{4}$", "", m[1]) if "-" in m[2] else m[1]  # Ableton numbers the takes too
         other = by.setdefault(who, {}).setdefault(at[m[2], m[3]], f)
         twice += [(who, other.name, f.name)] if other != f else []
+    short = lambda who: re.sub(r"[\s_\-]+ch\d+$", "", who, flags=re.I)
+    names = [short(w).casefold() for w in by]
+    called, seen = {w: short(w) if names.count(short(w).casefold()) == 1 else w for w in by}, {}
+    for w, name in called.items():  # Anna.wav and anna.wav are one file on a Mac and on Windows
+        other = seen.setdefault(name.casefold(), w)
+        twice += [(f"{called[other]} and {name}", *(min(by[x].values()).name for x in (other, w)))] if other != w else []
     if twice and (one or max(map(len, by.values())) > 1):  # which of the two goes on in the next take? Only a person knows
         who, a, b = twice[0]
         raise SystemExit(
             f"Two tracks are called {who}: {a} and {b}. They can't be told apart when the takes are put together. "
             "Give the files of one of them another name, in every take, and run this again."
         )
-    short = lambda who: re.sub(r"[\s_\-]+ch\d+$", "", who, flags=re.I)
-    names = [short(w) for w in by]
-    return {short(w) if names.count(short(w)) == 1 else w: takes for w, takes in by.items()}
+    return {called[w]: takes for w, takes in by.items()}
 
 
 def look(source):

@@ -1050,3 +1050,17 @@ def test_the_day_and_time_in_a_file_name(tmp_path):
     T = setup_file.find_tracks(week("240114_1031"))
     assert one_step.carry(T, one_step.remembered(conf)) == []
     assert [(t.role, t.name, t.ask) for t in T] == [("voice", "Hanna", ""), ("voice", "Ben", ""), ("bass", "Dan", "")]
+
+
+def test_two_names_that_differ_only_in_capitals(tmp_path):
+    """on a Mac and on Windows the second file would be written over the first"""
+    usb = tmp_path / "usb"
+    for stamp in ("1003", "1021"):
+        quiet_files(usb, *(f"{who}_Start_060130_{stamp}.wav" for who in ("Bass_Ch6", "bass_Ch2", "Anna_Ch3")))
+    assert sorted(takes.plan(usb)) == ["Anna", "Bass_Ch6", "bass_Ch2"]
+    live = quiet_files(tmp_path / "live", "Anna 0008 [2024-01-07 100312].wav", "anna 0003 [2024-01-07 100312].wav")
+    assert set(takes.plan(live)) == {"Anna", "anna"}  # one take is not joined, so nothing is written over
+    for one in (True, False):
+        with pytest.raises(SystemExit, match=r"Two tracks are called Anna and anna: Anna 0008 .*\.wav and anna 0003 .*\.wav\. They can't be told apart"):
+            takes.plan(live, one=one)
+        quiet_files(live, "Anna 0009 [2024-01-07 102112].wav")
