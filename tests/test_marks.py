@@ -140,6 +140,22 @@ def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
     assert abs(tuning(keys_song((48, 0.9, 200, -20)), keys_song((-48, 0.9, 200, -20)))) == pytest.approx(50)  # neighbors, not 0
 
 
+def test_a_dull_pad_says_how_the_band_is_tuned():
+    """it reads as a few notes only. The singers sit a little under it, and that was taken for the tuning, so flat notes were not marked"""
+    sung = [[[dict(a=k, b=k + 1, cents=-14.0) for k in range(40)]]] * 3
+
+    def tuning(*songs):
+        src = SimpleNamespace(voices=["Anna", "Ben", "Cara"], melody=[], keys=["Pad"] * len(songs[0]["keys"]), guitar=["Guitar"] * len(songs[0]["guitar"]))
+        return check._band_tuning(src, [dict(s, bands=np.concatenate([s["bands"][:1]] * 2 + [s["bands"]])) for s in songs], sung)
+
+    assert tuning(keys_song((48, 0.9, 6, -20))) == (pytest.approx(-14), "voices")
+    for played in (6, 0):
+        pad = (0.1, 0.99, played, -20)
+        assert tuning(keys_song(pad)) == (pytest.approx(0.1), "keys")
+        assert tuning(keys_song(pad, (16, 0.9, 900, -20))) == (pytest.approx(16), "keys")  # what was played more says it alone
+        assert tuning(keys_song(pad, guitar=[(-25, 0.9, 240, -20)])) == (pytest.approx(-25), "guitar")
+
+
 @pytest.mark.parametrize("mains", [50, 60])
 def test_a_channel_that_hums_and_was_never_played_sets_no_tuning(mains):
     t = np.arange(4 * RATE) / RATE
