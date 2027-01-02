@@ -22,6 +22,7 @@ from trackcheck import answers, leader_notes, permission, practice_page, setup_f
 from trackcheck.check import Sources
 
 CHANGED = "names, roles or order in setup.txt"
+FOLDER = r"(?=/|[A-Za-z]:\\)"  # where a path starts in site.txt, on Windows too
 
 
 def tool(script, *args):
@@ -337,7 +338,7 @@ def leads(home):
 
 
 def on_disk(home):
-    return {str(f.relative_to(home / "upload")) for f in (home / "upload").rglob("*") if f.is_file()}
+    return {f.relative_to(home / "upload").as_posix() for f in (home / "upload").rglob("*") if f.is_file()}
 
 
 def practices(v):
@@ -552,7 +553,7 @@ def test_odd_names_and_folders_survive_in_site_txt(tmp_path):
         t = website.Site(s.folder)
         assert [a for a, _ in t.services] == names[::-1] and (t.services, t.links, t.added) == (s.services, s.links, s.added)
         s = t
-    s.conf.write_text(s.conf.read_text(encoding="utf-8").replace("\nPlain = /", "\n#Plain = /"), encoding="utf-8")  # somebody switched it off
+    s.conf.write_text(re.sub(rf"(?m)^(?=Plain = {FOLDER})", "#", s.conf.read_text(encoding="utf-8")), encoding="utf-8")  # somebody switched it off
     assert "Plain" not in [a for a, _ in website.Site(s.folder).services]
 
 
@@ -624,8 +625,8 @@ def write_to_ben(home):
 def by_hand(home, **names):
     """gives services other names in site.txt, all at once"""
     conf = home / "site.txt"
-    new = lambda m: f"{names.get(m[1], m[1])} = /"
-    conf.write_text(re.sub(r"(?m)^(.+) = /", new, conf.read_text(encoding="utf-8")), encoding="utf-8")
+    new = lambda m: f"{names.get(m[1], m[1])} = "
+    conf.write_text(re.sub(rf"(?m)^(.+) = {FOLDER}", new, conf.read_text(encoding="utf-8")), encoding="utf-8")
 
 
 def test_notes_answers_and_the_day_go_along_with_a_new_name(two):
@@ -663,7 +664,7 @@ def test_a_service_that_gets_the_name_of_one_that_left(two):
     """it got the old one's private notes, answers and decisions, when the old one had left before"""
     home = two / "recordings site"
     conf, marks = home / "site.txt", write_to_ben(home)
-    conf.write_text(re.sub(r"(?m)^week = /.*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    conf.write_text(re.sub(rf"(?m)^week = {FOLDER}.*\n", "", conf.read_text(encoding="utf-8")), encoding="utf-8")
     mine = (marks["next"] - 1, [(2, "For next | and more")], ["no"])
 
     r = tool("make_site.py", two / "next report", "--label", "week", "--site", home)  # both in one run
@@ -884,7 +885,7 @@ def test_an_older_service_that_is_added_later(two):
     than, hint, said = make(two / "week report")
     assert than == {"week": "more", "next": None} and hint and "Latest service:        week." in said and "move its line down under [services]" in said
     text = conf.read_text(encoding="utf-8")
-    line = re.search(r"(?m)^week = /.*\n", text)[0]
+    line = re.search(rf"(?m)^week = {FOLDER}.*\n", text)[0]
     conf.write_text(text.replace(line, "").replace("\n\n[links]", f"\n{line}\n[links]"), encoding="utf-8")
     assert make(two / "week report")[:2] == ({"next": "less", "week": None}, False)  # and it stays there
     assert "counts as the latest" in conf.read_text(encoding="utf-8")
@@ -1133,7 +1134,7 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
         if len(gone) > 1:
             assert late(now)["fair"]["apart"] == {} and "than" not in q
         kept, days["late"] = days["late"], [dict(u, state=2) if u["who"] == "Ben" and k - 64 in gone else u for k, u in enumerate(days["late"])]
-        (s.folder / "answers.txt").rename(s.folder / "sent")
+        (s.folder / "answers.txt").replace(s.folder / "sent")
         website.build(s, lambda *a: None)
         assert shown() == now
         days["late"] = kept
@@ -1152,7 +1153,7 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
     assert old.read_bytes() == was and b'"begin"' not in was
 
     # services that leave before the site is made again, also on a site from before, which has nothing to count with
-    (s.folder / "sent").rename(s.folder / "answers.txt")
+    (s.folder / "sent").replace(s.folder / "answers.txt")
     f = s.folder / "cache" / "state"
     for day, kept in (("first", 2), ("early", 0)):
         state = json.loads(f.read_text(encoding="utf-8"))
@@ -1640,7 +1641,7 @@ def test_the_same_folder_every_week_with_the_real_programs(week):
     r = weekly("January 13")
     assert r.returncode == 1 and 'The folder of "January 6" holds another recording now' in r.stderr and everything(home) == before, r.stdout + r.stderr
     text = (home / "site.txt").read_text(encoding="utf-8")
-    (home / "site.txt").write_text(re.sub(r"(?m)^January 6 = /.*\n", "", text), encoding="utf-8")
+    (home / "site.txt").write_text(re.sub(rf"(?m)^January 6 = {FOLDER}.*\n", "", text), encoding="utf-8")
     r = weekly("January 13")
     now = by_service(home)
     assert r.returncode == 0 and [*now] == ["January 13"] and now["January 13"][1:3] == ([], []), r.stdout + r.stderr

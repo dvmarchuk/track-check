@@ -1126,7 +1126,8 @@ def test_two_names_that_differ_only_in_capitals(tmp_path):
     live = quiet_files(tmp_path / "live", "Anna 0008 [2024-01-07 100312].wav", "anna 0003 [2024-01-07 100312].wav")
     assert set(takes.plan(live)) == {"Anna", "anna"}  # one take is not joined, so nothing is written over
     for one in (True, False):
-        with pytest.raises(SystemExit, match=r"Two tracks are called Anna and anna: Anna 0008 .*\.wav and anna 0003 .*\.wav\. They can't be told apart"):
+        a, b = r"Anna 0008 .*\.wav", r"anna 0003 .*\.wav"  # Windows lists files in another order
+        with pytest.raises(SystemExit, match=rf"Two tracks are called (Anna and anna: {a} and {b}|anna and Anna: {b} and {a})\. They can't be told apart"):
             takes.plan(live, one=one)
         quiet_files(live, "Anna 0009 [2024-01-07 102112].wav")
 
