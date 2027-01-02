@@ -96,13 +96,14 @@ def plural(n, one, many=None):
 def keys_named(keys, L):
     """
     The keys of a song in words: "C then D". A key here is a set of notes, which C and Am share. The last one is called minor when the song
-    ends on that chord and it is held longer there than the major one. L: the chords of the song
+    ends on that chord and it is held much longer there than the major one: in a round of four chords both are held for as long. L: the chords of
+    the song
     """
     names = [spell(NOTE_NAMES[k], k) for k in keys]
     k = keys[-1]
     there = [(c.get("r"), c.get("k"), c["e"] - c["s"]) for c in L if not c["walk"] and c.get("key", k) == k]
     held = lambda r, kind: sum(n for *q, n in there if q == [r % 12, kind])
-    if there and there[-1][:2] == ((k + 9) % 12, "m") and held(k + 9, "m") > held(k, "M"):
+    if there and there[-1][:2] == ((k + 9) % 12, "m") and held(k + 9, "m") > 1.5 * held(k, "M"):
         names[-1] = spell(NOTE_NAMES[(k + 9) % 12] + "m", k)
     return " then ".join(names)
 

@@ -516,7 +516,7 @@ def test_after_a_change_of_key_the_chords_are_named_for_the_new_key(tmp_path, ca
 
 
 def test_a_song_in_minor_is_called_minor(tmp_path, capsys):
-    """on the chord page and by analyze.py --at. Only where the song ends on that chord and holds it longer than the major one"""
+    """on the chord page and by analyze.py --at. Only where the song ends on that chord and holds it much longer than the major one"""
     TRIADS["E"] = (4, 8, 11)
 
     def key(*bars):
@@ -535,6 +535,7 @@ def test_a_song_in_minor_is_called_minor(tmp_path, capsys):
     assert key(*[Am, ("Dm", 2), ("E", 4), Am] * 4) == "Am"
     assert key(*[C, ("F", 5), G, Am, C] * 4) == "C"
     assert key(*[C, G, ("F", 5), C] * 4, Am) == "C"  # the last chord alone is not enough
+    assert key(*[("F", 5), C, G, Am] * 8, Am) == "C"  # a round of four chords, and the last one rings
     assert key(*[C, G, Am, ("F", 5)] * 10, *[("D", 2), ("A", 9), ("Bm", 11), ("G", 7)] * 4, *[("Bm", 11)] * 3) == "C then Bm"
 
 
