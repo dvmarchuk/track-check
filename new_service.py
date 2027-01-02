@@ -39,11 +39,14 @@ def main():
     say = lambda n, what: print(f"\n{n} of 5  {what}", flush=True)
 
     say(1, "The tracks")
-    unsure = False  # is it the right site?
-    if not (site / "site.txt").is_file():
+    other = (Path.home() / "Recordings" / one_step.SITE).resolve()
+    two = not a.site and not a.keep and other != site.resolve() and (other / "site.txt").is_file()
+    unsure = two or not (site / "site.txt").is_file()  # is it the right one?
+    if two:
+        print(f'  Using the site in {site}.\n  There is another one in {other}. If you mean that one, stop here and add --site "{other}".')
+    elif unsure:
         print(f'  No site found in {site}, so this starts a new one, without the names from before.')
         print('  If you have a site already, stop here and add --site "its folder".')
-        unsure = True
     tracks = one_step.bring(source, keep, label, mix=a.stream)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     copied = tracks != source

@@ -96,6 +96,20 @@ def test_the_site_is_given_after_the_first_run(tmp_path, start):
     assert "Delete this file" not in start("new_service.py", week, "--site", site) and known()
 
 
+def test_two_sites(tmp_path, start):
+    """the one next to the tracks is taken. It may be a forgotten one, with another password and other links than the one that was shared"""
+    for folder in (tmp_path / "band", tmp_path / "home" / "Recordings"):
+        start("make_site.py", report(folder / "last week report"))
+    week, here, other = tracks(tmp_path / "band" / "next", CH1=440), tmp_path / "band" / "recordings site", tmp_path / "home" / "Recordings" / "recordings site"
+    first, second = start("new_service.py", week).split("2 of 5")
+    assert f"Using the site in {here}." in first and f"There is another one in {other}." in first and f'--site "{other}"' in first
+    assert "Delete this file" in second  # it has the names of the first site
+    for more in (["--site", here], ["--site", other], ["--keep", other.parent]):
+        said = start("new_service.py", week, *more)
+        assert "another one" not in said and "Delete this file" not in said
+    assert "another one" not in start("new_service.py", tracks(tmp_path / "home" / "Recordings" / "next", CH1=440))  # both are the same one
+
+
 def test_a_service_keeps_its_name(tmp_path, start):
     """without --label nobody asked for another one: not after a name was written into site.txt, and not when a track was exported again"""
     week, conf = tracks(tmp_path / "week", CH1=440, CH2=660), tmp_path / "recordings site" / "site.txt"
