@@ -250,12 +250,15 @@ def test_a_minor_chord_over_its_third_is_no_sixth_chord():
     assert names(("C", 0), ("Em", 7), ("Am", 9), ("Dm", 5)) == ["C", "Em/G", "Am", "Dm/F"] * 2
 
 
-def drums(bpm, seconds, hats=2, seed=1):
-    """kick on 1 and 3, snare on 2 and 4, a hi-hat that plays eighths, sixteenths or nothing (0), by uneven hands. Starts at 1 second"""
-    g, x = np.random.default_rng(seed), np.zeros(int((seconds + 2) * RATE))
+def drums(bpm, seconds, hats=2, seed=1, kick=1, still=()):
+    """kick on 1 and 3, snare on 2 and 4, a hi-hat that plays eighths, sixteenths or nothing (0), by uneven hands. Starts at 1 second.
+    still: bars in which only the quiet room is heard"""
+    g, x = np.random.default_rng(seed), rest(seconds + 2, seed) if still else np.zeros(int((seconds + 2) * RATE))
     for b in range(int(seconds * bpm / 60)):
+        if b // 4 in still:
+            continue
         t = 1 + b * 60 / bpm
-        demo.add(x, demo.drum("snare" if b % 2 else "kick", g), t + g.normal(0, 0.004), g.uniform(0.8, 1.1))
+        demo.add(x, demo.drum("snare" if b % 2 else "kick", g), t + g.normal(0, 0.004), g.uniform(0.8, 1.1) * (1 if b % 2 else kick))
         for h in range(hats):
             demo.add(x, demo.drum("hat", g), t + h * 60 / bpm / hats + g.normal(0, 0.004), g.uniform(0.7, 1.1) * (0.75 if h else 1))
     hits, curve = rhythm.drum_hits(0.4 * x, RATE)
@@ -268,6 +271,12 @@ def test_a_slow_beat_is_not_read_at_double_speed(bpm, hats):
     assert beat["bpm"] == pytest.approx(bpm, rel=0.02)
     assert np.median(np.diff(beat["beats"])) == pytest.approx(60 / bpm, rel=0.02)
     assert beat["agree"] > 0.9 and beat["line"][:, 1] == pytest.approx(bpm, rel=0.02) and beat["jitter"] < 10
+
+
+def test_a_slow_beat_stays_slow_when_the_drums_rest():
+    """after 16 bars of nothing the count can be one beat off. A fast beat with a soft kick stays fast"""
+    assert [drums(72, 145, seed=k, still=range(20, 36))["bpm"] for k in range(6)] == pytest.approx([72] * 6, rel=0.02)
+    assert drums(134, 78, kick=0.5, still=range(20, 36))["bpm"] == pytest.approx(134, rel=0.02)
 
 
 def test_one_chord_a_bar_in_a_slow_song_is_one_chord_a_bar_on_the_chord_page(tmp_path):
