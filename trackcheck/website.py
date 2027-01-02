@@ -645,8 +645,8 @@ def follow(site, new=None, say=print):
             alien[was] += 1
             return f"# {line}"
         part, at = rest.split("|"), 0 if move is answers.move else 1
-        if was in drums and len(part) > at and key(part[at]) == key(leader_notes._plain(drums[was][0])):
-            part[at] = f" {leader_notes._plain(drums[was][1])} "
+        if was in drums and drums[was][0] == "Drums" and len(part) > at and key(part[at]) == key("Drums"):
+            part[at] = f" {leader_notes._plain(drums[was][1])} "  # a line to a drummer by name was for nobody else, so it stays and is left out
         there = "|".join([f"{leader_notes._service(other[was])} " if was in other else label, *part])
         there = move(there, *songs[was]) if was in songs else there
         if there is None:

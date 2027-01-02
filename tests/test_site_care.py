@@ -1232,22 +1232,47 @@ def test_what_was_written_to_the_drums_goes_along_to_the_drummer(tmp_path):
     rows = [f"{day} | One | {who} | 0:02.0 | for Drums | and more" for day in ("first", "second") for who in ("Drums", "Anna")]
     (s.folder / "notes.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
     (s.folder / "answers.txt").write_text("".join(f"{day} | drums | could hear themselves: no\n" for day in ("first", "second")), encoding="utf-8")
-    for name in ("Tom | T", "Jerry"):  # written wrong at first
-        drummed(tmp_path / "first", tracks, f"Kick.wav = drums, {name}")
-        said.clear()
-        website.build(s, said.append)
-        plain = name.replace("|", "/")
-        assert (s.folder / "notes.txt").read_text(encoding="utf-8").splitlines() == [rows[0].replace("| Drums |", f"| {plain} |"), *rows[1:]]
-        assert (s.folder / "answers.txt").read_text(encoding="utf-8") == (
-            f"first | {plain} | could hear themselves: no\nsecond | drums | could hear themselves: no\n")  # fmt: skip
-        assert not any("left out" in q for q in said) and sum(f"are on the page of {name} now" in q for q in said) == 1
-        mine = pages(s.folder)[name][1]["data"]
-        assert [n["text"] for d in mine for g in d["songs"] for t in g["tracks"] for n in t["notes"]] == ["for Drums | and more"] and mine[0]["heard"]
+    name, plain = "Tom | T", "Tom / T"
+    drummed(tmp_path / "first", tracks, f"Kick.wav = drums, {name}")
+    said.clear()
+    website.build(s, said.append)
+    assert (s.folder / "notes.txt").read_text(encoding="utf-8").splitlines() == [rows[0].replace("| Drums |", f"| {plain} |"), *rows[1:]]
+    assert (s.folder / "answers.txt").read_text(encoding="utf-8") == (
+        f"first | {plain} | could hear themselves: no\nsecond | drums | could hear themselves: no\n")  # fmt: skip
+    assert not any("left out" in q for q in said) and sum(f"are on the page of {name} now" in q for q in said) == 1
+    mine = pages(s.folder)[name][1]["data"]
+    assert [n["text"] for d in mine for g in d["songs"] for t in g["tracks"] for n in t["notes"]] == ["for Drums | and more"] and mine[0]["heard"]
     words, s.services = (s.folder / "notes.txt").read_bytes(), s.services[:1]  # the service with the drummer's name leaves
     for _ in range(2):
         said.clear()
         website.build(s, said.append)
         assert not any("drums" in q for q in said) and (s.folder / "notes.txt").read_bytes() == words
+
+
+def test_what_was_written_to_one_drummer_is_shown_to_nobody_else(tmp_path):
+    """a private note to Tom stood on the page of Jerry, or on the page called Drums, whose link other drummers have"""
+    s, said = website.Site(tmp_path / "site"), []
+    s.add(drummed(tmp_path / "first", "Mic.wav = voice, Anna", "Kick.wav = drums, Kick"), "first")
+    tom = ["Mic.wav = voice, Anna", "Kick.wav = drums, Tom"]
+    s.add(drummed(tmp_path / "second", *tom), "second")
+    website.build(s, said.append)
+    (s.folder / "notes.txt").write_text("second | One | Tom | 0:02.0 | only for Tom\n", encoding="utf-8")
+    (s.folder / "answers.txt").write_text("second | Tom | could hear themselves: no\n", encoding="utf-8")
+    words = lambda: [(s.folder / f).read_bytes() for f in ("notes.txt", "answers.txt")]
+    who = lambda: [n for n, (_, v) in pages(s.folder).items() if "only for Tom" in json.dumps(v)]
+    before = words()
+    for name, tracks in (("Drums", [*tom, "Hat.wav = drums, Hat"]), ("Jerry", ["Mic.wav = voice, Anna", "Kick.wav = drums, Jerry"])):
+        shutil.rmtree(tmp_path / "second" / "tracks")
+        drummed(tmp_path / "second", *tracks)
+        said.clear()
+        website.build(s, said.append)
+        assert words() == before and who() == [] and "second" in links(s.folder)[name][1]
+        assert any("notes.txt line 1 is left out: Tom has no recording" in q for q in said) and any("answers.txt line 1 is left out" in q for q in said)
+        assert not any(d.get("heard") for _, v in pages(s.folder).values() for d in v["data"])
+    shutil.rmtree(tmp_path / "second" / "tracks")
+    drummed(tmp_path / "second", *tom)
+    website.build(s, said.append)
+    assert words() == before and who() == ["Tom"]
 
 
 def test_no_folder_of_the_site_can_be_listed(week):
