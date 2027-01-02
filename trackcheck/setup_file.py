@@ -148,6 +148,8 @@ def guess_role(name):
 
 def pretty(stem):
     stem = re.sub(r"([\s_\-]+ch\d+)?[\s_\-]+start[\s_\-]+\d{6}[\s_\-]+\d{4,6}$", "", stem, flags=re.I)  # a mixer's channel, day and time
+    # a day and a time behind a name. Before the rule for one long number at the end, which would leave half of it
+    stem = re.sub(r"(?<=[^\s_\-])[\s_\-]+(\d{8}|\d{6})[\s_\-]+(\d{6}|\d{4})$", "", stem)
     s = re.sub(r"^[\s#]*(track|ch|channel|audio)?[\s_\-#]*\d+[\s_\-.]*", "", stem, flags=re.I)
     s = re.sub(r"\s+\d{4}(?=\s*\[\d{4}-)", "", s)  # Ableton's take number
     s = re.sub(r"[\s_\-]*(\[?\d{4}[-_ ]\d\d[-_ ]\d\d.*|\d{5,})$", "", s)

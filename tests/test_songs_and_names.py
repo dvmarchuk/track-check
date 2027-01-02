@@ -1037,3 +1037,16 @@ def test_every_file_that_is_written_by_hand(tmp_path, monkeypatch, kind):
     assert {name: end(job) for name, job in jobs.items()} == dict.fromkeys(jobs, "read" if kind == "utf-16" else "named")
     if kind == "utf-16":
         assert leader_notes._lines(site.folder) == [line] and website.Site(site.folder).title == CYRILLIC and CYRILLIC in conf.read_text(encoding="utf-8")
+
+
+def test_the_day_and_time_in_a_file_name(tmp_path):
+    """they are not part of anybody's name, so the names from last week are found again"""
+    same = {"Anna_Ch8_Start_060130_1003": "Anna", "1-Anna 0001 [2024-01-07 100312]": "Anna", "Vox 1": "Vox 1", "240107_1003": "1003", "-240107_1003": "1003"}
+    new = {"01-Anna-240107_1003": "Anna", "Anna_240107_100312": "Anna", "Anna-20240107-1003": "Anna", "02-Vox 2-240107_1003": "Vox 2", "01-240107_1003": "01"}
+    assert {stem: setup_file.pretty(stem) for stem in {**same, **new}} == {**same, **new}
+    week = lambda stamp: quiet_files(tmp_path / stamp, *(f"{i:02d}-{who}-{stamp}.wav" for i, who in enumerate(("Anna", "Vox 2", "Bass"), 1)))
+    conf = tmp_path / "setup.txt"
+    conf.write_text("[tracks]\n01-Anna-240107_1003.wav = voice, Hanna\n02-Vox 2-240107_1003.wav = voice, Ben\n03-Bass-240107_1003.wav = bass, Dan\n", encoding="utf-8")
+    T = setup_file.find_tracks(week("240114_1031"))
+    assert one_step.carry(T, one_step.remembered(conf)) == []
+    assert [(t.role, t.name, t.ask) for t in T] == [("voice", "Hanna", ""), ("voice", "Ben", ""), ("bass", "Dan", "")]
