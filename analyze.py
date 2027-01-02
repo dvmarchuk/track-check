@@ -71,7 +71,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
     stream_file = Path(a.stream).expanduser().resolve() if a.stream else None
-    source = takes.join(source, out / "joined") or source
+    folder, source = source, takes.join(source, out / "joined") or source
     unchanged.stop_at_another(out, source, ", or name another folder for its report with --out")
     news = moved.follow(conf)
     if not conf.exists():
@@ -82,13 +82,13 @@ def main():
         setup_file.write(conf, s, many if tracks[0].channel is not None else "")
         if not a.demo:
             print(f"\nOpen this file, check who is who and where the songs are, then run the same command again:\n  {conf}\n")
-            print(one_step.show(conf, source))
+            print(one_step.show(conf, source, folder=folder))
             return
     elif news:
         print("\nThe files in the folder changed since setup.txt was written.", *news, sep="\n  ")
         print(f"\nLook at this file, then run the same command again:\n  {conf}\n")
         moved.seen(conf)
-        print(one_step.show(conf, source, stream=stream_file))
+        print(one_step.show(conf, source, stream=stream_file, folder=folder))
         return
     setup = setup_file.load(conf, source, mix=not stream_file)
     setup_file.in_time(setup)
@@ -96,7 +96,7 @@ def main():
         setup.stream = stream_file
         if not setup.stream.is_file():
             p.error(f"not found: {setup.stream}")
-    more = one_step.left_out(setup, source)
+    more = one_step.left_out(setup, source, folder=folder)
     if more:
         print(more)
     t = time.time()

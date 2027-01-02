@@ -51,7 +51,7 @@ def main():
     tracks = one_step.bring(source, keep, label, stream=stream)
     report = tracks.parent / f"{tracks.name if tracks.is_dir() else tracks.stem} report"
     copied = tracks != source
-    tracks = takes.join(tracks, report / "joined") or tracks
+    folder, tracks = tracks, takes.join(tracks, report / "joined") or tracks
     unchanged.stop_at_another(report, tracks, ", or another name with --label" if copied else "")
     T = setup_file.find_tracks(tracks)
     for line in recording.text(*recording.check(T, [])).splitlines():
@@ -64,7 +64,7 @@ def main():
     new = [] if looked else one_step.write_setup(conf, tracks, last, stream, known)
     if news:
         print("  The files in the folder changed since setup.txt was written.", *news, sep="\n  ", end="\n\n")
-    print(one_step.show(conf, tracks, new if last else (), stream=stream))
+    print(one_step.show(conf, tracks, new if last else (), stream=stream, folder=folder))
     if news or not looked or not a.yes and not (report / "results.json").exists():
         if unsure:  # --site alone would come too late now: a setup.txt that is there stays as it is
             print('\n  If you have a site in another folder, stop here. Delete this file, unless you have corrected it, and run the same command again')
@@ -72,7 +72,7 @@ def main():
         try:
             if not sys.stdin.isatty():
                 raise EOFError
-            one_step.ask(conf, tracks, stream=stream)
+            one_step.ask(conf, tracks, stream=stream, folder=folder)
             moved.seen(conf)
         except EOFError:  # nobody can type here
             moved.seen(conf)

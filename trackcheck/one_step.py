@@ -196,27 +196,27 @@ def unread(source, *mix):
     return f"Not read, because {it} not wav, aif or flac: {', '.join(some)}. If {track}, export it again."
 
 
-def left_out(setup, source, stream=None):
+def left_out(setup, source, stream=None, folder=None):
     """what to say about the files of the folder that are in no line of setup.txt, broken ones too, "" without any. Nothing silent, and not the
-    mix, the one in setup.txt or the one that was given with --stream"""
+    mix, the one in setup.txt or the one that was given with --stream. folder: where the files are, when source holds the joined takes"""
     used, mix = {t.path for t in setup.tracks}, [setup.stream and setup.stream.resolve(), stream]
     some = [t for t in setup_file.known_tracks(source) if t.path not in used and t.channel is None and t.path.resolve() not in mix]
     some = [t.label for t in some if not setup_file.channels(t.path) or recording.measure(t)[0]["loud"] >= recording.NOTHING]
-    more = unread(Path(source), *mix)
+    more = unread(Path(folder or source), *mix)
     if not some:
         return more
     it, more = "it is" if len(some) == 1 else "they are", more and f"{more} "
     return f"{more}In the folder but not in setup.txt, so {it} left out: {', '.join(some)}. Add a line for each, with the role skip if that is right."
 
 
-def show(conf, tracks, new=(), guesses=True, stream=None):
+def show(conf, tracks, new=(), guesses=True, stream=None, folder=None):
     """what is in setup.txt, with the questions. guesses=False: somebody has looked at it, so a name that is still a guess stops. stream: the
-    finished mix that was given with --stream, so the one in the file may be gone"""
+    finished mix that was given with --stream, so the one in the file may be gone. folder: as in left_out()"""
     s = setup_file.load(conf, tracks, guesses, mix=not stream)
     w, n = max(len(t.label) for t in s.tracks), max(len(t.name) for t in s.tracks)
     why = lambda x: f"   <- {x.ask}" if x.ask and guesses else ""
     rows = [f"  {t.label:{w}}  {t.name:{n}}  {t.role}" + ("   <- new, not in the service before" if t.label in new else why(t)) for t in s.tracks]
-    more = left_out(s, tracks, stream)
+    more = left_out(s, tracks, stream, folder)
     return "\n".join(rows + [f"\n  {more}"] * bool(more) + [""] + [f"  {setup_file.clock(q.start)}-{setup_file.clock(q.end)}  {q.title}{why(q)}" for q in s.songs])
 
 
@@ -297,7 +297,7 @@ def part_songs(conf, read):
     return asked
 
 
-def ask(conf, tracks, read=input, say=print, stream=None):
+def ask(conf, tracks, read=input, say=print, stream=None, folder=None):
     """the one question. A wrong name would show one person's voice to another, so somebody has to look"""
     say("\nEvery person sees only the track with their own name, so the names have to be right.")
     try:
@@ -305,7 +305,7 @@ def ask(conf, tracks, read=input, say=print, stream=None):
         for t in guesses:
             answer(conf, t, _yes(read, f"Is {t.label} the same as {t.name.rstrip('?')}?"))
         if part_songs(conf, read) or guesses:
-            say("\n" + show(conf, tracks, stream=stream))
+            say("\n" + show(conf, tracks, stream=stream, folder=folder))
     except SystemExit:
         pass  # a line can't be read; that is said below
     say("The songs are a guess: look at the start and the end of each one.")
@@ -313,7 +313,7 @@ def ask(conf, tracks, read=input, say=print, stream=None):
     while True:
         read("Press Enter when everything above, or in the file, is right. ")
         try:
-            say(show(conf, tracks, guesses=False, stream=stream))
+            say(show(conf, tracks, guesses=False, stream=stream, folder=folder))
             return
         except SystemExit as e:
             say(f"{e}\nFix that line and save the file.")

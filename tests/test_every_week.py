@@ -9,10 +9,11 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+import analyze
 import make_site
 import new_service
 from test_site_care import leads, record, tool, voice
-from trackcheck import one_step, website
+from trackcheck import check, one_step, website
 
 
 def tracks(folder, **who):
@@ -209,6 +210,29 @@ def test_a_track_that_is_not_wav(tmp_path, monkeypatch, start):
     said = []
     one_step.bring(usb, tmp_path / "keep", "January 6", said.append, usb / "stream.m4a")
     assert said[-1] == "  Not read, because they are not wav, aif or flac: Ben.m4a, Cara.AAC. If a track is among them, export it again."
+
+
+def test_a_track_that_is_not_wav_next_to_several_takes(tmp_path, monkeypatch, capsys, start):
+    """the takes are joined in a folder of their own, and only that one was looked at"""
+    week = tracks(tmp_path / "week", **{f"{who}_Ch{n}_Start_130130_{at}": 440 * n for n, who in ((1, "Anna"), (2, "Dan")) for at in (1003, 1020)})
+    (week / "Ben.m4a").write_bytes(b"sound")
+    want = "Not read, because it is not wav, aif or flac: Ben.m4a."
+    said = start("new_service.py", week)
+    assert said.count(want) == 1 and "Anna.wav" in said
+
+    monkeypatch.setattr(sys, "argv", ["analyze.py", str(week), "--out", str(tmp_path / "out")])
+    analyze.main()  # writes setup.txt
+    assert capsys.readouterr().out.count(want) == 1
+    monkeypatch.setattr(check, "analyze", lambda *_: sys.exit("far enough"))
+    with pytest.raises(SystemExit, match="far enough"):
+        analyze.main()
+    assert capsys.readouterr().out.count(want) == 1
+    asked = []
+    one_step.ask(tmp_path / "out" / "setup.txt", tmp_path / "out" / "joined", lambda _: "", asked.append, folder=week)
+    assert want in asked[-1]
+
+    monkeypatch.setattr(one_step, "_same_drive", lambda a, b: False)  # said after copying, and not once more
+    assert start("new_service.py", week, "--label", "January 13").count(want) == 1
 
 
 def test_the_mix_is_given_later(tmp_path, monkeypatch, start):
