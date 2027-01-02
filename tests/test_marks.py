@@ -12,7 +12,7 @@ import soundfile as sf
 
 from helpers import run
 from test_more import choir, singer
-from trackcheck import check, fair, meant, pitch, report, second, setup_file, spots, together
+from trackcheck import check, demo, fair, meant, notes, pitch, report, second, setup_file, spots, together
 
 RATE = 48000
 EVEN = (0, -3, -8, -12, -16, -20, -24)  # dB of the harmonics
@@ -100,6 +100,9 @@ def test_a_harmonic_taken_for_the_note_is_no_proof_that_it_was_off():
     low, right = np.full(60, -548.0), np.full(60, -50.0)
     assert second.verdict(-50, [low, low, right]) == (second.UNCLEAR, -50)
     assert second.verdict(-50, [right, right, right]) == (second.IS_OFF, -50)
+    # one that took it couldn't read the note, and the other two still can
+    assert second.verdict(-50, [right, low, right]) == second.verdict(-50, [right, right, low]) == (second.IS_OFF, -50)
+    assert second.verdict(-50, [low, right, right]) == (second.UNCLEAR, -50)
 
 
 def test_planted_off_notes_are_marked_and_no_good_one(demo):
@@ -112,10 +115,11 @@ def test_planted_off_notes_are_marked_and_no_good_one(demo):
     assert len(good) == 245 and good.count(1) == 0
 
 
-def keys_song(*tracks):
-    """a song of one singer and some keys tracks, each: cents, how sure, notes, dB"""
-    bands = np.stack([np.full((9, 4), 10 ** (db / 10)) for db in (0, *(t[3] for t in tracks))])
-    return dict(bands=bands, keys=[dict(tuning=(c, w), notes=np.zeros((n, 5))) for c, w, n, _ in tracks])
+def keys_song(*tracks, guitar=()):
+    """a song of one singer, some keys tracks and some guitars, each: cents, how sure, notes, dB"""
+    bands = np.stack([np.full((9, 4), 10 ** (db / 10)) for db in (0, *(t[3] for t in (*tracks, *guitar)))])
+    guitars = [dict(tuning=(c, w), attacks=np.zeros(n)) for c, w, n, _ in guitar]
+    return dict(bands=bands, keys=[dict(tuning=(c, w), notes=np.zeros((n, 5))) for c, w, n, _ in tracks], guitar=guitars)
 
 
 def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
@@ -131,9 +135,29 @@ def test_a_keyboard_that_only_hums_does_not_say_how_the_band_is_tuned():
     assert tuning(keys_song(played), keys_song((*hum, 1, -20))) == pytest.approx(0.7)  # as loud, but nobody played
     assert tuning(keys_song(played), keys_song((*hum, 127, -70))) == pytest.approx(0.7)  # a whine that reads as notes
     assert tuning(keys_song(played, (*hum, 0, -60))) == pytest.approx(0.7)  # an organ nobody touched
-    assert tuning(keys_song((12, 0.9, 6, -20))) == pytest.approx(12)  # a few notes are better than none
+    assert tuning(keys_song((12, 0.9, 6, -20))) == 0  # a few notes can be hum as well, so they say nothing
     assert tuning(keys_song((*hum, 0, -60))) == 0
     assert abs(tuning(keys_song((48, 0.9, 200, -20)), keys_song((-48, 0.9, 200, -20)))) == pytest.approx(50)  # neighbors, not 0
+
+
+@pytest.mark.parametrize("mains", [50, 60])
+def test_a_channel_that_hums_and_was_never_played_sets_no_tuning(mains):
+    t = np.arange(4 * RATE) / RATE
+    hum = 0.003 * sum(np.sin(2 * np.pi * mains * h * t + h) / h**0.7 for h in range(1, 13))
+    x = np.r_[np.zeros(2 * RATE), hum].astype(np.float32)  # a song at the very start of the recording: silence is put in front of it
+    cents, clear = pitch.tuning(x, RATE)
+    strums = len(notes.attacks(x, RATE, notes.note_list(*notes.basic_pitch(x, RATE)), "guitar"))
+    assert abs(cents) > 25 and clear > 0.5 and 1 <= strums < 10 and 1 <= len(notes.keys_notes(x, RATE, False)) < 10
+
+    def tuning(*songs):
+        src = SimpleNamespace(voices=["Anna"], melody=[], keys=["Keys"] * len(songs[0]["keys"]), guitar=["Guitar"] * len(songs[0]["guitar"]))
+        return check._band_tuning(src, songs, [])
+
+    once, never = (cents, clear, strums, -20), (cents, clear, 0, -20)
+    assert tuning(keys_song(guitar=[once]), keys_song(guitar=[never])) == (0.0, "")
+    assert tuning(keys_song(once)) == tuning(keys_song(once), keys_song(never)) == (0.0, "")
+    guitar = [(1.0, 0.9, 240, -20)]
+    assert tuning(keys_song(once, guitar=guitar), keys_song(never, guitar=guitar)) == (pytest.approx(1.0), "guitar")  # it was played, so it says
 
 
 def without_keys(demo, monkeypatch, moved, singers=3):
@@ -215,11 +239,16 @@ def judged(V, *played):
     return [(u["target"], round(u["off"]), u["state"]) for u in V]
 
 
-def test_two_voices_far_off_are_no_proof_for_each_other():
+def test_two_voices_far_off_together_outside_the_key_are_too_unclear_to_call():
     chord = [(0, 4, m) for m in (48, 55, 60, 64, 67)]
-    # both nearly on F sharp, which is not in the key, while two others and the piano hold G
-    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.22), held("Cara", 0, 4, 67), held("Dan", 0, 4, 55)], *chord)[:2] == [
-        (67, -80, 1), (67, -78, 1)]
+    others = lambda: [held("Cara", 0, 4, 67), held("Dan", 0, 4, 55)]
+    # both nearly on F sharp, which is not in the key, while two others and the piano hold G: both missed it or both meant it
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.22), *others()], *chord)[:2] == [(67, -80, 2), (67, -78, 2)]
+    # Ben is somewhere else, or there only for a moment: he says nothing about Anna
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.4), *others()], *chord)[0] == (67, -80, 1)
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 1.2, 66.22), *others()], *chord)[0] == (67, -80, 1)
+    # the piano has the F sharp too: it was meant
+    assert judged([held("Anna", 0.5, 3.5, 66.2), held("Ben", 0.5, 3.5, 66.22), *others()], *chord, (0, 4, 54))[0] == (66, 20, 0)
     # both a little low on F, which is in the key, while the others hold E: another part, not a miss
     assert judged([held("Anna", 0.5, 3.5, 64.72), held("Ben", 0.5, 3.5, 64.7), held("Cara", 0, 4, 64.02), held("Dan", 0, 4, 52)], *chord)[:2] == [
         (65, -28, 0), (65, -30, 0)]
@@ -467,3 +496,20 @@ def test_singers_who_sink_away_from_a_violin_do_not_get_the_violin_marked(monkey
     assert sung(**choir, Violin=(0, 48)) == (dict(Anna=48, Ben=48, Cara=48, Violin=0), 0, "")
     assert sung(**choir, Violin=(-32, 48)) == (dict(Anna=0, Ben=0, Cara=0, Violin=0), -40, "voices")  # they went down together
     assert sung(**choir, Violin=(0, 5))[1:] == (-40, "voices")  # a few notes say nothing
+
+
+def test_the_drums_can_be_checked_alone(tmp_path):
+    g, x = np.random.default_rng(1), np.zeros(46 * RATE)
+    for b in range(74):  # 100 beats a minute
+        demo.add(x, demo.drum("snare" if b % 2 else "kick", g), 1 + 0.6 * b)
+        demo.add(x, demo.drum("hat", g), 1.3 + 0.6 * b)
+    for f in ("rec", "rec report"):
+        (tmp_path / f).mkdir()
+    sf.write(tmp_path / "rec" / "Drums.wav", (0.4 * x).astype(np.float32), RATE, subtype="PCM_24")
+    (tmp_path / "rec report" / "setup.txt").write_text("[tracks]\nDrums.wav = drums, Drums\n\n[songs]\n0:01-0:45 Song\n\n[stream]\n", encoding="utf-8")
+    r = run(tmp_path / "rec", "--workers", 1, "--no-piano-model")
+    assert r.returncode == 0, r.stderr
+    found = json.loads((tmp_path / "rec report" / "results.json").read_text(encoding="utf-8"))
+    assert found["songs"][0]["tempo"]["start"] == pytest.approx(100, abs=1)
+    page = (tmp_path / "rec report" / "instruments.html").read_text(encoding="utf-8")
+    assert re.search(r"\b(99|100|101)\b[^<]{0,40}beats", page) and "measured against" not in r.stdout + page  # no note was measured

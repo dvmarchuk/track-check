@@ -13,7 +13,7 @@ import soundfile as sf
 
 import analyze
 import make_practice
-from trackcheck import audio, check, chords, demo, levels, practice_page, recording, report, rhythm, setup_file, website, website_page, words
+from trackcheck import audio, check, chords, demo, levels, practice_page, parts, recording, report, rhythm, setup_file, website, website_page, words
 
 RATE = 48000
 GAINS = {"Anna": 0, "Ben": -9, "Cara": -3}  # dB in the made-up streams
@@ -250,12 +250,15 @@ def test_a_minor_chord_over_its_third_is_no_sixth_chord():
     assert names(("C", 0), ("Em", 7), ("Am", 9), ("Dm", 5)) == ["C", "Em/G", "Am", "Dm/F"] * 2
 
 
-def drums(bpm, seconds, hats=2, seed=1):
-    """kick on 1 and 3, snare on 2 and 4, a hi-hat that plays eighths, sixteenths or nothing (0), by uneven hands. Starts at 1 second"""
-    g, x = np.random.default_rng(seed), np.zeros(int((seconds + 2) * RATE))
+def drums(bpm, seconds, hats=2, seed=1, kick=1, still=()):
+    """kick on 1 and 3, snare on 2 and 4, a hi-hat that plays eighths, sixteenths or nothing (0), by uneven hands. Starts at 1 second.
+    still: bars in which only the quiet room is heard"""
+    g, x = np.random.default_rng(seed), rest(seconds + 2, seed) if still else np.zeros(int((seconds + 2) * RATE))
     for b in range(int(seconds * bpm / 60)):
+        if b // 4 in still:
+            continue
         t = 1 + b * 60 / bpm
-        demo.add(x, demo.drum("snare" if b % 2 else "kick", g), t + g.normal(0, 0.004), g.uniform(0.8, 1.1))
+        demo.add(x, demo.drum("snare" if b % 2 else "kick", g), t + g.normal(0, 0.004), g.uniform(0.8, 1.1) * (1 if b % 2 else kick))
         for h in range(hats):
             demo.add(x, demo.drum("hat", g), t + h * 60 / bpm / hats + g.normal(0, 0.004), g.uniform(0.7, 1.1) * (0.75 if h else 1))
     hits, curve = rhythm.drum_hits(0.4 * x, RATE)
@@ -268,6 +271,13 @@ def test_a_slow_beat_is_not_read_at_double_speed(bpm, hats):
     assert beat["bpm"] == pytest.approx(bpm, rel=0.02)
     assert np.median(np.diff(beat["beats"])) == pytest.approx(60 / bpm, rel=0.02)
     assert beat["agree"] > 0.9 and beat["line"][:, 1] == pytest.approx(bpm, rel=0.02) and beat["jitter"] < 10
+
+
+def test_a_slow_beat_stays_slow_when_the_drums_rest():
+    """after 16 bars of nothing the count can be one beat off. A fast beat with a soft kick and a hi-hat stays fast.
+    (Without the hi-hat it doesn't: kick and snare alone, with a soft kick or a rest, are read at half speed.)"""
+    assert [drums(72, 145, seed=k, still=range(20, 36))["bpm"] for k in range(6)] == pytest.approx([72] * 6, rel=0.02)
+    assert drums(134, 78, kick=0.5, still=range(20, 36))["bpm"] == pytest.approx(134, rel=0.02)
 
 
 def test_one_chord_a_bar_in_a_slow_song_is_one_chord_a_bar_on_the_chord_page(tmp_path):
@@ -284,6 +294,27 @@ def test_one_chord_a_bar_in_a_slow_song_is_one_chord_a_bar_on_the_chord_page(tmp
     assert report.charts(page, tmp_path / "chords.html")
     bars = re.findall(r'<div class="one">(.*?)</div>', page.body)
     assert [re.sub("<.*?>", "", b) for b in bars] == ["G", "D", "Em", "C"] * 4
+
+
+def test_a_bar_of_two_beats_moves_the_bar_lines_after_it_and_early_chords_do_not():
+    def firsts(short=(), early=(), slip=None):
+        """one chord a bar at 100 a minute: how many bar lines there are, and the chords that begin at none of them"""
+        t, beats, L = 1.0, [], []
+        for k in range(40):
+            n = 2 if k in short else 4
+            L.append(dict(s=t - 0.6 * (k in early), e=t + n * 0.6, name="C", walk=False))
+            beats += [t + 0.6 * i for i in range(n)]
+            t += n * 0.6
+        if slip:
+            beats.pop(slip)
+        d, _ = report.bar_lines(dict(tempo=dict(beats=beats), beats=4), L)
+        return len(d), [k for k, c in enumerate(L) if np.abs(d - c["s"]).min() > 0.1]
+
+    assert firsts() == (40, [])
+    assert firsts(short=[16]) == (40, [])
+    assert firsts(short=[8, 24]) == (40, [])
+    assert firsts(slip=82) == (40, [])
+    assert firsts(early=[12, 13, 20, 31]) == (40, [12, 13, 20, 31])
 
 
 def sung(*notes):
@@ -413,6 +444,20 @@ def test_left_and_right_of_one_instrument_may_be_the_same(tmp_path):
         assert bad, one
 
 
+def test_a_float_file_over_the_top_is_not_called_beyond_repair(tmp_path):
+    """in the one minute check. It may be whole or not, so it is still named with the advice to turn it down"""
+    t = np.arange(5 * RATE) / RATE
+    x = 1.4 * np.sin(2 * np.pi * 220 * t) * np.sin(np.pi * t / 5) ** 2
+    sf.write(tmp_path / "Anna.wav", x, RATE, subtype="FLOAT")
+    sf.write(tmp_path / "Ben.wav", np.clip(x, -1, 1), RATE, subtype="FLOAT")
+    sf.write(tmp_path / "Cara.wav", np.clip(x, -1, 1), RATE, subtype="PCM_24")
+    sf.write(tmp_path / "Dan.mp3", np.clip(x, -1, 1), RATE)
+    said = {n["name"]: n["text"] for n in recording.check(setup_file.find_tracks(tmp_path))[1] if n["bad"] and "too loud" in n["text"]}
+    assert sorted(said) == ["Anna", "Ben", "Cara", "Dan"] and all("Turn the gain down about 6 dB." in v for v in said.values())
+    assert [n for n in "Anna Ben Cara".split() if "can't be repaired" in said[n]] == ["Ben", "Cara"]
+    assert "32-bit float file it may still be whole" in said["Anna"]
+
+
 def test_the_keys_play_in_time_with_a_note_at_the_start_of_a_song():
     """the sound of a song is kept from 10 seconds on, and the clip of its first note starts earlier"""
     x = np.zeros((2, 5 * check.R24), np.int16)
@@ -470,6 +515,29 @@ def test_after_a_change_of_key_the_chords_are_named_for_the_new_key(tmp_path, ca
     assert {c["key"] for c in chart if c["s"] < change - 8} == {4} and {c["key"] for c in chart if c["s"] > change + 8} == {5}
 
 
+def test_a_song_in_minor_is_called_minor(tmp_path, capsys):
+    """on the chord page and by analyze.py --at. Only where the song ends on that chord and holds it longer than the major one"""
+    TRIADS["E"] = (4, 8, 11)
+
+    def key(*bars):
+        K, B, end = given(list(bars), 90)
+        path, key_at = keys_of(K, B, end)
+        L = [dict(c, key=key_at(c["s"])) for c in chords.read(K, B, 1, end)]
+        keys = [int(k) for k in path[np.diff(path, prepend=-1) != 0]]
+        found = dict(songs=[dict(title="One", start=1, end=end, keys=keys, tempo=None)], chords=[L], voice_notes=[], melody_notes=[])
+        (tmp_path / "results.json").write_text(json.dumps(dict(found, bass=[dict(suspects=[])], keys=[dict(suspects=[])])), encoding="utf-8")
+        analyze.moment(tmp_path, 9)
+        said = report.Page(None, None, [], [0], None, found).key(0)
+        assert capsys.readouterr().out.startswith(f"One, key of {said}\n")
+        return said
+
+    Am, C, G = ("Am", 9), ("C", 0), ("G", 7)
+    assert key(*[Am, ("Dm", 2), ("E", 4), Am] * 4) == "Am"
+    assert key(*[C, ("F", 5), G, Am, C] * 4) == "C"
+    assert key(*[C, G, ("F", 5), C] * 4, Am) == "C"  # the last chord alone is not enough
+    assert key(*[C, G, Am, ("F", 5)] * 10, *[("D", 2), ("A", 9), ("Bm", 11), ("G", 7)] * 4, *[("Bm", 11)] * 3) == "C then Bm"
+
+
 def test_who_sang_what_is_named_as_the_key_has_it():
     """on the singers' page and on the site: in F, one singer on A while the others are on Bb"""
     tune = [60, 62, 64, 65, 67, 69, 70] * 6
@@ -483,6 +551,53 @@ def test_who_sang_what_is_named_as_the_key_has_it():
     assert "Anna sang A, Ben and Cara sang Bb." in report.parts_part(page, src.names)
     assert website.split(notes, 10) == [[20.0, ["Anna"], "A", ["Ben", "Cara"], "Bb"]]
     assert [d[2] for d in website.dots(found, "Ben", 0)["dots"][:7]] == ["C", "D", "E", "F", "G", "A", "Bb"]
+
+
+def test_who_moves_on_early_is_not_on_both_sides():
+    """Ben leaves a note that the others still hold, for one that they never sing"""
+    def note(who, a, b, m):
+        return dict(who=who, a=a, b=b, target=m, off=0.0, key=0)
+
+    def told(*others):
+        tune = [59, 61, 63, 64, 63, 61, 59, 61, 63, 64]
+        notes = [note(w, t + k, t + k + 0.95, m) for w in ("Ben", *others) for t in (0, 12) for k, m in enumerate(tune)]
+        notes += [note("Ben", 9.96, 10.36, 59), note("Ben", 10.36, 11.9, 61), *(note(w, 10, 10.95, 59) for w in others)]
+        return [(q["notes"], q["keys"], q["alone"]) for q in parts.strays(notes)]
+
+    assert told("Anna") == []  # two are too few to say who left whom
+    assert told("Anna", "Cara") == [([["Ben"], ["Anna", "Cara"]], [61, 59], "Ben")]
+
+
+def test_pages_of_a_track_that_is_skipped_now_are_gone(tmp_path, monkeypatch):
+    """from the report, from the leader's list and from the folder that goes online"""
+    pages = ["singers.html", "instruments.html", "chords.html"]
+    for name in ("singers", "instruments", "charts"):
+        monkeypatch.setattr(report, name, lambda page, path: path.write_text("<head></head>", encoding="utf-8") > 0)
+    home, source = tmp_path / "week report", tmp_path / "week"
+    home.mkdir()
+    source.mkdir()
+    for n in ("Anna", "Piano"):
+        sf.write(source / f"{n}.wav", 0.1 * np.sin(np.arange(12 * RATE) * 0.05), RATE)
+    (home / "own.html").write_text("mine", encoding="utf-8")
+    site = website.Site(tmp_path / "site")
+    for d in ("upload/a", "upload/c", "cache"):
+        (tmp_path / "site" / d).mkdir(parents=True)
+
+    def again(role):
+        conf = home / "setup.txt"
+        conf.write_text(f"[tracks]\nAnna.wav = voice, Anna\nPiano.wav = {role}, Piano\n\n[songs]\n0:00-0:12 One\n", encoding="utf-8")
+        setup = setup_file.load(conf, source)
+        src = check.Sources(setup)
+        found = dict(source=str(source), tracks=src.names, places=[], voice_notes=[], melody_notes=[], apart={}, songs=[dict(start=0, end=12, title="One")])
+        done = report.write_all(home, setup, src, [], [None], None, found)
+        listed = [r["file"] for r in website.read_service(site, "Sunday", home, lambda _: None)[0]["reports"]]
+        online = sorted(f.name for f in (site.up / "r").glob("*/*"))
+        assert sorted(f.name for f in home.glob("*.html")) == sorted([*done, "own.html"])
+        assert [f.split("/")[-1] for f in listed] == done and online == sorted(done)
+        return done
+
+    assert again("keys") == pages
+    assert again("skip") == pages[:1]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")

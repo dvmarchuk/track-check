@@ -104,13 +104,12 @@ def look(raw, clean, rate, length, target, kind="voice", tune=0.0):
 
 def verdict(off, readings):
     """off: cents of the first check. Returns the state (FINE, IS_OFF, UNCLEAR) and the cents all readings together give"""
+    readings = [r if r is not None and abs(np.median(r) - off) <= 300 else None for r in readings]  # further: a loud harmonic taken for the note
     R = [r for r in readings if r is not None]
     if readings[0] is None or len(R) < 2:
         return UNCLEAR, off
     side, v = np.sign(off), [float(np.median(r)) for r in R]
     mid = float(np.median([off, *v]))
-    if max(abs(x - off) for x in v) > 300:  # one of them took a loud harmonic for the note
-        return UNCLEAR, off
     if max(side * x for x in v) < AGREE:  # nobody else hears it off
         return FINE, float(np.clip(mid, 1 - OFF, OFF - 1))
     if min(side * x for x in v) < AGREE:

@@ -93,6 +93,20 @@ def plural(n, one, many=None):
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
+def keys_named(keys, L):
+    """
+    The keys of a song in words: "C then D". A key here is a set of notes, which C and Am share. The last one is called minor when the song
+    ends on that chord and it is held longer there than the major one. L: the chords of the song
+    """
+    names = [spell(NOTE_NAMES[k], k) for k in keys]
+    k = keys[-1]
+    there = [(c.get("r"), c.get("k"), c["e"] - c["s"]) for c in L if not c["walk"] and c.get("key", k) == k]
+    held = lambda r, kind: sum(n for *q, n in there if q == [r % 12, kind])
+    if there and there[-1][:2] == ((k + 9) % 12, "m") and held(k + 9, "m") > held(k, "M"):
+        names[-1] = spell(NOTE_NAMES[(k + 9) % 12] + "m", k)
+    return " then ".join(names)
+
+
 class Page:
     def __init__(self, setup, src, songs, offsets, stream, found):
         self.setup, self.src, self.songs, self.offsets, self.stream, self.found = setup, src, songs, offsets, stream, found
@@ -108,7 +122,7 @@ class Page:
         return escape(self.setup.songs[i].title)
 
     def key(self, i):
-        return " then ".join(spell(NOTE_NAMES[k], k) for k in self.found["songs"][i]["keys"])
+        return keys_named(self.found["songs"][i]["keys"], self.found["chords"][i])
 
     # ---- sound
 
@@ -475,10 +489,11 @@ def parts_part(page, names):
 
 def tuned_by(found):
     """a sentence about what the notes were measured against, when it wasn't the keys"""
+    if found["tuned_by"] == "keys" or not found["voice_notes"] + found["melody_notes"]:
+        return ""
     d = found["tuning"]
     where = f", about {abs(d):.0f} cents {'above' if d > 0 else 'below'} standard tuning" if abs(d) >= 2 else ""
     return {
-        "keys": "",
         "guitar": f"There were no keys to compare with, so notes were measured against the guitar{where}.",
         "voices": f"There were no keys or guitar to compare with, so notes were measured against what most singers held{where}.",
         "": "There were no keys or guitar to compare with, so notes were measured against standard tuning (A is 440 Hz). If the whole group "
@@ -776,18 +791,27 @@ prove that every note was right. A wrong note that comes back three times is tak
 
 
 def bar_lines(song, L):
-    """the first beat of every bar: the place in the count where most chords change"""
+    """
+    The first beat of every bar: the place in the count where most chords change. It may move in the song, after a bar of two beats or when
+    the count slipped by one, but a move has to win as much as four chords that last a bar: a few early or late chords are no new count.
+    """
     if not song["tempo"]:
         return None, 0.6
     b = np.array(song["tempo"]["beats"])
     beat, n = float(np.median(np.diff(b))), song["beats"]
-    starts = [(c["s"], min(c["e"] - c["s"], 4 * beat)) for c in L if not c["walk"]]
-    score = np.zeros(n)
-    for s, w in starts:
-        i = int(np.abs(b - s).argmin())
-        if abs(b[i] - s) < 0.3 * beat:
-            score[i % n] += w
-    return b[int(score.argmax()) :: n], beat
+    score, moves = np.zeros(n), []
+    for c in L:
+        i = int(np.abs(b - c["s"]).argmin())
+        if c["walk"] or abs(b[i] - c["s"]) >= 0.3 * beat:
+            continue
+        stay, best = score, score.max() - 4
+        moves.append((i, np.where(stay >= best, np.arange(n), score.argmax())))
+        score = np.maximum(stay, best)
+        score[i % n] += min((c["e"] - c["s"]) / beat, 4) / 4
+    place = np.full(len(b), score.argmax())
+    for i, before in moves[::-1]:
+        place[:i] = before[place[0]]
+    return b[np.arange(len(b)) % n == place], beat
 
 
 def charts(page, path):
@@ -871,6 +895,8 @@ def write_all(out, setup, src, songs, offsets, stream, found):
         done.append("instruments.html")
     if src.keys and charts(new(), out / "chords.html"):
         done.append("chords.html")
+    for f in {"singers.html", "instruments.html", "chords.html"} - set(done):
+        (out / f).unlink(missing_ok=True)  # from an earlier check, of a track that is skipped now
     part = out / "results.part"  # a run that breaks off here leaves no half file behind
     part.write_text(json.dumps(found, ensure_ascii=False, default=float, indent=1), encoding="utf-8")
     part.replace(out / "results.json")
