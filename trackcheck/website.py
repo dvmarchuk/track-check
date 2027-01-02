@@ -283,12 +283,17 @@ def split(sung, start):
     return [[round(q["a"] - start, 1), q["notes"][0], note(q, 0), q["notes"][1], note(q, 1)] for q in parts.strays(sung)]
 
 
+def from_file(t):
+    """Did nobody type this name? It is made from the name of the file, and in one big file from the number of the channel, such as Channel 9"""
+    return t.name.casefold() == setup_file.pretty(Path(t.label).stem).casefold()
+
+
 def persons(src):
     """whose page every track belongs to. All drum tracks are one person: "Drums", or the drummer, when setup.txt has the same name on all of them.
-    A name that only came from the file, such as Drum OH, is nobody's, and a page with two kinds of tracks doesn't exist"""
+    A name that only came from the file, such as Drum OH or Channel 9, is nobody's, and a page with two kinds of tracks doesn't exist"""
     drums, own = {t.name for t in src.drums}, [t.name for t in src.single]
-    typed = any(t.name != setup_file.pretty(Path(t.label).stem) for t in src.drums)
-    if len(drums) == 1 and not drums & set(own) and (typed or setup_file.guess_role(*drums) != "drums"):
+    named = any(not from_file(t) or t.channel is None and setup_file.guess_role(t.name) != "drums" for t in src.drums)  # Jerry.wav is a person
+    if len(drums) == 1 and not drums & set(own) and named:
         return [*own, *drums]
     return src.names
 
@@ -320,7 +325,7 @@ def read_service(site, label, report, say):
     found, setup = ready(label, report)
     src = Sources(setup)
     names = persons(src)
-    typed = [t.name for t in src.drums if names[-1] == "Drums" != t.name != setup_file.pretty(Path(t.label).stem)]
+    typed = [t.name for t in src.drums if names[-1] == "Drums" != t.name and not from_file(t)]
     for n in [n for n in typed if n in names or setup_file.guess_role(n) != "drums"][:1]:
         say(f"  {label}: the drums are on the page called Drums, because {n} is not on every drum track, or is another track's name too.")
         say(f'  When drummers take turns, give all drum tracks of a service one name of their own, such as "{n} drums". Else they hear each other.')

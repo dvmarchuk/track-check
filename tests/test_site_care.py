@@ -1167,12 +1167,13 @@ def test_a_mark_that_was_taken_away_counts_nowhere(tmp_path, monkeypatch):
 # ---- drummers --------------------------------------------------------------------------------------------------------------
 
 
-def drummed(folder, *tracks, song="0:00-0:12 One"):
-    """a report of made-up hits, and of a voice that holds nothing, as analyze.py leaves it. tracks: lines of setup.txt"""
+def drummed(folder, *tracks, song="0:00-0:12 One", channels=0):
+    """a report of made-up hits, and of a voice that holds nothing, as analyze.py leaves it. tracks: lines of setup.txt. channels: one file with so many"""
     (folder / "tracks").mkdir(parents=True, exist_ok=True)
     t = np.arange(48000 * 12) / 48000
-    for k, line in enumerate(tracks):
-        sf.write(folder / "tracks" / line.split(" = ")[0], np.sin(2 * np.pi * (100 + 50 * k) * t) * np.exp(-(t % 0.5) * 20) * 0.5, 48000)
+    hits = lambda k: np.sin(2 * np.pi * (100 + 50 * k) * t) * np.exp(-(t % 0.5) * 20) * 0.5
+    for name, x in [("band.wav", np.stack([hits(k) for k in range(channels)], 1))] if channels else [(q.split(" = ")[0], hits(k)) for k, q in enumerate(tracks)]:
+        sf.write(folder / "tracks" / name, x, 48000)
     report = folder / "report"
     report.mkdir(exist_ok=True)
     (report / "setup.txt").write_text("\n".join(["[tracks]", *tracks, "[songs]", song, ""]), encoding="utf-8")
@@ -1210,6 +1211,10 @@ def test_drums_without_a_drummers_name_keep_their_link(tmp_path):
     for n, (tracks, hint) in enumerate((
         (["Drum OH.wav = drums, Drum OH"], False),
         (["Drum OH.wav = drums, Drum OH", "Kick.wav = drums, Kick"], False),
+        (["kick.wav = drums, Kick"], False),
+        (["Kit.wav = drums, Kit"], False),
+        (["Djembe.wav = drums, Djembe"], False),
+        (["Bongos.wav = drums, Bongos"], False),
         (["Kick.wav = drums, Dan", "Snare.wav = drums, Snare"], True),
         (["Mic.wav = voice, Dan", "Kick.wav = drums, Dan"], True),  # the drummer sings too
     )):  # fmt: skip
@@ -1218,6 +1223,21 @@ def test_drums_without_a_drummers_name_keep_their_link(tmp_path):
         s.add(drummed(tmp_path / f"{n}", *tracks), "day")
         website.build(s, said.append)
         assert links(s.folder)["Drums"][0] == s.person("Drums") and any('"Dan drums"' in q for q in said) == hint, (tracks, said, was)
+
+
+def test_the_number_of_a_channel_is_no_drummer(tmp_path):
+    """one file with many channels: a drum track without a name became a person called Channel 9, with another link than Drums"""
+    s = website.Site(tmp_path / "site")
+    for n, (rows, who, hint) in enumerate((
+        (["channel 9 = drums"], "Drums", False),
+        (["channel 9 = drums, channel 9"], "Drums", False),
+        (["channel 9 = drums, Channel 9", "channel 10 = drums, Channel 10"], "Drums", False),
+        (["channel 9 = drums, Jerry", "channel 10 = drums"], "Drums", True),
+        (["channel 9 = drums, Jerry", "channel 10 = drums, Jerry"], "Jerry", False),
+    )):  # fmt: skip
+        said, s.services = [], []
+        s.add(drummed(tmp_path / f"{n}", "channel 1 = voice, Anna", *rows, channels=10), "day")
+        assert website.build(s, said.append) == ["Anna", who] and any("the drums are on the page" in q for q in said) == hint, (rows, said)
 
 
 def test_what_was_written_to_the_drums_goes_along_to_the_drummer(tmp_path):

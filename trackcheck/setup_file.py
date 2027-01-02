@@ -16,7 +16,7 @@ GUESS = [
     ("skip", r"\bclick|\bclk\b|\bguide|\bcue|talk|\btb\b|\bpastor|preach|\bspeech|\bspeaker|sermon|\broom|\bamb(ien\w+)?\b|"
              r"audience|crowd|playback|\bloops?\b|\bstream|\bmix\b|\bmaster|\bmain\b|\bfx\b|reverb|\bклик|\bзал\b|проповед"),
     ("drums", r"\bkick|snare|\bsn\b|\btoms?\b|\btom\d|\bhi.?hat|\bhats?\b|\bhh\b|\boh\b|overhead|cymbal|\bride\b|drum|"
-              r"\bperc(ussion)?\b|\bcajon|\bshaker|барабан|кахон"),
+              r"\bperc(ussion)?\b|\bcajon|\bshaker|\bkit\b|\bdjembe|\bbongos?\b|\bcongas?\b|барабан|кахон|джембе|бонго\b"),
     # before the bass: a bass clarinet is no bass. "альт" is not here, because it is a voice part too
     ("melody", r"violin|\bviola|\bflute|\bsax|sax\b|trumpet|\bhorn|clarinet|\boboe|\bcello|trombone|bassoon|"
                r"скрипк|флейт|саксофон|\bтруб|виолончел|тромбон|фагот|валторн|кларнет"),
