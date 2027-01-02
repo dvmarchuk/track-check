@@ -275,8 +275,9 @@ def write(path, setup, note=""):
     Path(path).write_text("\n".join(lines), encoding="utf-8")
 
 
-def load(path, source, guesses=False):
-    """guesses: read a file that nobody has looked at yet, with names that end in a question mark"""
+def load(path, source, guesses=False, mix=True):
+    """guesses: read a file that nobody has looked at yet, with names that end in a question mark. mix=False: the finished mix in it isn't
+    needed, so it doesn't matter when it is gone, as one on a USB drive is by the next week"""
     source = Path(source)
     known = {t.label: t for t in known_tracks(source)}
     s, part, ask, used = Setup(), None, "", {}
@@ -319,9 +320,9 @@ def load(path, source, guesses=False):
         elif part == "stream":
             p = Path(line).expanduser()
             p = p if p.is_absolute() else (source if source.is_dir() else source.parent) / p
-            if not p.is_file():
+            if mix and not p.is_file():
                 raise SystemExit(f"setup.txt line {n}: the stream file is not there: {p}")
-            s.stream = p
+            s.stream = p if p.is_file() else None
         ask = ""
     names = [t.name for t in s.tracks if t.role not in ("drums", "skip")]
     twice = {n for n in names if names.count(n) > 1}

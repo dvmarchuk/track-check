@@ -39,7 +39,7 @@ def load(found, report, source, label, more=""):
     """setup.txt as it was in the check, or a stop: the notes in results.json would land on other sound or on another person's page"""
     try:
         other = sound(found, source, report)
-        setup = None if other else setup_file.load(report / "setup.txt", source)
+        setup = None if other else setup_file.load(report / "setup.txt", source, mix=False)
     except SystemExit as e:
         raise SystemExit(f"\"{label}\" ({report}): {e}") from None
     if other == "all":

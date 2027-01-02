@@ -37,7 +37,8 @@ def main():
     if a.notes:
         found["voice_notes"] = check.json.loads(Path(a.notes).read_text(encoding="utf-8"))
     setup = unchanged.load(found, report, Path(found["source"]), report.name)
-    setup.stream = Path(found["stream"]["file"]) if found.get("stream") else None  # as it was in the check, so that its cache fits
+    mix = Path(found["stream"]["file"]) if found.get("stream") else None  # as it was in the check, so that its cache fits
+    setup.stream = mix if mix and mix.is_file() else None
     src, songs, _, _ = check.analyze(setup, report / "cache", 1, found.get("piano", True))
     singers = [t.name for t in src.voices]
     a.who = [setup_file.nfc(w) for w in a.who or []]

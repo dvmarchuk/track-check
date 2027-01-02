@@ -88,7 +88,9 @@ Do that after every change in `setup.txt`: the site and the practice pages (furt
 
 Once you have a first report, and a site if you want one (further down), a new service takes one command. Give it the folder on the USB drive:
 
-    venv/bin/python new_service.py "folder on the USB drive" --label "Sunday, January 13"
+    venv/bin/python new_service.py "folder on the USB drive" --site "path/to/recordings site" --label "Sunday, January 13"
+
+`make_site.py` prints this command with the real path of your site. Leave `--site` out if you have no site yet: then this starts one.
 
 It copies the tracks to your computer, says which microphone was broken or too loud, takes the names and roles from the service before, finds the
 songs, and stops **once** so you can look at the names and the songs. Then it checks every note and puts the service on your site. Press Enter
@@ -107,7 +109,8 @@ and every song is found on its own when the recorder was stopped between two son
 
     venv/bin/python analyze.py "folder with tracks" --stream "stream.m4a"
 
-Give the mix of every service a file name of its own: the site leaves a mix out that was written over since the check.
+Keep the mix on your computer, and give the one of every service a file name of its own. A mix that is gone or was written over since the check is
+left out of the site, and the program says so.
 
 **Install the piano model** if the chords matter to you. It is a big download, and passing chords come out much better:
 
@@ -148,7 +151,8 @@ Make it from a report, and run it again for every new service:
 
 The sound of every service is cut from its tracks, so keep them where they are and don't record over them.
 
-It writes a folder called `recordings site` and prints the leader's password. Open `Open on this computer.html` in it to look around.
+It writes a folder called `recordings site` next to the report and prints where it is, and the leader's password. In the commands below, give
+that whole path after `--site`. Open `Open on this computer.html` in it to look around.
 Title, password and the order of the services are in `site.txt`. The one on top counts as the latest, and "more than the service before" is said from
 top to bottom: if you add an older service later, move its line down. You can also give a service another name there. What was written about it
 goes along, and `notes.txt.before` and `answers.txt.before` hold these files as they were before the last such change.
