@@ -118,6 +118,14 @@ def seconds(s):
     return v
 
 
+def is_time(*texts):
+    """a slip such as 0::42, 1:18: or 1.02.30 is not a time, and it is never guessed what was meant"""
+    try:
+        return bool([seconds(s) for s in texts])
+    except ValueError:
+        return False
+
+
 def _words(name):
     return re.sub(r"[_\-.]+", " ", name.lower())
 
@@ -261,6 +269,8 @@ def load(path, source, guesses=False):
             part = line[1:-1].lower()
         elif part == "tracks":
             left, _, right = line.rpartition(" = ")
+            if not left:
+                raise SystemExit(f"setup.txt line {n}: write it as: 01 Maria.wav = voice, Maria, with a space on both sides of the =.")
             role, _, name = right.partition(",")
             t, role = known.get(nfc(left.strip())), role.strip().lower()
             if t is None:
@@ -278,7 +288,7 @@ def load(path, source, guesses=False):
             s.tracks.append(Track(t.path, t.channel, role, name, t.label, ask if name.endswith("?") or role == "skip" else ""))
         elif part == "songs":
             m = re.match(r"([\d:.]+)\s*[-–]\s*([\d:.]+)\s*(.*)", line)
-            if not m:
+            if not m or not is_time(m[1], m[2]):
                 raise SystemExit(f"setup.txt line {n}: write a song like this: 2:40-6:10 Title")
             b = re.search(r"\s*\{(\d+)\}\s*$", m[3])
             title = nfc(m[3][: b.start()] if b else m[3])

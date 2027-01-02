@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 
 from . import one_step, setup_file, songs, takes
-from .setup_file import ASK, NOTHING, clock, nfc, seconds
+from .setup_file import ASK, NOTHING, clock, is_time, nfc, seconds
 
 SONG = re.compile(r"(\s*)([\d:.]+)(\s*[-–]\s*)([\d:.]+)(.*)")
 
@@ -128,7 +128,7 @@ def _songs(lines, to, was, now, roles, news, away):
             doubt = [line]
             continue
         song = SONG.fullmatch(line)
-        if song:
+        if song and is_time(song[2], song[4]):  # else the line stays as it is, and load() says what is wrong with it
             middle = (seconds(song[2]) + seconds(song[4])) / 2
             take = max((t for t in old if old[t][1] <= middle), key=lambda t: old[t][1], default=min(old, key=lambda t: old[t][1]))
             if take not in new:

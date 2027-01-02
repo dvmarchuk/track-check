@@ -941,3 +941,40 @@ def test_two_songs_that_overlap(tmp_path, monkeypatch):
     ):
         with pytest.raises(SystemExit, match=want):
             analyzed(usb, anna, bad, monkeypatch)
+
+
+def test_a_slip_in_a_line_of_setup_txt(tmp_path, monkeypatch, capsys):
+    """the line is named, and new_service.py asks again. Nothing is guessed"""
+    import analyze
+
+    usb, conf = quiet_files(tmp_path / "usb", "Anna.wav"), tmp_path / "setup.txt"
+    good = ["Anna.wav = voice, Anna", "0:02-1:12 Grace"]
+    song = "line 5: write a song like this: 2:40-6:10 Title"
+    for track, line, want in (
+        *((good[0], f"{times} Grace", song) for times in ("0:02-1:12:", "0::02-1:12", "1.02.30-1.05.10")),
+        *((t, good[1], "line 2: write it as: 01 Maria.wav = voice, Maria, with a space on both") for t in ("Anna.wav=voice, Anna", "Anna.wav: voice, Anna")),
+    ):
+        conf.write_text(f"[tracks]\n{track}\n\n[songs]\n{line}\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match=want):
+            setup_file.load(conf, usb)
+        said, enter = [], iter([lambda: None, lambda: conf.write_text("\n".join(["[tracks]", good[0], "[songs]", good[1]]), encoding="utf-8")])
+        one_step.ask(conf, usb, lambda _: next(enter)(), said.append)
+        assert sum("Fix that line" in s for s in said) == 1 and "0:02-1:12  Grace" in said[-1]
+    monkeypatch.setattr(sys, "argv", ["analyze", str(usb), "--at", "50s"])
+    with pytest.raises(SystemExit):
+        analyze.main()
+    assert "--at needs a time in the recording, such as 12:40" in capsys.readouterr().err
+
+
+def test_a_slip_in_a_time_when_a_take_goes(tmp_path):
+    usb, to, conf = tmp_path / "usb", tmp_path / "joined", tmp_path / "setup.txt"
+    for stamp in ("1003", "1021"):
+        take(usb, stamp, 12, Ann=440, Ben=660)
+    takes.join(usb, to, lambda _: None)
+    conf.write_text("[tracks]\nAnn.wav = voice, Ann\nBen.wav = voice, Ben\n\n[songs]\n0:00-0:12: One\n0:17-0:29 Two\n", encoding="utf-8")
+    assert moved.follow(conf) == []
+    for f in usb.glob("*_1021*"):
+        f.unlink()
+    takes.join(usb, to, lambda _: None)
+    assert any("out of the list: Two" in n for n in moved.follow(conf))
+    assert conf.read_text(encoding="utf-8").splitlines()[4:] == ["[songs]", "0:00-0:12: One"]

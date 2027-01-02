@@ -67,6 +67,8 @@ def main():
             p.error(f"not found: {source}")
         out = Path(a.out).expanduser().resolve() if a.out else source.parent / f"{source.name if source.is_dir() else source.stem} report"
     if a.at:
+        if not setup_file.is_time(a.at):
+            p.error(f"--at needs a time in the recording, such as 12:40 or 1:02:40, not {a.at}")
         return moment(out, setup_file.seconds(a.at))
     out.mkdir(parents=True, exist_ok=True)
     conf = out / "setup.txt"
