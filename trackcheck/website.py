@@ -78,14 +78,23 @@ def halves(line, path):
     return re.sub(r"^\\(?=\\*#)", "", line[:cut].strip()), line[cut + 3 :].strip()
 
 
+def stamps(report):
+    """the day and time of every take, when a mixer wrote several and they were put together"""
+    return [t[0] for t in takes.read(report / "joined").get("takes", [])]
+
+
 def another(state, service, report):
     """Is the report in this place about another recording than at the last run? Not the files tell it, because all of them are new when every track
     was exported again, but the long notes: they stay at their times. Nearly, because the pitch is read every 0.02 seconds from the start of a song.
-    A few notes are not enough to say it, a part that is no song now or wasn't one then says nothing, and one more take moves them all"""
+    A few notes are not enough to say it, and a part that is no song now or wasn't one then says nothing. The takes of a mixer have a day and a time,
+    and there one more take moves all notes"""
     rows, f = state.get("held", {}).get(service), report / "results.json"
     found = setup_file.finished(report) if rows and f.is_file() else None
-    if not found or Path(found["source"]) == report / "joined":
+    if not found:
         return False
+    if Path(found["source"]) == report / "joined":
+        was, now = state.get("takes", {}).get(service), stamps(report)
+        return bool(was and now) and not {*was} & {*now}
     spans = [g["span"] for s in state["data"] if s["id"] == service for g in s["songs"]], [(g["start"], g["end"]) for g in found["songs"]]
     both = lambda L: np.array([t for t in L if all(any(a <= t[0] < b for a, b in q) for q in spans)])
     was, now = both([r[2:4] for r in rows]), both([(u["a"], u["b"]) for u in found["voice_notes"] + found["melody_notes"] if u["len"] >= HELD])
@@ -565,6 +574,7 @@ def build(site, say=print):
     row = lambda u: [u["who"], u["song"], u["a"], u["b"], u["state"], u["part"] == "voices"]
     held = {s["id"]: [row(u) for u in q] for s, q in zip(data, notes)}  # for recount(). Never a part of data, because that goes into the pages
     state = dict(people=people, ids=ids, held=held, low=low, data=data, drums=drums, at={n: site.person(n) for n in people})
+    state["takes"] = {site.id(r): stamps(r) for _, r in site.services}
     put_away(site)
     follow(site, state, say)
     for name, i in ids.items():

@@ -18,7 +18,7 @@ import soundfile as sf
 
 import make_site
 from helpers import ROOT, unlock
-from trackcheck import answers, leader_notes, permission, practice_page, setup_file, unchanged, website, website_page
+from trackcheck import answers, leader_notes, permission, practice_page, setup_file, takes, unchanged, website, website_page
 from trackcheck.check import Sources
 
 CHANGED = "names, roles or order in setup.txt"
@@ -1501,6 +1501,24 @@ def test_corrected_song_times_are_not_another_recording(tmp_path):
         website.build(s, said.append)
     assert both(s.folder) == rows and by_service(s.folder, "Anna")["January 6"][:3] == (0, [(1.5, "You were late here")], ["no"])
     assert not any("another recording" in q for q in said)
+
+
+def test_the_takes_of_another_day_are_another_recording(tmp_path):
+    """last week's notes went on to the next service, and took its place on the site. One more take is no other recording, though it moves every note"""
+    s, _ = first_week(tmp_path)
+    report, i = tmp_path / "band" / "report", s.id(tmp_path / "band" / "report")
+    joined = lambda *stamps: takes.save(report / "joined", dict(takes=[[t, "10:03", 0, 1] for t in stamps]))
+    joined("060130_1003", "060130_1021")
+    website.build(s, lambda *a: None)
+    f = report / "results.json"
+    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(report / "joined"))), encoding="utf-8")
+    joined("060130_0955", "060130_1003", "060130_1021")
+    assert not s.replaced(report)
+    joined("130130_1005", "130130_1024")
+    with pytest.raises(SystemExit, match='folder of "January 6" holds another recording now'):
+        s.add(report, "January 13")
+    state = json.loads((s.folder / "cache" / "state").read_text(encoding="utf-8"))
+    assert not website.another(dict(state, takes={}), i, report)  # a site from before doesn't know it yet
 
 
 def test_the_next_recording_in_the_folder_of_a_report_that_was_moved(tmp_path):
