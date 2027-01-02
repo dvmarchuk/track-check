@@ -80,10 +80,13 @@ def halves(line, path):
 
 def origin(report, found):
     """what tells a recording apart besides its notes: the day and time of its takes, when a mixer named the files, and the fingerprints of the tracks"""
-    used, joined = found.get("sources", []), Path(found["source"]) == report / "joined"
-    names = [Path(q["label"]).stem for q in used]
-    made = [t[0] for t in takes.read(report / "joined").get("takes", [])] if joined else {takes._stamp(n) for n in names if takes.NAME.fullmatch(n)}
-    return dict(takes=sorted(made), files=[q["fingerprint"] for q in used])
+    used, source = found.get("sources", []), Path(found.get("source", ""))
+    if source == report / "joined":
+        return dict(joined=True, takes=[t[0] for t in takes.read(source).get("takes", [])], files=[])
+    big = used and used[0].get("channel") is not None  # one file with many channels: its name is not in the labels
+    names = [f.stem for f in (source, *source.glob("*")) if setup_file.is_track(f)] if big else [Path(q["label"]).stem for q in used]
+    made = {"_".join(m.groups()[1:]) for m in map(takes.NAME.fullmatch, names) if m}
+    return dict(joined=False, takes=[*made] * (len(made) == 1), files=[q["fingerprint"] for q in used])  # an export can go over a minute: no takes
 
 
 def another(state, service, report):
@@ -95,9 +98,9 @@ def another(state, service, report):
     found = setup_file.finished(report) if rows and f.is_file() else None
     if not found:
         return False
-    old, new = state.get("origin", {}).get(service, dict(takes=[], files=[])), origin(report, found)
+    old, new = state.get("origin", {}).get(service, dict(joined=False, takes=[], files=[])), origin(report, found)
     differ = lambda what: bool(old[what] and new[what]) and not {*old[what]} & {*new[what]}
-    if Path(found["source"]) == report / "joined" or len(old["takes"]) > 1:
+    if new["joined"] or old["joined"] and new["takes"]:
         return differ("takes")
     spans = [g["span"] for s in state["data"] if s["id"] == service for g in s["songs"]], [(g["start"], g["end"]) for g in found["songs"]]
     both = lambda L: np.array([t for t in L if all(any(a <= t[0] < b for a, b in q) for q in spans)])
@@ -231,7 +234,8 @@ class Site:
             raise SystemExit(
                 f"The folder of \"{was}\" holds another recording now: {report}\n"
                 f"If you moved its report, write the new folder in {self.conf}, and run analyze.py on its tracks if you moved them too. "
-                f"If it is gone, delete its line there. Then run this again. If it is the same recording, only cut or exported again, add --label \"{was}\"."
+                f"If it is gone, delete its line there. Then run this again. If it is the same recording, only cut or exported again, add --label \"{was}\": "
+                "what was written about it gets a # in front then, because its times are others now."
             )
         label = label or re.sub(r"\s*report$", "", report.name) or "Recording"
         taken, name, n = {a for a, _ in self.services}, label, 2

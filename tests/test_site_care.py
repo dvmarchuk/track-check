@@ -1513,26 +1513,53 @@ def test_corrected_song_times_are_not_another_recording(tmp_path):
 def test_the_takes_of_another_day_are_another_recording(tmp_path):
     """last week's notes went on to the next service, and took its place on the site. One more take is no other recording, though it moves every note"""
     s, _ = first_week(tmp_path)
-    report, i = tmp_path / "band" / "report", s.id(tmp_path / "band" / "report")
-    joined = lambda *stamps: takes.save(report / "joined", dict(takes=[[t, "10:03", 0, 1] for t in stamps]))
+    report, tracks, i = tmp_path / "band" / "report", tmp_path / "band" / "tracks", s.id(tmp_path / "band" / "report")
     f, kept = report / "results.json", s.folder / "cache" / "state"
-    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(report / "joined"))), encoding="utf-8")
-    joined("060130_1003", "060130_1021")
-    state = json.loads(kept.read_text(encoding="utf-8"))
-    state["origin"][i] = website.origin(report, json.loads(f.read_text(encoding="utf-8")))
+    found, state = (json.loads(q.read_text(encoding="utf-8")) for q in (f, kept))
+
+    def now(kind, *names):
+        """the report is about these takes that were put together, or these files, or one file with many channels"""
+        source, more = tracks, [dict(label=f"{n}.wav", channel=None, fingerprint=n) for n in names]
+        if kind == "joined":
+            source, more = report / "joined", []
+            takes.save(source, dict(takes=[[t, "10:03", 0, 1] for t in names]))
+        elif kind == "big":
+            source, more = tracks / f"{names[0]}.wav", [dict(label=f"channel {k}", channel=k - 1, fingerprint=names[0]) for k in (1, 2)]
+        f.write_text(json.dumps(dict(found, source=str(source), sources=more)), encoding="utf-8")
+        return website.origin(report, json.loads(f.read_text(encoding="utf-8")))
+
+    one, two, soon = "060130_1003", "060130_1021", ("130130_1005", "130130_1024")
+    single, export = (lambda t: ("files", f"Anna_Ch1_Start_{t}", f"Ben_Ch2_Start_{t}")), (lambda a, b: ("files", f"01. Anna_20300106_{a}", f"02. Ben_20300106_{b}"))
+    big, both, plain = (lambda t: ("big", f"Band_{t}")), ("joined", one, two), ("files", "Anna", "Ben")
+    for was, then, moved, other in (
+        (both, ("joined", "060130_0955", one, two), True, False),  # one more take in front
+        (both, ("joined", *soon), False, True),
+        (both, single(two), True, False),
+        (both, single(soon[0]), True, True),
+        (both, big(two), True, False),
+        (both, big(soon[0]), True, True),
+        (both, plain, True, True),  # nothing but the notes can say it
+        (single(two), both, True, False),
+        (single(one), ("joined", *soon), True, True),
+        (big(two), both, True, False),
+        (big(one), ("joined", *soon), True, True),
+        (plain, ("joined", *soon), True, False),  # nobody can know
+        (export(1430, 1431), export(1509, 1510), False, False),  # the time of the export is in the names, and it went over a minute
+        (export(1430, 1430), export(1510, 1510), False, False),
+        (export(1430, 1430), export(1510, 1510), True, True),
+    ):  # fmt: skip
+        state["origin"][i] = now(*was)
+        now(*then)
+        old = dict(state, held={i: [[*r[:2], r[2] + 0.25 * moved, r[3] + 0.25 * moved, *r[4:]] for r in state["held"][i]]})
+        assert website.another(old, i, report) == other, (was, then, moved)
+    now("joined", *soon)
+    assert not website.another(dict(state, origin={}), i, report)  # a site from before doesn't know it yet
+
+    state["origin"][i] = now(*both)
     kept.write_text(json.dumps(state), encoding="utf-8")
-    joined("060130_0955", "060130_1003", "060130_1021")
-    assert not s.replaced(report)
-    joined("130130_1005", "130130_1024")
+    now("joined", *soon)
     with pytest.raises(SystemExit, match='folder of "January 6" holds another recording now'):
         s.add(report, "January 13")
-    was = lambda *stamps: website.another(dict(state, origin={i: dict(takes=stamps, files=[])}), i, report)
-    assert not website.another(dict(state, origin={}), i, report)  # a site from before doesn't know it yet
-    assert was("060130_1003") and not was("130130_1005")  # it was a single take
-    used = [dict(label="Anna_Ch1_Start_130130_1005.wav", fingerprint="f")]
-    f.write_text(json.dumps(dict(json.loads(f.read_text(encoding="utf-8")), source=str(tmp_path / "band" / "tracks"), sources=used)), encoding="utf-8")
-    assert was("060130_1003", "060130_1021") and not was("130130_0950", "130130_1005")  # and now it is one
-    assert website.origin(report, json.loads(f.read_text(encoding="utf-8"))) == dict(takes=["130130_1005"], files=["f"])
 
 
 def test_the_next_recording_in_the_folder_of_a_report_that_was_moved(tmp_path):
